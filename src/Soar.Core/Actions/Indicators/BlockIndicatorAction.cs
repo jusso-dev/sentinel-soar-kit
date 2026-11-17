@@ -1,0 +1,67 @@
+using Soar.Core.Abstractions;
+using Soar.Core.Guards;
+using Soar.Core.Model;
+
+namespace Soar.Core.Actions.Indicators;
+
+/// <summary>
+/// Adds a Block indicator in Defender with an expiry (DESIGN.md 6.4). Target is the indicator value;
+/// parameter <c>indicatorType</c> is an <see cref="IndicatorType"/> name. File hashes and URLs are Auto;
+/// IPs and domains need approval because they're more likely to hit something the business needs.
+/// Rollback deletes the indicator by the ID stored in the audit row.
+/// </summary>
+public sealed class BlockIndicatorAction(ActionServices services, AllowlistGuard guard, IDefenderClient defender)
+    : ResponseActionBase(services)
+{
+    public const string IndicatorTypeParameter = "indicatorType";
+
+    public override string Name => ActionNames.BlockIndicator;
+    public override ActionMode DefaultMode => ActionMode.RequiresApproval;
+    public override TargetKind TargetKind => TargetKind.Indicator;
+
+    public override ActionMode ModeFor(ActionRequest request) =>
+        TryGetType(request, out var type) ? DefaultModeFor(type) : ActionMode.RequiresApproval;
+
+    public static ActionMode DefaultModeFor(IndicatorType type) => type switch
+    {
+        IndicatorType.FileSha1 or IndicatorType.FileSha256 or IndicatorType.FileMd5 or IndicatorType.Url => ActionMode.Auto,
+        _ => ActionMode.RequiresApproval,
+    };
+
+    public override Task<GuardResult> CheckGuardsAsync(ActionRequest request, CancellationToken ct) =>
+        Task.FromResult(TryGetType(request, out var type)
+            ? guard.Check(type, request.TargetId)
+            : GuardResult.Deny(GuardCodes.InvalidTarget, "Missing or unknown indicatorType parameter."));
+
+    protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
+    {
+        TryGetType(request, out var type);
+        var isFile = type is IndicatorType.FileSha1 or IndicatorType.FileSha256 or IndicatorType.FileMd5;
+        var submission = new IndicatorSubmission(
+            Type: type,
+            Value: request.TargetId,
+            Title: $"SOAR block: {type}",
+            Description: $"{request.Reason}. Incident {request.IncidentArmId}. Correlation {request.CorrelationId}."
+                + (request.ApprovedBy is null ? "" : $" Approved by {request.ApprovedBy}."),
+            ExpiresAt: Time.GetUtcNow().AddDays(Options.Indicators.ExpiryDays),
+            Remediate: isFile);
+
+        var id = await defender.SubmitIndicatorAsync(submission, ct).ConfigureAwait(false);
+        return ActionResult.Succeeded($"Block indicator {id} created, expires in {Options.Indicators.ExpiryDays} days.", id);
+    }
+
+    protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(record.ExternalId))
+        {
+            return ActionResult.Skipped("No indicator ID recorded, so there's nothing to delete.", GuardCodes.NotFound);
+        }
+
+        await defender.DeleteIndicatorAsync(record.ExternalId, ct).ConfigureAwait(false);
+        return ActionResult.Succeeded($"Indicator {record.ExternalId} deleted.");
+    }
+
+    private static bool TryGetType(ActionRequest request, out IndicatorType type) =>
+        Enum.TryParse(request.GetParameter(IndicatorTypeParameter), ignoreCase: true, out type)
+        && Enum.IsDefined(type);
+}

@@ -1,0 +1,97 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Soar.Core.Abstractions;
+using Soar.Core.Cards;
+using Soar.Core.Model;
+using Soar.Core.Options;
+using Soar.Core.Queries;
+using Soar.Core.Validation;
+
+namespace Soar.Core.Reports;
+
+/// <summary>
+/// Quick win 7.11: summarises the last 7 days from SoarAudit_CL and SecurityIncident, posts the report card
+/// and, when <c>Report:EmailTo</c> is set, has the post-card workflow email it too. A query that fails is
+/// reported as a note rather than skipping the report: silence would hide breakage.
+/// </summary>
+public sealed class WeeklyReportService(
+    ISentinelLogsClient logs,
+    INotificationClient notifications,
+    IOptionsMonitor<SoarOptions> options,
+    TimeProvider time,
+    ILogger<WeeklyReportService> logger)
+{
+    public static readonly TimeSpan Window = TimeSpan.FromDays(7);
+
+    public async Task<WeeklyReport?> RunAsync(CancellationToken ct)
+    {
+        var config = options.CurrentValue;
+        if (config.Mode == SoarMode.Off || !config.IsQuickWinEnabled(QuickWins.WeeklyReport))
+        {
+            logger.LogInformation("Weekly report skipped (mode {Mode}, quick win on: {On})", config.Mode, config.IsQuickWinEnabled(QuickWins.WeeklyReport));
+            return null;
+        }
+
+        var report = await BuildAsync(ct).ConfigureAwait(false);
+        var to = config.Report.EmailTo.Where(EntityValidator.IsEmailAddress).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var email = to.Count == 0 ? null : new CardEmail(to, $"SOAR weekly report {report.To:yyyy-MM-dd}", SoarCards.ReportHtml(report));
+        await notifications.PostCardAsync(SoarCards.Report(report), priority: false, email, ct).ConfigureAwait(false);
+        return report;
+    }
+
+    public async Task<WeeklyReport> BuildAsync(CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        var notes = new List<string>();
+        var audit = await QueryOneAsync(SentinelQueries.AuditSummary(Window), "audit", notes, ct).ConfigureAwait(false);
+        var incidents = await QueryOneAsync(SentinelQueries.IncidentSummary(Window), "incidents", notes, ct).ConfigureAwait(false);
+
+        double? mttc = incidents?["MeanMinutesToContain"] is JsonValue v && double.TryParse(v.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : null;
+        return new WeeklyReport(
+            now - Window, now,
+            Int(incidents, "Incidents"), Int(incidents, "High"), Int(incidents, "Medium"), Int(incidents, "Low"), Int(incidents, "Informational"),
+            Int(audit, "Actions"), Int(audit, "Approved"), Int(audit, "TimedOut"), Int(audit, "Denied"), Int(audit, "Failures"),
+            Int(audit, "SkippedProtected"), Int(audit, "DryRun"), mttc,
+            audit is null ? [] : Strings(audit, "DryRunActions"),
+            options.CurrentValue.Mode.ToString(),
+            notes);
+    }
+
+    private async Task<JsonObject?> QueryOneAsync(string query, string what, List<string> notes, CancellationToken ct)
+    {
+        try
+        {
+            var rows = await logs.QueryAsync(query, Window, ct).ConfigureAwait(false);
+            return rows.Count > 0 ? rows[0] : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Weekly report {What} query failed", what);
+            notes.Add($"The {what} query failed ({ex.GetType().Name}); those figures show as zero.");
+            return null;
+        }
+    }
+
+    private static int Int(JsonObject? row, string name) =>
+        row?[name] is JsonValue v && double.TryParse(v.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? (int)d : 0;
+
+    private static List<string> Strings(JsonObject row, string name)
+    {
+        var node = row[name];
+        if (node is JsonValue v && v.TryGetValue<string>(out var text))
+        {
+            try
+            {
+                node = JsonNode.Parse(text);
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                return [];
+            }
+        }
+
+        return node is JsonArray a ? [.. a.Select(x => x?.ToString()).OfType<string>().Order(StringComparer.Ordinal)] : [];
+    }
+}

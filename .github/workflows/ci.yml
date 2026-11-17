@@ -1,0 +1,159 @@
+name: ci
+
+# Build, test and validate client config on every pull request and push to main. release.yml also calls this
+# workflow (workflow_call) so a release is built and tested exactly as CI does.
+# These jobs need no Azure access. They run on the runner named by the CI_RUNNER repository
+# variable (for example "self-hosted", per DESIGN.md 13.2), or ubuntu-latest until that's set.
+# Deploy jobs (deploy-client.yml) run only on each client's own runner inside its VNet (DESIGN.md 10.7).
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore SentinelSoarKit.slnx
+
+      - name: Build (warnings are errors)
+        run: dotnet build SentinelSoarKit.slnx --no-restore -c Release
+
+      # One coverage file per project: with --solution they'd overwrite each other.
+      - name: Test with coverage
+        run: |
+          for t in Core Clients Responder; do
+            dotnet test --project tests/Soar.$t.Tests --no-build -c Release \
+              --coverage --coverage-output-format cobertura --coverage-output $t.cobertura.xml
+          done
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: TestResults/*.cobertura.xml
+          if-no-files-found: ignore
+
+  client-config:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate clients/*/soar.config.json
+        shell: pwsh
+        run: ./scripts/Test-ClientConfig.ps1
+
+  powershell:
+    name: scripts (Pester, PSScriptAnalyzer)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Pinned versions. Microsoft.Graph.Authentication is only loaded so the mocks match the real
+      # Invoke-MgGraphRequest; the tests never sign in or reach a tenant.
+      - name: Install PowerShell modules
+        shell: pwsh
+        run: |
+          $modules = [ordered]@{ 'Pester' = '5.9.1'; 'PSScriptAnalyzer' = '1.25.0'; 'Microsoft.Graph.Authentication' = '2.41.2' }
+          foreach ($name in $modules.Keys) {
+            $version = [version]$modules[$name]
+            if (-not (Get-Module -ListAvailable -Name $name | Where-Object Version -EQ $version)) {
+              Install-PSResource -Name $name -Version $modules[$name] -Repository PSGallery -Scope CurrentUser -TrustRepository -Quiet
+            }
+          }
+
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0
+          $results = @(Invoke-ScriptAnalyzer -Path scripts -Recurse)
+          $results | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize -Wrap | Out-String -Width 200
+          foreach ($r in $results) {
+            Write-Output "::error file=scripts/$($r.ScriptName),line=$($r.Line)::$($r.RuleName): $($r.Message)"
+          }
+          if ($results.Count -gt 0) { exit 1 }
+
+      - name: Pester
+        shell: pwsh
+        run: |
+          Import-Module Pester -RequiredVersion 5.9.1
+          $config = New-PesterConfiguration
+          $config.Run.Path = 'scripts/tests'
+          $config.Run.Exit = $true
+          $config.Output.Verbosity = 'Detailed'
+          $config.TestResult.Enabled = $true
+          $config.TestResult.OutputFormat = 'NUnitXml'
+          $config.TestResult.OutputPath = 'TestResults/pester.xml'
+          Invoke-Pester -Configuration $config
+
+      - name: Upload Pester results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pester
+          path: TestResults/pester.xml
+          if-no-files-found: ignore
+
+  bicep:
+    name: bicep (build, lint)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Skips cleanly until infra/ lands.
+      - name: Find infra/main.bicep
+        id: infra
+        run: |
+          if [ -f infra/main.bicep ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::infra/main.bicep not found; skipping Bicep build and lint."
+          fi
+
+      # Bicep commands are local; no az login.
+      - name: Install Bicep
+        if: steps.infra.outputs.present == 'true'
+        run: az bicep install && az bicep version
+
+      - name: Build infra/main.bicep
+        if: steps.infra.outputs.present == 'true'
+        run: az bicep build --file infra/main.bicep --outfile "$RUNNER_TEMP/main.json"
+
+      - name: Lint infra/main.bicep
+        if: steps.infra.outputs.present == 'true'
+        run: az bicep lint --file infra/main.bicep
+
+      # Each client's params must type-check against main.bicep.
+      - name: Build client parameter files
+        if: steps.infra.outputs.present == 'true'
+        run: |
+          shopt -s nullglob
+          files=(clients/*/params.*.bicepparam)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No client .bicepparam files."
+            exit 0
+          fi
+          for f in "${files[@]}"; do
+            echo "build-params $f"
+            az bicep build-params --file "$f" --outfile "$RUNNER_TEMP/$(basename "$(dirname "$f")")-$(basename "$f" .bicepparam).json"
+          done

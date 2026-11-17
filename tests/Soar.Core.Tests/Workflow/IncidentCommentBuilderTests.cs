@@ -1,0 +1,54 @@
+using Soar.Core.Decisions;
+using Soar.Core.Model;
+using Soar.Core.Reporting;
+using Soar.Testing;
+
+namespace Soar.Core.Tests.Workflow;
+
+public class IncidentCommentBuilderTests
+{
+    private static readonly PlannedStep Step = new(ActionNames.RevokeSessions, TargetKind.User, Kit.AliceId, ActionMode.Auto, "r");
+
+    [Fact]
+    public void Html_encodes_values_from_the_incident()
+    {
+        var incident = Fixtures.Incident("identity-high") with { RejectedEntities = ["<script>alert(1)</script>"] };
+        var plan = new ResponsePlan("respond-user", [Step], ["note <b>"]);
+
+        var html = IncidentCommentBuilder.Build(incident, plan, SoarMode.Enforce, [new(Step, ActionResult.Succeeded("ok <img>"))], "c1");
+
+        Assert.DoesNotContain("<script>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<img>", html, StringComparison.Ordinal);
+        Assert.Contains("&lt;script&gt;", html, StringComparison.Ordinal);
+        Assert.Contains("note &lt;b&gt;", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Long_comments_are_truncated()
+    {
+        var incident = Fixtures.Incident("identity-high");
+        var notes = Enumerable.Repeat(new string('x', 1000), 100).ToList();
+        var html = IncidentCommentBuilder.Build(incident, new ResponsePlan("respond-user", [], notes), SoarMode.Enforce, [], "c1");
+        Assert.True(html.Length <= IncidentCommentBuilder.MaxCommentLength);
+        Assert.EndsWith("(truncated)", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Tags_follow_the_design()
+    {
+        var tags = IncidentCommentBuilder.Tags(SoarMode.Enforce,
+        [
+            new(Step, ActionResult.Succeeded("ok"), "Approver@Contoso.com"),
+            new(Step, ActionResult.Failed("boom", "HttpRequestException")),
+            new(Step, ActionResult.Skipped("no", GuardCodes.Protected)),
+            new(Step, ActionResult.Skipped("no code")),
+            new(Step, new ActionResult(ActionStatus.Duplicate, "dup")),
+        ]);
+
+        Assert.Equal(["soar-actioned", "soar-approved-by:approver@contoso.com", "soar-failed", "soar-skipped:protected"], tags);
+    }
+
+    [Fact]
+    public void Dry_run_is_tagged() =>
+        Assert.Equal(["soar-dryrun"], IncidentCommentBuilder.Tags(SoarMode.DryRun, [new(Step, ActionResult.DryRun("would"))]));
+}

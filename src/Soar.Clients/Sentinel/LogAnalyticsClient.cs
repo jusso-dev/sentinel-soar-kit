@@ -1,0 +1,38 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Azure.Monitor.Query;
+using Azure.Monitor.Query.Models;
+using Soar.Core.Abstractions;
+
+namespace Soar.Clients.Sentinel;
+
+/// <summary>KQL against the client's Sentinel workspace (Log Analytics Reader).</summary>
+public sealed class LogAnalyticsClient(LogsQueryClient logs, string workspaceId) : ISentinelLogsClient
+{
+    public async Task<IReadOnlyList<JsonObject>> QueryAsync(string query, TimeSpan timespan, CancellationToken ct)
+    {
+        var response = await logs.QueryWorkspaceAsync(workspaceId, query, new QueryTimeRange(timespan), cancellationToken: ct).ConfigureAwait(false);
+        var table = response.Value.Table;
+        var rows = new List<JsonObject>(table.Rows.Count);
+        foreach (var row in table.Rows)
+        {
+            var obj = new JsonObject();
+            for (var i = 0; i < table.Columns.Count; i++)
+            {
+                obj[table.Columns[i].Name] = ToNode(row[i]);
+            }
+
+            rows.Add(obj);
+        }
+
+        return rows;
+    }
+
+    private static JsonNode? ToNode(object? value) => value switch
+    {
+        null => null,
+        BinaryData b => JsonNode.Parse(b.ToString()),
+        DateTimeOffset d => JsonValue.Create(d),
+        _ => JsonSerializer.SerializeToNode(value),
+    };
+}

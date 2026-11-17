@@ -1,0 +1,206 @@
+using System.Text.Json.Nodes;
+using Soar.Core.Approvals;
+using Soar.Core.Model;
+using Soar.Core.Options;
+using Soar.Core.Reporting;
+using Soar.Core.Workflow;
+using Soar.Testing;
+
+namespace Soar.Core.Tests.Workflow;
+
+/// <summary>End to end over fakes for the new playbooks, with the real enrichment sources.</summary>
+public class NewWorkflowTests
+{
+    private readonly Kit _kit = new();
+
+    private sealed class Ops(Kit kit, ApprovalDecision? decision) : IWorkflowOperations
+    {
+        public Task<PlanResult> PlanAsync(WorkflowInput input) => kit.Workflow.PlanAsync(input, default);
+        public Task<ActionResult> RunStepAsync(RunStepInput input) => kit.Workflow.RunStepAsync(input, default);
+        public Task RequestApprovalAsync(ApprovalRequest request) => kit.Workflow.RequestApprovalAsync(request, default);
+        public Task<ApprovalDecision?> WaitForApprovalAsync(TimeSpan timeout) => Task.FromResult(decision);
+        public Task<ApprovalCheck> ValidateApprovalAsync(ValidateApprovalInput input) => kit.Approvals.ValidateAsync(input.Decision, input.Steps, default);
+        public Task WriteBackAsync(WriteBackInput input) => kit.Workflow.WriteBackAsync(input, default);
+    }
+
+    private static readonly ApprovalDecision Approved = new(true, Kit.ApproverUpn, "ok");
+
+    private Task<IReadOnlyList<StepOutcome>> Run(string fixture, string playbook, ApprovalDecision? decision = null) =>
+        IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident(fixture), playbook, "corr"), "inst", new Ops(_kit, decision));
+
+    [Fact]
+    public async Task Inbox_rule_playbook_finds_and_deletes_the_suspicious_rule_after_approval()
+    {
+        _kit.MailboxRules.Rules[Kit.AliceId] =
+        [
+            FakeMailboxRules.Rule("AQAAAJ5dZp8=", "..", forwardTo: ["collector@evil.example"]),
+            FakeMailboxRules.Rule("AQAAAJ5dZqA=", "Team", forwardTo: ["bob@contoso.com"]),
+        ];
+
+        var outcomes = await Run("inbox-rule", PlaybookTypes.RespondInboxRule, Approved);
+
+        Assert.Equal(ActionStatus.Succeeded, Assert.Single(outcomes).Result.Status);
+        Assert.Equal((Kit.AliceId, "AQAAAJ5dZp8="), Assert.Single(_kit.MailboxRules.Deleted));
+        var (request, card) = Assert.Single(_kit.ApprovalRequester.Requests);
+        Assert.Equal(PlaybookTypes.RespondInboxRule, request.Playbook);
+        Assert.Contains("collector@evil", card.ToJsonString(), StringComparison.Ordinal);
+        Assert.Contains("Set-Mailbox", Assert.Single(_kit.Incidents.Comments).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Oauth_playbook_revokes_grant_and_sessions_after_approval() =>
+        await OauthFlow("oauth-consent");
+
+    /// <summary>Same flow when the incident comes from the 7.9 analytics rule (app ID in custom details).</summary>
+    [Fact]
+    public async Task Oauth_playbook_works_from_the_analytics_rule_shape() =>
+        await OauthFlow("oauth-consent-analytics");
+
+    private async Task OauthFlow(string fixture)
+    {
+        _kit.OAuthGrants.ServicePrincipals["7a7a7a7a-1111-2222-3333-444444444444"] = new("sp-client", "7a7a7a7a-1111-2222-3333-444444444444", "Mail Helper Pro", null, false);
+        _kit.Directory.AddUser("dddddddd-1111-2222-3333-444444444444", "dave@contoso.com");
+        _kit.OAuthGrants.Grants.Add(new("grantAliceAbcdef", "sp-client", "Principal", Kit.AliceId, "sp-graph", "User.Read Mail.ReadWrite offline_access"));
+        _kit.OAuthGrants.Grants.Add(new("grantOtherAbcdef", "sp-client", "Principal", "eeeeeeee-1111-2222-3333-444444444444", "sp-graph", "Mail.Read"));
+        _kit.OAuthGrants.Grants.Add(new("grantTenantAbcde", "sp-client", "AllPrincipals", null, "sp-graph", "Files.Read.All"));
+
+        var outcomes = await Run(fixture, PlaybookTypes.RespondOAuthConsent, Approved);
+
+        Assert.Equal(["grantAliceAbcdef"], _kit.OAuthGrants.Deleted);
+        Assert.Contains($"revoke:{Kit.AliceId}", _kit.Identity.Calls);
+        Assert.All(outcomes, o => Assert.Equal(ActionStatus.Succeeded, o.Result.Status));
+        var comment = Assert.Single(_kit.Incidents.Comments).Message;
+        Assert.Contains("tenant-wide admin consent", comment, StringComparison.Ordinal);
+        Assert.Contains("no verified publisher", comment, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Notify_playbook_writes_the_enrichment_comment_and_posts_the_card()
+    {
+        _kit.Profiles.Risk[Kit.AliceId] = "high";
+
+        var outcomes = await Run("identity-high", PlaybookTypes.Notify);
+
+        Assert.Equal(ActionNames.NotifyTeams, Assert.Single(outcomes).Step.ActionName);
+        var comment = Assert.Single(_kit.Incidents.Comments).Message;
+        Assert.Contains("User alice@contoso.com: enabled, risk high", comment, StringComparison.Ordinal);
+        Assert.Contains("Enrichment (", comment, StringComparison.Ordinal);
+        Assert.Single(_kit.Notifications.Posted);
+    }
+
+    [Fact]
+    public async Task Notify_in_dry_run_still_posts_the_card()
+    {
+        _kit.Config.Mode = SoarMode.DryRun;
+        await Run("identity-high", PlaybookTypes.Notify);
+        Assert.Single(_kit.Notifications.Posted);
+        Assert.Contains("soar-dryrun", Assert.Single(_kit.Incidents.Labels).Labels);
+    }
+
+    [Fact]
+    public async Task Known_benign_incident_is_closed_with_no_card()
+    {
+        _kit.Config.NoiseReduction.KnownBenign.Add(new KnownBenignRule
+        {
+            Name = "Nessus", TitlePattern = "Nessus scan from *", Owner = "secops",
+            AddedOn = _kit.Time.GetUtcNow().AddDays(-30), ReviewBy = _kit.Time.GetUtcNow().AddDays(30),
+        });
+
+        await Run("known-benign", PlaybookTypes.Notify);
+
+        Assert.Equal(IncidentClassification.BenignPositive, Assert.Single(_kit.Incidents.Closed).Classification);
+        Assert.Empty(_kit.Notifications.Posted);
+    }
+
+    [Fact]
+    public async Task Duplicate_labels_are_written_even_with_no_steps()
+    {
+        _kit.SentinelLogs.Respond = _ =>
+        [
+            new JsonObject
+            {
+                ["IncidentName"] = "orig", ["IncidentNumber"] = 50, ["Title"] = "Impossible travel activity", ["SameTitle"] = true,
+                ["SharedEntities"] = new JsonArray(Kit.AliceUpn), ["CreatedTime"] = _kit.Time.GetUtcNow().AddHours(-2).ToString("o", System.Globalization.CultureInfo.InvariantCulture),
+            },
+        ];
+
+        var outcomes = await Run("identity-high", PlaybookTypes.Notify);
+
+        Assert.Empty(outcomes);
+        Assert.Contains(IncidentLabels.Duplicate, Assert.Single(_kit.Incidents.Labels).Labels);
+        Assert.Empty(_kit.Notifications.Posted);
+    }
+
+    [Fact]
+    public async Task Approval_requests_carry_the_card_and_playbook()
+    {
+        await Run("identity-high", PlaybookTypes.RespondUser, Approved);
+        var (request, card) = Assert.Single(_kit.ApprovalRequester.Requests);
+        Assert.Equal(PlaybookTypes.RespondUser, request.Playbook);
+        Assert.Equal("AdaptiveCard", (string?)card["type"]);
+    }
+
+    [Fact]
+    public async Task Label_failure_does_not_fail_the_run()
+    {
+        _kit.Incidents.ThrowOnLabels = new HttpRequestException("ARM 500");
+        await Run("identity-high", PlaybookTypes.RespondUser, Approved);
+        Assert.Single(_kit.Incidents.Comments);
+    }
+}
+
+public class WeeklyReportTests
+{
+    private readonly Kit _kit = new();
+
+    private void Script() => _kit.SentinelLogs.Respond = q => q.Contains("SoarAudit_CL\n| where TimeGenerated", StringComparison.Ordinal) && !q.Contains("SecurityIncident", StringComparison.Ordinal)
+        ? [new JsonObject { ["Actions"] = 9, ["Approved"] = 3, ["TimedOut"] = 1, ["Denied"] = 2, ["Failures"] = 1, ["SkippedProtected"] = 1, ["DryRun"] = 4, ["DryRunActions"] = "[\"isolate-device\",\"close-incident\"]" }]
+        : [new JsonObject { ["Incidents"] = 12, ["High"] = 2, ["Medium"] = 5, ["Low"] = 4, ["Informational"] = 1, ["MeanMinutesToContain"] = 17.5 }];
+
+    [Fact]
+    public async Task Builds_and_posts_the_report()
+    {
+        Script();
+        var report = await _kit.Reports.RunAsync(default);
+
+        Assert.NotNull(report);
+        Assert.Equal((12, 2, 9, 3, 1, 1, 4), (report!.Incidents, report.High, report.ActionsTaken, report.Approved, report.TimedOut, report.SkippedProtected, report.DryRunActions));
+        Assert.Equal(17.5, report.MeanMinutesToContain);
+        Assert.Equal(["close-incident", "isolate-device"], report.ActionsStillInDryRun);
+        var (_, priority, email) = Assert.Single(_kit.Notifications.Posted);
+        Assert.False(priority);
+        Assert.Null(email);
+        Assert.Equal(TimeSpan.FromDays(7), _kit.SentinelLogs.Queries[0].Timespan);
+    }
+
+    [Fact]
+    public async Task Emails_valid_addresses_when_configured()
+    {
+        Script();
+        _kit.Config.Report.EmailTo = ["soc@contoso.com", "not an address", "SOC@contoso.com"];
+        await _kit.Reports.RunAsync(default);
+        var email = Assert.Single(_kit.Notifications.Posted).Email!;
+        Assert.Equal(["soc@contoso.com"], email.To);
+        Assert.Contains("<h2>SOAR weekly report</h2>", email.Html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_failing_query_still_posts_with_a_note()
+    {
+        _kit.SentinelLogs.Throw = new InvalidOperationException("LA down");
+        var report = await _kit.Reports.RunAsync(default);
+        Assert.Equal(2, report!.Notes.Count);
+        Assert.Single(_kit.Notifications.Posted);
+    }
+
+    [Theory]
+    [InlineData(SoarMode.Off, true)]
+    [InlineData(SoarMode.Enforce, false)]
+    public async Task Skipped_when_off_or_switched_off(SoarMode mode, bool quickWinOn)
+    {
+        _kit.Config.Mode = mode;
+        _kit.Config.QuickWins[QuickWins.WeeklyReport] = quickWinOn;
+        Assert.Null(await _kit.Reports.RunAsync(default));
+        Assert.Empty(_kit.Notifications.Posted);
+    }
+}

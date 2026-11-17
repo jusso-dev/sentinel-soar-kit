@@ -1,0 +1,112 @@
+{
+  "$schema": "../../schemas/soar.config.schema.json",
+  "client": "template",
+  "tenantId": "00000000-0000-0000-0000-000000000000",
+  "mode": "DryRun",
+  "actions": {
+    "IsolateDevice": {
+      "enabled": true
+    }
+  },
+  "protectedIdentities": {
+    "groupId": "00000000-0000-0000-0000-000000000000",
+    "upnPatterns": [
+      "breakglass*@*",
+      "*-admin@*"
+    ]
+  },
+  "protectedDevices": {
+    "tags": [
+      "soar-no-isolate"
+    ],
+    "deviceGroups": [
+      "Domain Controllers"
+    ],
+    "devices": []
+  },
+  "allowlist": {
+    "domains": [
+      "example.com"
+    ],
+    "ipRanges": [],
+    "fileHashes": []
+  },
+  "approvals": {
+    "approverGroupId": "00000000-0000-0000-0000-000000000000",
+    "highSeverityTimeout": "00:30:00",
+    "defaultTimeout": "04:00:00"
+  },
+  "fanOut": {
+    "maxUsers": 5,
+    "maxDevices": 10,
+    "maxIndicators": 20
+  },
+  "indicators": {
+    "expiryDays": 30
+  },
+  "quickWins": {
+    "phishing": true,
+    "enrichmentComment": true,
+    "severityNotify": true,
+    "deviceMalware": true,
+    "riskySignIn": true,
+    "inboxRules": true,
+    "breakGlassPage": true,
+    "privilegedRoleOutsidePim": true,
+    "riskyOAuthConsent": true,
+    "noiseReduction": true,
+    "weeklyReport": true
+  },
+  "licences": {
+    "defenderForOffice365Plan": 2,
+    "defenderForEndpointPlan": 2,
+    "entraIdP2": true,
+    "defenderForCloudApps": true,
+    "workloadIdPremium": false
+  },
+  "businessHours": {
+    "timeZone": "AUS Eastern Standard Time",
+    "start": "08:00",
+    "end": "18:00",
+    "days": [
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday"
+    ]
+  },
+  "noiseReduction": {
+    "duplicateWindow": "1.00:00:00",
+    "defaultDryRunPeriod": "14.00:00:00",
+    "knownBenign": [
+      {
+        "name": "Example: vulnerability scanner",
+        "titlePattern": "Nessus scan from *",
+        "owner": "secops@example.com",
+        "addedOn": "2026-11-17",
+        "reviewBy": "2027-02-17"
+      }
+    ]
+  },
+  "phishing": {
+    "copySearchWindow": "7.00:00:00",
+    "maxCopies": 200,
+    "forcePasswordChangeWithoutRiskPolicy": false,
+    "closeClean": true
+  },
+  "enrichment": {
+    "signInTable": "EntraIdSignInEvents",
+    "signInLookback": "7.00:00:00",
+    "relatedIncidentLookback": "7.00:00:00",
+    "maxEntities": 10
+  },
+  "report": {
+    "schedule": "0 0 22 * * 0",
+    "emailTo": []
+  },
+  "network": {
+    "tier": "standard",
+    "addressSpace": "10.250.0.0/24"
+  }
+}

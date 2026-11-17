@@ -1,0 +1,91 @@
+using System.Net;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Soar.Clients.Http;
+using Soar.Core;
+using Soar.Core.Abstractions;
+using Soar.Core.Actions;
+using Soar.Core.Approvals;
+using Soar.Core.Audit;
+using Soar.Core.Options;
+using Soar.Core.State;
+using Soar.Core.Workflow;
+
+namespace Soar.Clients.Tests;
+
+public class RetryPolicyTests
+{
+    [Theory]
+    [InlineData("POST", HttpStatusCode.TooManyRequests, true)]
+    [InlineData("GET", HttpStatusCode.TooManyRequests, true)]
+    [InlineData("GET", HttpStatusCode.ServiceUnavailable, true)]
+    [InlineData("GET", HttpStatusCode.InternalServerError, true)]
+    [InlineData("GET", HttpStatusCode.RequestTimeout, true)]
+    [InlineData("POST", HttpStatusCode.ServiceUnavailable, false)]
+    [InlineData("PATCH", HttpStatusCode.InternalServerError, false)]
+    [InlineData("PUT", HttpStatusCode.BadGateway, false)]
+    [InlineData("GET", HttpStatusCode.NotFound, false)]
+    [InlineData("GET", HttpStatusCode.Forbidden, false)]
+    [InlineData("GET", HttpStatusCode.OK, false)]
+    public void Only_429_or_safe_method_failures_are_retried(string method, HttpStatusCode status, bool expected) =>
+        Assert.Equal(expected, RetryPolicy.ShouldRetry(new HttpMethod(method), status, null));
+
+    [Fact]
+    public void Network_errors_retry_only_for_get()
+    {
+        Assert.True(RetryPolicy.ShouldRetry(HttpMethod.Get, null, new HttpRequestException()));
+        Assert.False(RetryPolicy.ShouldRetry(HttpMethod.Post, null, new HttpRequestException()));
+    }
+}
+
+public class ServiceWiringTests
+{
+    [Fact]
+    public void Everything_resolves_from_config_alone()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Soar:Mode"] = "ApprovalOnly",
+            ["Soar:Actions:IsolateDevice:Enabled"] = "false",
+            ["Soar:Clients:SentinelWorkspaceId"] = "99999999-8888-7777-6666-555555555555",
+        }).Build();
+
+        var services = new ServiceCollection()
+            .AddLogging()
+            .Configure<SoarOptions>(config.GetSection(SoarOptions.SectionName))
+            .AddSoarCore()
+            .AddSoarClients(config);
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+
+        Assert.NotNull(provider.GetRequiredService<WorkflowServices>());
+        Assert.NotNull(provider.GetRequiredService<IUserDirectory>());
+        Assert.NotNull(provider.GetRequiredService<IThreatIntelLookup>());
+        Assert.IsType<InMemoryAuditSink>(provider.GetRequiredService<IAuditSink>());
+        Assert.IsType<InMemoryIdempotencyStore>(provider.GetRequiredService<IIdempotencyStore>());
+        Assert.IsType<NullApprovalRequester>(provider.GetRequiredService<IApprovalRequester>());
+        Assert.Equal(Core.Model.ActionNames.All.Order(), provider.GetServices<IResponseAction>().Select(a => a.Name).Order());
+        Assert.NotNull(provider.GetRequiredService<Core.Reports.WeeklyReportService>());
+        Assert.NotNull(provider.GetRequiredService<Core.Abstractions.IHuntingClient>());
+        Assert.NotNull(provider.GetRequiredService<Core.Abstractions.ISentinelLogsClient>());
+        Assert.NotNull(provider.GetRequiredService<Core.Abstractions.IMailboxRuleClient>());
+        Assert.NotNull(provider.GetRequiredService<Core.Abstractions.IOAuthGrantClient>());
+        Assert.IsType<NullNotificationClient>(provider.GetRequiredService<Core.Abstractions.INotificationClient>());
+
+        var options = provider.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<SoarOptions>>().CurrentValue;
+        Assert.Equal(Core.Model.SoarMode.ApprovalOnly, options.Mode);
+        Assert.False(options.IsActionEnabled(Core.Model.ActionNames.IsolateDevice));
+        Assert.True(options.IsActionEnabled(Core.Model.ActionNames.RunAvScan));
+    }
+
+    [Fact]
+    public void Managed_identity_is_pinned_when_a_client_id_is_set()
+    {
+        Assert.IsType<global::Azure.Identity.ManagedIdentityCredential>(ServiceCollectionExtensions.CreateCredential(new ClientOptions { ManagedIdentityClientId = Guid.NewGuid().ToString() }));
+        Assert.IsType<global::Azure.Identity.DefaultAzureCredential>(ServiceCollectionExtensions.CreateCredential(new ClientOptions()));
+    }
+
+    [Fact]
+    public void Approval_callback_url_is_escaped() =>
+        Assert.Equal("https://func.example/api/approvals/respond-user-abc", ApprovalWorkflowClient.CallbackUrl(new Uri("https://func.example/"), "respond-user-abc").ToString());
+}

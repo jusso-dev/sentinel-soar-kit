@@ -1,0 +1,501 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jusso-dev/sentinel-soar-kit/schemas/soar.config.schema.json",
+  "title": "Sentinel SOAR kit: per-client config",
+  "description": "clients/<name>/soar.config.json. Holds IDs, never secrets (DESIGN.md 12). Values map onto Soar__* app settings at deploy time.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "client",
+    "tenantId",
+    "mode",
+    "protectedIdentities",
+    "approvals",
+    "network"
+  ],
+  "$defs": {
+    "guid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "machineIdOrName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "duration": {
+      "type": "string",
+      "pattern": "^\\d{2}:\\d{2}:\\d{2}$|^\\d+\\.\\d{2}:\\d{2}:\\d{2}$"
+    }
+  },
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "client": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,30}$",
+      "description": "Short client name, same as the folder."
+    },
+    "tenantId": {
+      "$ref": "#/$defs/guid"
+    },
+    "mode": {
+      "enum": [
+        "Off",
+        "DryRun",
+        "ApprovalOnly",
+        "Enforce"
+      ],
+      "description": "Kill switch (DESIGN.md 9.3). New deployments start in DryRun."
+    },
+    "actions": {
+      "type": "object",
+      "description": "Per-action switches, keyed by action config key.",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^(RevokeSessions|DisableUser|ConfirmCompromised|IsolateDevice|RunAvScan|CollectPackage|BlockIndicator|SoftDeleteEmail|ForcePasswordChange|DeleteInboxRule|RevokeOauthGrant|CloseIncident|NotifyTeams)$": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled"
+          ]
+        }
+      }
+    },
+    "protectedIdentities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "groupId"
+      ],
+      "properties": {
+        "groupId": {
+          "$ref": "#/$defs/guid",
+          "description": "SOAR-Protected-Identities object ID."
+        },
+        "roleTemplateIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/guid"
+          },
+          "description": "Added to the default protected role list (12 privileged built-in roles). Can't remove defaults."
+        },
+        "upnPatterns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 3
+          }
+        }
+      }
+    },
+    "protectedDevices": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deviceGroups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/machineIdOrName"
+          }
+        }
+      }
+    },
+    "allowlist": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "hostname"
+          }
+        },
+        "ipRanges": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F:.]+(/\\d{1,3})?$"
+          }
+        },
+        "fileHashes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^([0-9a-fA-F]{32}|[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
+          }
+        }
+      }
+    },
+    "approvals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "approverGroupId"
+      ],
+      "properties": {
+        "approverGroupId": {
+          "$ref": "#/$defs/guid",
+          "description": "SOAR-Approvers object ID."
+        },
+        "highSeverityTimeout": {
+          "$ref": "#/$defs/duration"
+        },
+        "defaultTimeout": {
+          "$ref": "#/$defs/duration"
+        },
+        "teamId": {
+          "$ref": "#/$defs/guid"
+        },
+        "channelId": {
+          "type": "string"
+        }
+      }
+    },
+    "fanOut": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxUsers": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "maxDevices": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "maxIndicators": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      }
+    },
+    "indicators": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expiryDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365
+        }
+      }
+    },
+    "callers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowedAppIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/guid"
+          },
+          "minItems": 1
+        },
+        "requiredRole": {
+          "type": "string"
+        }
+      }
+    },
+    "quickWins": {
+      "type": "object",
+      "description": "Quick-win toggles (DESIGN.md 7). Missing means on. Also switch automation rules, analytics rules and Graph grants at deploy time.",
+      "additionalProperties": false,
+      "properties": {
+        "phishing": {
+          "type": "boolean"
+        },
+        "enrichmentComment": {
+          "type": "boolean"
+        },
+        "severityNotify": {
+          "type": "boolean"
+        },
+        "deviceMalware": {
+          "type": "boolean"
+        },
+        "riskySignIn": {
+          "type": "boolean"
+        },
+        "inboxRules": {
+          "type": "boolean"
+        },
+        "breakGlassPage": {
+          "type": "boolean"
+        },
+        "privilegedRoleOutsidePim": {
+          "type": "boolean"
+        },
+        "riskyOAuthConsent": {
+          "type": "boolean"
+        },
+        "noiseReduction": {
+          "type": "boolean"
+        },
+        "weeklyReport": {
+          "type": "boolean"
+        }
+      }
+    },
+    "licences": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "defenderForOffice365Plan": {
+          "enum": [
+            0,
+            1,
+            2
+          ]
+        },
+        "defenderForEndpointPlan": {
+          "enum": [
+            0,
+            1,
+            2
+          ]
+        },
+        "entraIdP2": {
+          "type": "boolean"
+        },
+        "defenderForCloudApps": {
+          "type": "boolean"
+        },
+        "workloadIdPremium": {
+          "type": "boolean"
+        }
+      }
+    },
+    "businessHours": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "When Medium incidents get a Teams card (7.3).",
+      "properties": {
+        "timeZone": {
+          "type": "string",
+          "minLength": 1,
+          "description": "IANA (Australia/Sydney) or Windows (AUS Eastern Standard Time) ID. Unknown IDs count as always inside business hours."
+        },
+        "start": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "end": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "days": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "Sunday",
+              "Monday",
+              "Tuesday",
+              "Wednesday",
+              "Thursday",
+              "Friday",
+              "Saturday"
+            ]
+          }
+        }
+      }
+    },
+    "noiseReduction": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Quick win 7.10.",
+      "properties": {
+        "duplicateWindow": {
+          "$ref": "#/$defs/duration"
+        },
+        "defaultDryRunPeriod": {
+          "$ref": "#/$defs/duration",
+          "description": "A new rule only comments 'would have closed' for this long after addedOn. Default 14.00:00:00."
+        },
+        "knownBenign": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "titlePattern",
+              "owner",
+              "reviewBy",
+              "addedOn"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "titlePattern": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 300,
+                "description": "Glob over the incident title (* and ?). Must not be only wildcards.",
+                "pattern": "[^*?]"
+              },
+              "owner": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Named owner (7.10)."
+              },
+              "reviewBy": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2})?(Z|[+-]\\d{2}:\\d{2}))?$",
+                "description": "After this the rule stops closing incidents until reviewed."
+              },
+              "addedOn": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2})?(Z|[+-]\\d{2}:\\d{2}))?$",
+                "description": "Starts the default DryRun period."
+              },
+              "dryRunUntil": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2})?(Z|[+-]\\d{2}:\\d{2}))?$",
+                "description": "Optional: comment only until this date."
+              }
+            }
+          }
+        }
+      }
+    },
+    "phishing": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Quick win 7.1.",
+      "properties": {
+        "copySearchWindow": {
+          "$ref": "#/$defs/duration"
+        },
+        "maxCopies": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "forcePasswordChangeWithoutRiskPolicy": {
+          "type": "boolean",
+          "description": "Plan force-password-change for users who clicked. For clients without risk-based Conditional Access. Needs User-PasswordProfile.ReadWrite.All."
+        },
+        "closeClean": {
+          "type": "boolean",
+          "description": "Close clean reports as FalsePositive. Default true."
+        }
+      }
+    },
+    "enrichment": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Enrichment sources (5.4, 7.2).",
+      "properties": {
+        "signInTable": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+          "description": "Advanced Hunting sign-in table: EntraIdSignInEvents (default) or AADSignInEventsBeta."
+        },
+        "signInLookback": {
+          "$ref": "#/$defs/duration"
+        },
+        "relatedIncidentLookback": {
+          "$ref": "#/$defs/duration"
+        },
+        "maxEntities": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      }
+    },
+    "report": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Quick win 7.11.",
+      "properties": {
+        "schedule": {
+          "type": "string",
+          "pattern": "^\\S+ \\S+ \\S+ \\S+ \\S+ \\S+$",
+          "description": "NCRONTAB with seconds, in UTC (Flex Consumption has no WEBSITE_TIME_ZONE). Example 0 0 22 * * 0 is Monday 08:00 AEST."
+        },
+        "emailTo": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "email"
+          }
+        }
+      }
+    },
+    "pilot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "userGroupId": {
+          "$ref": "#/$defs/guid"
+        },
+        "deviceTag": {
+          "type": "string"
+        }
+      }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tier",
+        "addressSpace"
+      ],
+      "properties": {
+        "tier": {
+          "enum": [
+            "standard",
+            "strict",
+            "none"
+          ],
+          "description": "none is for test and demo only (DESIGN.md 10.3)."
+        },
+        "addressSpace": {
+          "type": "string",
+          "pattern": "^\\d{1,3}(\\.\\d{1,3}){3}/\\d{1,2}$"
+        },
+        "centralPrivateDnsResourceGroupId": {
+          "type": "string"
+        },
+        "egressAllowlistAdditions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

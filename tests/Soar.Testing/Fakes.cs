@@ -1,0 +1,297 @@
+using System.Collections.Concurrent;
+using Soar.Core.Abstractions;
+
+namespace Soar.Testing;
+
+/// <summary>In-memory Entra directory. Records every lookup.</summary>
+public sealed class FakeUserDirectory : IUserDirectory
+{
+    public Dictionary<string, DirectoryUser> Users { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, HashSet<string>> GroupMembers { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, List<string>> Roles { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Exception? ThrowOnLookup { get; set; }
+    public int Lookups { get; private set; }
+
+    public FakeUserDirectory AddUser(string id, string upn, bool enabled = true)
+    {
+        var user = new DirectoryUser(id, upn, enabled, upn);
+        Users[id] = user;
+        Users[upn] = user;
+        return this;
+    }
+
+    public FakeUserDirectory AddToGroup(string groupId, string userId)
+    {
+        if (!GroupMembers.TryGetValue(groupId, out var members))
+        {
+            GroupMembers[groupId] = members = new(StringComparer.OrdinalIgnoreCase);
+        }
+
+        members.Add(userId);
+        return this;
+    }
+
+    public FakeUserDirectory AddRole(string userId, string roleTemplateId)
+    {
+        if (!Roles.TryGetValue(userId, out var roles))
+        {
+            Roles[userId] = roles = [];
+        }
+
+        roles.Add(roleTemplateId);
+        return this;
+    }
+
+    public Task<DirectoryUser?> GetUserAsync(string idOrUpn, CancellationToken ct)
+    {
+        Lookups++;
+        if (ThrowOnLookup is not null)
+        {
+            throw ThrowOnLookup;
+        }
+
+        return Task.FromResult(Users.GetValueOrDefault(idOrUpn));
+    }
+
+    public Task<bool> IsMemberOfGroupAsync(string userId, string groupId, CancellationToken ct) =>
+        Task.FromResult(GroupMembers.TryGetValue(groupId, out var m) && m.Contains(userId));
+
+    public Task<IReadOnlyCollection<string>> GetDirectoryRoleTemplateIdsAsync(string userId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyCollection<string>>(Roles.TryGetValue(userId, out var r) ? r : []);
+}
+
+/// <summary>Records identity write calls.</summary>
+public sealed class FakeIdentityClient : IIdentityResponseClient
+{
+    public ConcurrentQueue<string> Calls { get; } = new();
+    public Exception? ThrowOnCall { get; set; }
+
+    public Task RevokeSignInSessionsAsync(string userId, CancellationToken ct) => Record($"revoke:{userId}");
+    public Task SetAccountEnabledAsync(string userId, bool enabled, CancellationToken ct) => Record($"enabled={enabled}:{userId}");
+    public Task ConfirmCompromisedAsync(string userId, CancellationToken ct) => Record($"confirm:{userId}");
+    public Task DismissRiskAsync(string userId, CancellationToken ct) => Record($"dismiss:{userId}");
+    public Task SetForceChangePasswordAsync(string userId, bool force, CancellationToken ct) => Record($"force-password={force}:{userId}");
+
+    private Task Record(string call)
+    {
+        if (ThrowOnCall is not null)
+        {
+            throw ThrowOnCall;
+        }
+
+        Calls.Enqueue(call);
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>In-memory Defender for Endpoint. Records every write.</summary>
+public sealed class FakeDefenderClient : IDefenderClient
+{
+    public Dictionary<string, DefenderMachine> Machines { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<(string MachineId, string Type)> Pending { get; } = [];
+    public ConcurrentQueue<string> Calls { get; } = new();
+    public List<IndicatorSubmission> Indicators { get; } = [];
+    public Exception? ThrowOnMachineLookup { get; set; }
+    private int _next;
+
+    public FakeDefenderClient AddMachine(string id, string? name = null, string? group = null, params string[] tags)
+    {
+        Machines[id] = new DefenderMachine(id, name, tags, group, "Active", "Medium", "10.1.1.1", "Windows11", "Low");
+        return this;
+    }
+
+    public Task<DefenderMachine?> GetMachineAsync(string machineId, CancellationToken ct)
+    {
+        if (ThrowOnMachineLookup is not null)
+        {
+            throw ThrowOnMachineLookup;
+        }
+
+        return Task.FromResult(Machines.GetValueOrDefault(machineId));
+    }
+
+    public Task<bool> HasPendingMachineActionAsync(string machineId, string actionType, CancellationToken ct) =>
+        Task.FromResult(Pending.Contains((machineId, actionType)));
+
+    public Task<MachineActionResult> IsolateAsync(string machineId, IsolationType type, string comment, CancellationToken ct) =>
+        Action($"isolate:{type}:{machineId}");
+
+    public Task<MachineActionResult> UnisolateAsync(string machineId, string comment, CancellationToken ct) =>
+        Action($"unisolate:{machineId}");
+
+    public Task<MachineActionResult> RunAntiVirusScanAsync(string machineId, string comment, CancellationToken ct) =>
+        Action($"scan:{machineId}");
+
+    public Task<MachineActionResult> CollectInvestigationPackageAsync(string machineId, string comment, CancellationToken ct) =>
+        Action($"collect:{machineId}");
+
+    public Task<string> SubmitIndicatorAsync(IndicatorSubmission indicator, CancellationToken ct)
+    {
+        Indicators.Add(indicator);
+        Calls.Enqueue($"indicator:{indicator.Type}:{indicator.Value}");
+        return Task.FromResult($"ind-{Interlocked.Increment(ref _next)}");
+    }
+
+    public Task DeleteIndicatorAsync(string indicatorId, CancellationToken ct)
+    {
+        Calls.Enqueue($"delete-indicator:{indicatorId}");
+        return Task.CompletedTask;
+    }
+
+    private Task<MachineActionResult> Action(string call)
+    {
+        Calls.Enqueue(call);
+        return Task.FromResult(new MachineActionResult($"ma-{Interlocked.Increment(ref _next)}", "Pending"));
+    }
+}
+
+public sealed class FakeEmailClient : IEmailRemediationClient
+{
+    public ConcurrentQueue<(string MessageId, IReadOnlyList<string> Recipients, EmailRemediationAction Action)> Calls { get; } = new();
+
+    public Task<string?> RemediateAsync(string networkMessageId, IReadOnlyList<string> recipients, EmailRemediationAction action, string displayName, string description, CancellationToken ct)
+    {
+        Calls.Enqueue((networkMessageId, recipients, action));
+        return Task.FromResult<string?>("https://security.microsoft.com/action-center/history?bulkId=1");
+    }
+}
+
+public sealed class FakeIncidentWriter : IIncidentWriter
+{
+    public List<(string Incident, string Message)> Comments { get; } = [];
+    public List<(string Incident, IReadOnlyCollection<string> Labels)> Labels { get; } = [];
+    public List<(string Incident, Soar.Core.Model.IncidentClassification Classification, string Comment)> Closed { get; } = [];
+    public Exception? ThrowOnLabels { get; set; }
+
+    public Task CloseAsync(string incidentArmId, Soar.Core.Model.IncidentClassification classification, string comment, CancellationToken ct)
+    {
+        Closed.Add((incidentArmId, classification, comment));
+        return Task.CompletedTask;
+    }
+
+    public Task AddCommentAsync(string incidentArmId, string message, CancellationToken ct)
+    {
+        Comments.Add((incidentArmId, message));
+        return Task.CompletedTask;
+    }
+
+    public Task AddLabelsAsync(string incidentArmId, IReadOnlyCollection<string> labels, CancellationToken ct)
+    {
+        if (ThrowOnLabels is not null)
+        {
+            throw ThrowOnLabels;
+        }
+
+        Labels.Add((incidentArmId, labels));
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class FakeThreatIntel : IThreatIntelLookup
+{
+    public HashSet<string> Known { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public Task<IReadOnlySet<string>> FindMatchesAsync(IReadOnlyCollection<string> values, CancellationToken ct) =>
+        Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(values.Where(Known.Contains), StringComparer.OrdinalIgnoreCase));
+}
+
+public sealed class FakeUserProfiles : IUserProfileClient
+{
+    public Dictionary<string, UserProfile> Profiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> Risk { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Exception? ThrowOnRisk { get; set; }
+
+    public Task<UserProfile?> GetProfileAsync(string idOrUpn, CancellationToken ct) => Task.FromResult(Profiles.GetValueOrDefault(idOrUpn));
+
+    public Task<string?> GetRiskLevelAsync(string userId, CancellationToken ct) =>
+        ThrowOnRisk is not null ? throw ThrowOnRisk : Task.FromResult<string?>(Risk.GetValueOrDefault(userId, "none"));
+}
+
+/// <summary>Records every query; returns rows from a responder function keyed on query text.</summary>
+public class FakeKqlClient
+{
+    public List<(string Query, TimeSpan Timespan)> Queries { get; } = [];
+    public Func<string, IReadOnlyList<System.Text.Json.Nodes.JsonObject>> Respond { get; set; } = _ => [];
+    public Exception? Throw { get; set; }
+
+    public Task<IReadOnlyList<System.Text.Json.Nodes.JsonObject>> QueryAsync(string query, TimeSpan timespan, CancellationToken ct)
+    {
+        Queries.Add((query, timespan));
+        return Throw is not null ? throw Throw : Task.FromResult(Respond(query));
+    }
+}
+
+public sealed class FakeHunting : FakeKqlClient, IHuntingClient;
+
+public sealed class FakeSentinelLogs : FakeKqlClient, ISentinelLogsClient;
+
+public sealed class FakeMailboxRules : IMailboxRuleClient
+{
+    public Dictionary<string, List<InboxRule>> Rules { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> Folders { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<(string User, string RuleId)> Deleted { get; } = [];
+
+    public Task<IReadOnlyList<InboxRule>> ListInboxRulesAsync(string userId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<InboxRule>>(Rules.TryGetValue(userId, out var r) ? [.. r] : []);
+
+    public Task<string?> GetFolderNameAsync(string userId, string folderId, CancellationToken ct) => Task.FromResult(Folders.GetValueOrDefault(folderId));
+
+    public Task DeleteInboxRuleAsync(string userId, string ruleId, CancellationToken ct)
+    {
+        Deleted.Add((userId, ruleId));
+        Rules.GetValueOrDefault(userId)?.RemoveAll(r => r.Id == ruleId);
+        return Task.CompletedTask;
+    }
+
+    public static InboxRule Rule(string id, string name, IReadOnlyList<string>? forwardTo = null, bool delete = false, string? moveTo = null,
+        IReadOnlyList<string>? subjectContains = null, bool markAsRead = false, IReadOnlyList<string>? redirectTo = null) =>
+        new(id, name, true, forwardTo ?? [], redirectTo ?? [], [], delete, false, markAsRead, moveTo, subjectContains ?? [], [], [], [], []);
+}
+
+public sealed class FakeOAuthGrants : IOAuthGrantClient
+{
+    public Dictionary<string, ServicePrincipalInfo> ServicePrincipals { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<OAuthGrant> Grants { get; } = [];
+    public List<string> Deleted { get; } = [];
+    public List<OAuthGrant> Created { get; } = [];
+
+    public Task<ServicePrincipalInfo?> GetServicePrincipalByAppIdAsync(string appId, CancellationToken ct) =>
+        Task.FromResult(ServicePrincipals.GetValueOrDefault(appId));
+
+    public Task<IReadOnlyList<OAuthGrant>> ListGrantsForClientAsync(string clientServicePrincipalId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<OAuthGrant>>([.. Grants.Where(g => g.ClientId == clientServicePrincipalId)]);
+
+    public Task DeleteGrantAsync(string grantId, CancellationToken ct)
+    {
+        Deleted.Add(grantId);
+        return Task.CompletedTask;
+    }
+
+    public Task<string> CreateGrantAsync(OAuthGrant grant, CancellationToken ct)
+    {
+        Created.Add(grant);
+        return Task.FromResult("recreated-1");
+    }
+}
+
+public sealed class FakeNotifications : INotificationClient
+{
+    public List<(System.Text.Json.Nodes.JsonObject Card, bool Priority, CardEmail? Email)> Posted { get; } = [];
+
+    public Task PostCardAsync(System.Text.Json.Nodes.JsonObject card, bool priority, CardEmail? email, CancellationToken ct)
+    {
+        Posted.Add((card, priority, email));
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class FakeApprovalRequester : Soar.Core.Approvals.IApprovalRequester
+{
+    public List<(Soar.Core.Approvals.ApprovalRequest Request, System.Text.Json.Nodes.JsonObject Card)> Requests { get; } = [];
+
+    public Task RequestAsync(Soar.Core.Approvals.ApprovalRequest request, System.Text.Json.Nodes.JsonObject card, CancellationToken ct)
+    {
+        Requests.Add((request, card));
+        return Task.CompletedTask;
+    }
+}

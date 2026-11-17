@@ -1,0 +1,90 @@
+{
+  "eventUniqueId": "a1b2c3d4-0009-4000-8000-000000000009",
+  "objectSchemaType": "Incident",
+  "objectEventType": "Create",
+  "workspaceInfo": {
+    "SubscriptionId": "11111111-2222-3333-4444-555555555555",
+    "ResourceGroupName": "rg-sentinel",
+    "WorkspaceName": "law-sentinel"
+  },
+  "workspaceId": "99999999-8888-7777-6666-555555555555",
+  "object": {
+    "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/a1b2c3d4-0009-4000-8000-000000000009",
+    "name": "a1b2c3d4-0009-4000-8000-000000000009",
+    "type": "Microsoft.SecurityInsights/Incidents",
+    "etag": "\"0300a1b2-0000-0000-0000-000000000000\"",
+    "properties": {
+      "title": "Entities with hostile values",
+      "severity": "High",
+      "status": "New",
+      "incidentNumber": 109,
+      "createdTimeUtc": "2026-11-17T01:00:00Z",
+      "labels": [],
+      "additionalData": {
+        "alertsCount": 1,
+        "alertProductNames": [
+          "Microsoft Sentinel"
+        ]
+      },
+      "relatedEntities": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Account-1",
+          "kind": "Account",
+          "properties": {
+            "accountName": "x' or 1==1 //",
+            "upnSuffix": "contoso.com"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Host-2",
+          "kind": "Host",
+          "properties": {
+            "hostName": "WS-01; rm -rf /",
+            "additionalData": {
+              "MdatpDeviceId": "not-a-machine-id"
+            }
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Ip-3",
+          "kind": "Ip",
+          "properties": {
+            "address": "999.1.1.1"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Url-4",
+          "kind": "Url",
+          "properties": {
+            "url": "javascript:alert(1)"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/FileHash-5",
+          "kind": "FileHash",
+          "properties": {
+            "algorithm": "SHA256",
+            "hashValue": "zzzz"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/MailMessage-6",
+          "kind": "MailMessage",
+          "properties": {
+            "networkMessageId": "nope",
+            "recipient": "x"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Account-7",
+          "kind": "Account",
+          "properties": {
+            "accountName": "dave",
+            "upnSuffix": "contoso.com",
+            "aadUserId": "dddddddd-1111-2222-3333-444444444444"
+          }
+        }
+      ]
+    }
+  }
+}

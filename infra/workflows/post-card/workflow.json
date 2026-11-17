@@ -1,0 +1,132 @@
+{
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "triggers": {
+      "manual": {
+        "type": "Request",
+        "kind": "Http",
+        "inputs": {
+          "method": "POST",
+          "schema": {
+            "type": "object",
+            "required": [
+              "card"
+            ],
+            "properties": {
+              "card": {
+                "type": "object"
+              },
+              "priority": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "email": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "to": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "subject": {
+                    "type": "string"
+                  },
+                  "html": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "actions": {
+      "Accepted": {
+        "type": "Response",
+        "kind": "Http",
+        "runAfter": {},
+        "inputs": {
+          "statusCode": 202
+        }
+      },
+      "Post_card_in_a_chat_or_channel": {
+        "type": "ApiConnection",
+        "runAfter": {
+          "Accepted": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "host": {
+            "connection": {
+              "referenceName": "teams"
+            }
+          },
+          "method": "post",
+          "body": {
+            "messageBody": "@{string(triggerBody()?['card'])}",
+            "recipient": {
+              "groupId": "@parameters('teamsTeamId')",
+              "channelId": "@{if(equals(triggerBody()?['priority'], true), parameters('teamsPriorityChannelId'), parameters('teamsChannelId'))}"
+            }
+          },
+          "path": "/v1.0/teams/conversation/adaptivecard/poster/Flow bot/location/@{encodeURIComponent('Channel')}"
+        }
+      },
+      "Send_email_if_requested": {
+        "type": "If",
+        "runAfter": {
+          "Accepted": [
+            "Succeeded"
+          ]
+        },
+        "expression": {
+          "and": [
+            {
+              "not": {
+                "equals": [
+                  "@triggerBody()?['email']",
+                  "@null"
+                ]
+              }
+            }
+          ]
+        },
+        "actions": {
+          "Send_an_email_(V2)": {
+            "type": "ApiConnection",
+            "runAfter": {},
+            "inputs": {
+              "host": {
+                "connection": {
+                  "referenceName": "office365"
+                }
+              },
+              "method": "post",
+              "body": {
+                "To": "@{join(triggerBody()?['email']?['to'], ';')}",
+                "Subject": "@triggerBody()?['email']?['subject']",
+                "Body": "@triggerBody()?['email']?['html']",
+                "Importance": "@{if(equals(triggerBody()?['priority'], true), 'High', 'Normal')}"
+              },
+              "path": "/v2/Mail"
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        }
+      }
+    },
+    "outputs": {}
+  },
+  "kind": "Stateful"
+}

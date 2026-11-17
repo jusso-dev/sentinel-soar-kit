@@ -1,0 +1,160 @@
+namespace Soar.Core.Model;
+
+/// <summary>
+/// Everything the enrichment sources found (DESIGN.md 5.4, 7.2). Microsoft data only (D6). Every source is
+/// optional and fails soft: an error adds a note and never blocks the playbook.
+/// </summary>
+public sealed record IncidentEnrichment
+{
+    /// <summary>When enrichment ran. The decision engine uses this as "now" so planning stays deterministic.</summary>
+    public DateTimeOffset EnrichedAt { get; init; }
+
+    public IReadOnlyList<UserEnrichment> Users { get; init; } = [];
+    public IReadOnlyList<SignInSummary> SignIns { get; init; } = [];
+    public IReadOnlyList<DeviceEnrichment> Devices { get; init; } = [];
+    public IReadOnlyList<RelatedIncident> RelatedIncidents { get; init; } = [];
+    public EmailEnrichment? Email { get; init; }
+    public IReadOnlyList<InboxRuleFinding> InboxRules { get; init; } = [];
+    public IReadOnlyList<OAuthGrantFinding> OAuthGrants { get; init; } = [];
+
+    /// <summary>
+    /// Values that matched <c>ThreatIntelIndicators</c> but aren't incident indicator entities, for example
+    /// a phishing sender's address or domain.
+    /// </summary>
+    public IReadOnlyList<string> ThreatIntelMatches { get; init; } = [];
+
+    /// <summary>
+    /// Accounts the protected identity guard didn't clear (protected, or the check couldn't complete).
+    /// Noise reduction never closes an incident that has any (DESIGN.md 7.10).
+    /// </summary>
+    public IReadOnlyList<string> ProtectedAccounts { get; init; } = [];
+
+    /// <summary>Which sources ran, for the comment.</summary>
+    public IReadOnlyList<string> Sources { get; init; } = [];
+
+    /// <summary>Soft failures and caveats, for example "Sign-ins unavailable: HttpRequestException".</summary>
+    public IReadOnlyList<string> Notes { get; init; } = [];
+}
+
+public sealed record UserEnrichment(
+    string TargetId,
+    string UserPrincipalName,
+    string? DisplayName,
+    string? Department,
+    string? JobTitle,
+    bool AccountEnabled,
+    string? RiskLevel,
+    IReadOnlyList<string> DirectoryRoles);
+
+public sealed record SignInSummary(
+    string UserPrincipalName,
+    int SignIns,
+    int Failures,
+    IReadOnlyList<string> Countries,
+    IReadOnlyList<string> IpAddresses,
+    IReadOnlyList<string> Applications,
+    DateTimeOffset? LastSignIn);
+
+public sealed record DeviceEnrichment(
+    string MachineId,
+    string? ComputerDnsName,
+    string? OsPlatform,
+    string? RiskScore,
+    string? ExposureLevel,
+    string? HealthStatus,
+    string? DeviceGroup,
+    IReadOnlyList<string> Tags);
+
+public sealed record RelatedIncident(
+    string IncidentName,
+    int? IncidentNumber,
+    string Title,
+    string? Severity,
+    string? Status,
+    DateTimeOffset CreatedTime,
+    string? IncidentUrl,
+    bool SameTitle = false,
+    IReadOnlyList<string>? SharedEntities = null);
+
+/// <summary>Phishing data from Advanced Hunting (DESIGN.md 7.1 steps 2, 3 and 5).</summary>
+public sealed record EmailEnrichment
+{
+    /// <summary>Copies still in mailboxes: the reported message and near copies.</summary>
+    public IReadOnlyList<EmailCopy> Copies { get; init; } = [];
+
+    public IReadOnlyList<UrlClick> Clicks { get; init; } = [];
+
+    /// <summary>False when click follow-up didn't run (licence or error). Then "no clicks" means "unknown".</summary>
+    public bool ClicksChecked { get; init; }
+}
+
+public sealed record EmailCopy(
+    string NetworkMessageId,
+    string Recipient,
+    string? Sender,
+    string? Subject,
+    IReadOnlyList<string> Threats,
+    string? DeliveryLocation,
+    EmailAuthResult Authentication,
+    DateTimeOffset? Timestamp,
+    bool IsNearCopy);
+
+/// <summary>SPF, DKIM, DMARC and composite authentication from <c>EmailEvents.AuthenticationDetails</c>.</summary>
+public sealed record EmailAuthResult(string? Spf, string? Dkim, string? Dmarc, string? CompAuth)
+{
+    public static EmailAuthResult Unknown { get; } = new(null, null, null, null);
+
+    private static readonly string[] FailValues = ["fail", "softfail", "temperror", "permerror"];
+
+    /// <summary>
+    /// True only when there's evidence and nothing failed: at least one result is known, none is a failure,
+    /// and composite authentication (when present) is pass. Unknown is not "passed".
+    /// </summary>
+    public bool Passed
+    {
+        get
+        {
+            string?[] values = [Spf, Dkim, Dmarc, CompAuth];
+            var known = values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!.Trim()).ToList();
+            return known.Count > 0
+                && !known.Any(v => FailValues.Contains(v, StringComparer.OrdinalIgnoreCase))
+                && (string.IsNullOrWhiteSpace(CompAuth) || CompAuth.Trim().Equals("pass", StringComparison.OrdinalIgnoreCase));
+        }
+    }
+}
+
+public sealed record UrlClick(
+    string UserPrincipalName,
+    string Url,
+    string ActionType,
+    IReadOnlyList<string> Threats,
+    DateTimeOffset Timestamp,
+    string? NetworkMessageId)
+{
+    /// <summary>The user reached the URL (allowed, or clicked through a warning).</summary>
+    public bool Reached => ActionType.Equals("ClickAllowed", StringComparison.OrdinalIgnoreCase)
+        || ActionType.Equals("ClickedThrough", StringComparison.OrdinalIgnoreCase)
+        || ActionType.Equals("UrlScanInProgress", StringComparison.OrdinalIgnoreCase);
+}
+
+public sealed record InboxRuleFinding(
+    string UserTarget,
+    string RuleId,
+    string DisplayName,
+    bool IsEnabled,
+    bool Suspicious,
+    IReadOnlyList<string> Reasons,
+    string Summary);
+
+public sealed record OAuthGrantFinding(
+    string GrantId,
+    string AppId,
+    string? AppName,
+    string? Publisher,
+    string ClientServicePrincipalId,
+    string ResourceId,
+    string ConsentType,
+    string? PrincipalId,
+    string? PrincipalUpn,
+    IReadOnlyList<string> Scopes,
+    IReadOnlyList<string> HighRiskScopes);

@@ -1,0 +1,58 @@
+namespace Soar.Core.Model;
+
+/// <summary>A request to run one response action against one target (DESIGN.md 11.3).</summary>
+public sealed record ActionRequest(
+    string IncidentArmId,
+    string TargetId,
+    string Reason,
+    string? ApprovedBy,
+    string CorrelationId,
+    string Playbook = "",
+    IReadOnlyDictionary<string, string>? Parameters = null,
+    IncidentContext? Incident = null)
+{
+    public string? GetParameter(string name) =>
+        Parameters is not null && Parameters.TryGetValue(name, out var value) ? value : null;
+}
+
+public sealed record ActionResult(ActionStatus Status, string Message, string? ExternalId = null, string? ErrorCode = null)
+{
+    public static ActionResult Succeeded(string message, string? externalId = null) => new(ActionStatus.Succeeded, message, externalId);
+    public static ActionResult Skipped(string message, string? errorCode = null) => new(ActionStatus.Skipped, message, null, errorCode);
+    public static ActionResult Failed(string message, string errorCode) => new(ActionStatus.Failed, message, null, errorCode);
+    public static ActionResult Disabled(string message) => new(ActionStatus.Disabled, message);
+    public static ActionResult DryRun(string message) => new(ActionStatus.DryRun, message);
+}
+
+/// <summary>What is needed to undo an action that already ran. <see cref="ExternalId"/> comes from the audit row.</summary>
+public sealed record ActionRecord(
+    string IncidentArmId,
+    string ActionName,
+    string TargetId,
+    string? ExternalId,
+    string CorrelationId,
+    IReadOnlyDictionary<string, string>? Parameters = null);
+
+public sealed record GuardResult(bool Allowed, string? Code = null, string? Reason = null)
+{
+    public static GuardResult Allow() => new(true);
+    public static GuardResult Deny(string code, string reason) => new(false, code, reason);
+}
+
+/// <summary>Stable guard and skip codes. They end up in incident tags as <c>soar-skipped:&lt;code&gt;</c>.</summary>
+public static class GuardCodes
+{
+    public const string Protected = "protected";
+    public const string InvalidTarget = "invalid-target";
+    public const string NotFound = "not-found";
+    public const string Allowlisted = "allowlisted";
+    public const string GuardError = "guard-error";
+    public const string ApprovalRequired = "approval-required";
+    public const string AlreadyPending = "already-pending";
+    public const string Denied = "denied";
+    public const string SelfApproval = "self-approval";
+    public const string NotApprover = "not-approver";
+    public const string Misconfigured = "misconfigured";
+    public const string TimedOut = "timed-out";
+    public const string Expired = "expired";
+}

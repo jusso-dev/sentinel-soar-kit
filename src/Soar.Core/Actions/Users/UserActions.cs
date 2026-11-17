@@ -1,0 +1,115 @@
+using Soar.Core.Abstractions;
+using Soar.Core.Guards;
+using Soar.Core.Model;
+using Soar.Core.Validation;
+
+namespace Soar.Core.Actions.Users;
+
+/// <summary>Base for user actions: every one runs the protected identity guard.</summary>
+public abstract class UserActionBase(ActionServices services, ProtectedIdentityGuard guard) : ResponseActionBase(services)
+{
+    public override TargetKind TargetKind => TargetKind.User;
+
+    public override Task<GuardResult> CheckGuardsAsync(ActionRequest request, CancellationToken ct) =>
+        guard.CheckAsync(request.TargetId, ct);
+}
+
+/// <summary>Graph <c>POST /users/{id}/revokeSignInSessions</c> (DESIGN.md 6.2). No rollback: the user signs in again.</summary>
+public sealed class RevokeSessionsAction(ActionServices services, ProtectedIdentityGuard guard, IIdentityResponseClient identity)
+    : UserActionBase(services, guard)
+{
+    public override string Name => ActionNames.RevokeSessions;
+    public override ActionMode DefaultMode => ActionMode.Auto;
+
+    protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
+    {
+        await identity.RevokeSignInSessionsAsync(request.TargetId, ct).ConfigureAwait(false);
+        return ActionResult.Succeeded("Sign-in sessions revoked. Revocation can take a few minutes to apply.");
+    }
+}
+
+/// <summary>Graph <c>PATCH /users/{id}</c> with <c>accountEnabled: false</c>. Always approval-gated.</summary>
+public sealed class DisableUserAction(ActionServices services, ProtectedIdentityGuard guard, IIdentityResponseClient identity)
+    : UserActionBase(services, guard)
+{
+    public override string Name => ActionNames.DisableUser;
+    public override ActionMode DefaultMode => ActionMode.RequiresApproval;
+
+    protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
+    {
+        await identity.SetAccountEnabledAsync(request.TargetId, enabled: false, ct).ConfigureAwait(false);
+        return ActionResult.Succeeded("Account disabled.");
+    }
+
+    protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
+    {
+        await identity.SetAccountEnabledAsync(record.TargetId, enabled: true, ct).ConfigureAwait(false);
+        return ActionResult.Succeeded("Account re-enabled.");
+    }
+}
+
+/// <summary>
+/// Graph <c>POST /identityProtection/riskyUsers/confirmCompromised</c>. Drives the client's risk-based
+/// Conditional Access. Needs Entra ID P2. Rollback dismisses the risk.
+/// </summary>
+public sealed class ConfirmCompromisedAction(
+    ActionServices services,
+    ProtectedIdentityGuard guard,
+    IIdentityResponseClient identity,
+    IUserDirectory directory) : UserActionBase(services, guard)
+{
+    public override string Name => ActionNames.ConfirmCompromised;
+    public override ActionMode DefaultMode => ActionMode.Auto;
+
+    protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
+    {
+        var userId = await ResolveObjectIdAsync(request.TargetId, ct).ConfigureAwait(false);
+        if (userId is null)
+        {
+            return ActionResult.Skipped("User not found.", GuardCodes.NotFound);
+        }
+
+        await identity.ConfirmCompromisedAsync(userId, ct).ConfigureAwait(false);
+        return ActionResult.Succeeded("User confirmed compromised in ID Protection.", userId);
+    }
+
+    protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
+    {
+        var userId = record.ExternalId ?? await ResolveObjectIdAsync(record.TargetId, ct).ConfigureAwait(false);
+        if (userId is null)
+        {
+            return ActionResult.Skipped("User not found.", GuardCodes.NotFound);
+        }
+
+        await identity.DismissRiskAsync(userId, ct).ConfigureAwait(false);
+        return ActionResult.Succeeded("User risk dismissed.");
+    }
+
+    // riskyUsers takes object IDs only, not UPNs.
+    private async Task<string?> ResolveObjectIdAsync(string target, CancellationToken ct) =>
+        EntityValidator.IsGuid(target) ? target : (await directory.GetUserAsync(target, ct).ConfigureAwait(false))?.Id;
+}
+
+/// <summary>
+/// Require a password change at next sign-in (DESIGN.md 7.1 step 6, for clients without risk-based
+/// Conditional Access). Graph PATCH passwordProfile; least-privileged app permission
+/// User-PasswordProfile.ReadWrite.All. Always approval-gated. Rollback clears the flag.
+/// </summary>
+public sealed class ForcePasswordChangeAction(ActionServices services, ProtectedIdentityGuard guard, IIdentityResponseClient identity)
+    : UserActionBase(services, guard)
+{
+    public override string Name => ActionNames.ForcePasswordChange;
+    public override ActionMode DefaultMode => ActionMode.RequiresApproval;
+
+    protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
+    {
+        await identity.SetForceChangePasswordAsync(request.TargetId, force: true, ct).ConfigureAwait(false);
+        return ActionResult.Succeeded("Password change required at next sign-in.");
+    }
+
+    protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
+    {
+        await identity.SetForceChangePasswordAsync(record.TargetId, force: false, ct).ConfigureAwait(false);
+        return ActionResult.Succeeded("Password change requirement cleared.");
+    }
+}

@@ -1,0 +1,298 @@
+using Microsoft.Extensions.Options;
+using Soar.Core.Abstractions;
+using Soar.Core.Guards;
+using Soar.Core.Model;
+using Soar.Core.Options;
+using Soar.Core.Queries;
+using Soar.Core.Validation;
+
+namespace Soar.Core.Enrichment;
+
+/// <summary>
+/// Phishing data (DESIGN.md 7.1 steps 2, 3 and 5): copies and near copies still in mailboxes, their
+/// authentication results, and who clicked. Advanced Hunting through Graph (ThreatHunting.Read.All).
+/// </summary>
+public sealed class EmailEnrichmentSource(IHuntingClient hunting, IOptionsMonitor<SoarOptions> options) : IEnrichmentSource
+{
+    public string Name => "email";
+    public int Order => 50;
+
+    public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
+        playbook == PlaybookTypes.RespondEmail && config.IsQuickWinEnabled(QuickWins.Phishing) && incident.MailMessages.Count > 0;
+
+    public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
+    {
+        var config = options.CurrentValue;
+        var window = config.Phishing.CopySearchWindow;
+        var ids = incident.MailMessages.Select(m => m.NetworkMessageId).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var notes = new List<string>();
+
+        // 1. URL domains and attachment hashes of the reported messages, plus URL entities on the incident.
+        var artefacts = await hunting.QueryAsync(HuntingQueries.MessageArtefacts(ids, window), window, ct).ConfigureAwait(false);
+        var domains = artefacts.Where(r => r.Str("Kind") == "domain").Select(r => r.Str("Value")).OfType<string>()
+            .Concat(incident.Indicators.Where(i => i.Type == IndicatorType.Url).Select(i => new Uri(i.Value).Host))
+            .Where(EntityValidator.IsDomain).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
+        var hashes = artefacts.Where(r => r.Str("Kind") == "sha256").Select(r => r.Str("Value")).OfType<string>()
+            .Where(EntityValidator.IsSha256).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
+        var pairs = incident.MailMessages.Where(m => m.Sender is not null && !string.IsNullOrWhiteSpace(m.Subject))
+            .Select(m => (m.Sender!, m.Subject!)).Distinct().ToList();
+
+        // 2. Copies (same message) and near copies (same sender and subject, URL domain or attachment hash).
+        var rows = await hunting.QueryAsync(
+            HuntingQueries.EmailCopies(ids, pairs, domains, hashes, window, config.Phishing.MaxCopies + 1), window, ct).ConfigureAwait(false);
+        var copies = rows.Select(r => new EmailCopy(
+                (r.Str("NetworkMessageId") ?? "").ToLowerInvariant(),
+                r.Str("RecipientEmailAddress") ?? "",
+                r.Str("SenderFromAddress"),
+                r.Str("Subject"),
+                SplitThreats(r.Str("ThreatTypes")),
+                r.Str("LatestDeliveryLocation"),
+                new EmailAuthResult(r.Str("Spf"), r.Str("Dkim"), r.Str("Dmarc"), r.Str("CompAuth")),
+                r.Date("Timestamp"),
+                string.Equals(r.Str("IsNearCopy"), "true", StringComparison.OrdinalIgnoreCase)))
+            .Where(c => EntityValidator.IsNetworkMessageId(c.NetworkMessageId) && EntityValidator.IsEmailAddress(c.Recipient))
+            .ToList();
+        if (copies.Count > config.Phishing.MaxCopies)
+        {
+            notes.Add($"More than {config.Phishing.MaxCopies} copies found; only the first {config.Phishing.MaxCopies} are listed.");
+            copies = copies.Take(config.Phishing.MaxCopies).ToList();
+        }
+
+        // 3. Who clicked (needs Defender for Office 365 Plan 2 for UrlClickEvents).
+        var clicks = new List<UrlClick>();
+        var clicksChecked = false;
+        if (config.Licences.DefenderForOffice365Plan >= 2)
+        {
+            var clickIds = ids.Concat(copies.Select(c => c.NetworkMessageId)).Distinct(StringComparer.OrdinalIgnoreCase).Take(200).ToList();
+            var clickRows = await hunting.QueryAsync(HuntingQueries.UrlClicks(clickIds, window), window, ct).ConfigureAwait(false);
+            clicks = [.. clickRows.Select(r => new UrlClick(
+                    r.Str("AccountUpn") ?? "", r.Str("Url") ?? "", r.Str("ActionType") ?? "",
+                    SplitThreats(r.Str("ThreatTypes")), r.Date("Timestamp") ?? DateTimeOffset.MinValue, r.Str("NetworkMessageId")))
+                .Where(c => EntityValidator.IsUpn(c.UserPrincipalName))];
+            clicksChecked = true;
+        }
+        else
+        {
+            notes.Add("Click follow-up skipped: UrlClickEvents needs Defender for Office 365 Plan 2.");
+        }
+
+        return incident.With(e => e with
+        {
+            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked },
+            Notes = [.. e.Notes, .. notes],
+        });
+    }
+
+    internal static List<string> SplitThreats(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? [] : [.. value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+}
+
+/// <summary>
+/// Lists each account's inbox rules and flags suspicious ones (DESIGN.md 7.6). Graph MailboxSettings.Read
+/// (ReadWrite covers it).
+/// </summary>
+public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptionsMonitor<SoarOptions> options) : IEnrichmentSource
+{
+    /// <summary>Keywords typical of business email compromise rules hiding replies or payment talk.</summary>
+    public static IReadOnlyList<string> BecKeywords { get; } =
+    [
+        "invoice", "payment", "wire", "transfer", "bank", "remittance", "payroll", "urgent", "hacked", "phish",
+        "phishing", "spam", "fraud", "security", "password", "mfa", "helpdesk", "it support", "account", "ceo", "gift card",
+    ];
+
+    private static readonly string[] HidingFolders = ["rss feeds", "rss subscriptions", "archive", "conversation history", "junk email", "deleted items"];
+
+    public string Name => "inbox rules";
+    public int Order => 60;
+
+    public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
+        playbook == PlaybookTypes.RespondInboxRule && config.IsQuickWinEnabled(QuickWins.InboxRules) && incident.Accounts.Count > 0;
+
+    public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
+    {
+        var config = options.CurrentValue;
+        var findings = new List<InboxRuleFinding>();
+        foreach (var account in incident.Accounts.Take(config.FanOut.MaxUsers))
+        {
+            foreach (var rule in await rules.ListInboxRulesAsync(account.TargetId, ct).ConfigureAwait(false))
+            {
+                var folder = rule.MoveToFolder is null ? null : await rules.GetFolderNameAsync(account.TargetId, rule.MoveToFolder, ct).ConfigureAwait(false);
+                findings.Add(Assess(account.TargetId, rule, folder, OwnDomain(account), config.Allowlist.Domains));
+            }
+        }
+
+        return incident.With(e => e with { InboxRules = findings });
+    }
+
+    /// <summary>Pure and testable: is this rule suspicious, and why.</summary>
+    public static InboxRuleFinding Assess(string user, InboxRule rule, string? folderName, string? ownDomain, IReadOnlyCollection<string> allowedDomains)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        var reasons = new List<string>();
+
+        var external = rule.ForwardTo.Select(a => ("forwards", a))
+            .Concat(rule.RedirectTo.Select(a => ("redirects", a)))
+            .Concat(rule.ForwardAsAttachmentTo.Select(a => ("forwards as attachment", a)))
+            .Where(x => IsExternal(x.a, ownDomain, allowedDomains))
+            .ToList();
+        reasons.AddRange(external.Select(x => $"{x.Item1} to external address {x.a}"));
+
+        var keywords = rule.SubjectContains.Concat(rule.BodyContains).Concat(rule.BodyOrSubjectContains)
+            .Where(k => BecKeywords.Any(b => k.Contains(b, StringComparison.OrdinalIgnoreCase)))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var hides = rule.Delete || rule.PermanentDelete
+            || (folderName is not null && HidingFolders.Contains(folderName.Trim(), StringComparer.OrdinalIgnoreCase));
+        if (hides && keywords.Count > 0)
+        {
+            reasons.Add($"{(rule.Delete || rule.PermanentDelete ? "deletes" : $"moves to {folderName}")} messages containing {string.Join(", ", keywords.Take(5))}");
+        }
+
+        if (hides && rule.MarkAsRead && rule.SubjectContains.Count + rule.BodyContains.Count + rule.BodyOrSubjectContains.Count + rule.SenderContains.Count + rule.FromAddresses.Count == 0)
+        {
+            reasons.Add("hides every incoming message");
+        }
+
+        var summary = string.Join("; ", new[]
+        {
+            rule.ForwardTo.Count > 0 ? $"forward to {string.Join(", ", rule.ForwardTo)}" : null,
+            rule.RedirectTo.Count > 0 ? $"redirect to {string.Join(", ", rule.RedirectTo)}" : null,
+            rule.ForwardAsAttachmentTo.Count > 0 ? $"forward as attachment to {string.Join(", ", rule.ForwardAsAttachmentTo)}" : null,
+            rule.Delete ? "delete" : null,
+            rule.PermanentDelete ? "permanently delete" : null,
+            folderName is not null ? $"move to {folderName}" : null,
+            rule.MarkAsRead ? "mark as read" : null,
+            keywords.Count > 0 ? $"keywords {string.Join(", ", keywords.Take(5))}" : null,
+        }.OfType<string>());
+
+        return new InboxRuleFinding(user, rule.Id, rule.DisplayName, rule.IsEnabled, reasons.Count > 0, reasons, summary);
+    }
+
+    private static bool IsExternal(string address, string? ownDomain, IReadOnlyCollection<string> allowed)
+    {
+        var at = address.LastIndexOf('@');
+        if (at < 0)
+        {
+            return true;
+        }
+
+        var domain = address[(at + 1)..];
+        if (ownDomain is not null && (domain.Equals(ownDomain, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        return !AllowlistGuard.IsAllowedDomain(domain, allowed);
+    }
+
+    private static string? OwnDomain(AccountEntity account) =>
+        account.Upn is { } upn ? upn[(upn.IndexOf('@', StringComparison.Ordinal) + 1)..] : null;
+}
+
+/// <summary>
+/// Delegated grants for the consented app, filtered to the incident's users (DESIGN.md 7.9).
+/// Graph Application.Read.All and DelegatedPermissionGrant.ReadWrite.All.
+/// </summary>
+public sealed class OAuthGrantEnrichmentSource(IOAuthGrantClient grants, IUserDirectory directory, IOptionsMonitor<SoarOptions> options) : IEnrichmentSource
+{
+    /// <summary>Scopes that give an app access to mail, files or long-lived tokens. Prefix matches end with '.'.</summary>
+    public static IReadOnlyList<string> HighRiskScopes { get; } =
+    [
+        "Mail.", "Files.", "Sites.", "MailboxSettings.", "Contacts.", "Calendars.", "Notes.", "Chat.", "ChannelMessage.",
+        "Directory.", "User.ReadWrite", "Group.ReadWrite", "Application.ReadWrite", "AppRoleAssignment.", "RoleManagement.",
+        "offline_access", "full_access_as_user", "EWS.AccessAsUser.All", "IMAP.AccessAsUser.All", "POP.AccessAsUser.All",
+        "SMTP.Send", "Mail.Send", "user_impersonation",
+    ];
+
+    public string Name => "oauth grants";
+    public int Order => 70;
+
+    public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
+        playbook == PlaybookTypes.RespondOAuthConsent && config.IsQuickWinEnabled(QuickWins.RiskyOAuthConsent) && incident.Applications.Count > 0;
+
+    public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
+    {
+        var config = options.CurrentValue;
+        var notes = new List<string>();
+        var findings = new List<OAuthGrantFinding>();
+
+        // Resolve incident accounts to object IDs; a grant is in scope only for these users.
+        var users = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var account in incident.Accounts.Take(config.FanOut.MaxUsers))
+        {
+            var user = await directory.GetUserAsync(account.TargetId, ct).ConfigureAwait(false);
+            if (user is not null)
+            {
+                users[user.Id] = user.UserPrincipalName;
+            }
+        }
+
+        foreach (var app in incident.Applications.Take(5))
+        {
+            var sp = await grants.GetServicePrincipalByAppIdAsync(app.AppId, ct).ConfigureAwait(false);
+            if (sp is null)
+            {
+                notes.Add($"App {app.AppId} has no service principal in this tenant.");
+                continue;
+            }
+
+            foreach (var grant in await grants.ListGrantsForClientAsync(sp.Id, ct).ConfigureAwait(false))
+            {
+                var principal = grant.PrincipalId;
+                var allPrincipals = grant.ConsentType.Equals("AllPrincipals", StringComparison.OrdinalIgnoreCase);
+                if (!allPrincipals && (principal is null || !users.ContainsKey(principal)))
+                {
+                    continue;
+                }
+
+                var scopes = grant.Scope.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
+                var risky = scopes.Where(IsHighRisk).ToList();
+                findings.Add(new OAuthGrantFinding(grant.Id, sp.AppId, sp.DisplayName, sp.Publisher, sp.Id, grant.ResourceId,
+                    grant.ConsentType, principal, principal is null ? null : users.GetValueOrDefault(principal), scopes, risky));
+                if (allPrincipals)
+                {
+                    notes.Add($"{sp.DisplayName ?? sp.AppId} has tenant-wide admin consent. Revoking it affects every user; review it manually.");
+                }
+            }
+
+            if (!sp.VerifiedPublisher)
+            {
+                notes.Add($"{sp.DisplayName ?? sp.AppId} has no verified publisher.");
+            }
+        }
+
+        return incident.With(e => e with { OAuthGrants = findings, Notes = [.. e.Notes, .. notes] });
+    }
+
+    public static bool IsHighRisk(string scope) =>
+        HighRiskScopes.Any(h => h.EndsWith('.')
+            ? scope.StartsWith(h, StringComparison.OrdinalIgnoreCase)
+            : scope.Equals(h, StringComparison.OrdinalIgnoreCase) || scope.StartsWith(h + ".", StringComparison.OrdinalIgnoreCase));
+}
+
+/// <summary>
+/// Runs the protected identity guard over the incident's accounts so noise reduction can refuse to close
+/// incidents involving protected identities. Anything not cleared counts as protected (fail closed).
+/// </summary>
+public sealed class ProtectedAccountSource(ProtectedIdentityGuard guard) : IEnrichmentSource
+{
+    public string Name => "protected identities";
+    public int Order => 1;
+
+    public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
+        playbook == PlaybookTypes.Notify && config.IsQuickWinEnabled(QuickWins.NoiseReduction) && incident.Accounts.Count > 0;
+
+    public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
+    {
+        var protectedAccounts = new List<string>();
+        foreach (var account in incident.Accounts)
+        {
+            var result = await guard.CheckAsync(account.TargetId, ct).ConfigureAwait(false);
+            if (!result.Allowed)
+            {
+                protectedAccounts.Add($"{account.Upn ?? account.TargetId} ({result.Code})");
+            }
+        }
+
+        return incident.With(e => e with { ProtectedAccounts = protectedAccounts });
+    }
+}

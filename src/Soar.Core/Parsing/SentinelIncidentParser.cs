@@ -1,0 +1,375 @@
+using System.Text.Json;
+using Soar.Core.Model;
+using Soar.Core.Validation;
+
+namespace Soar.Core.Parsing;
+
+/// <summary>
+/// Builds an <see cref="IncidentContext"/> from the Microsoft Sentinel incident trigger body that the thin
+/// Logic App forwards unchanged (DESIGN.md 5.2). The payload is untrusted: every entity is validated and
+/// anything that fails is dropped and recorded in <see cref="IncidentContext.RejectedEntities"/>.
+/// </summary>
+public static class SentinelIncidentParser
+{
+    private const int MaxEntities = 500;
+
+    public static bool TryParse(string json, out IncidentContext? context, out string? error)
+    {
+        context = null;
+        error = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32 });
+            return TryParse(doc.RootElement, out context, out error);
+        }
+        catch (JsonException ex)
+        {
+            error = $"Body is not valid JSON: {ex.Message}";
+            return false;
+        }
+    }
+
+    public static bool TryParse(JsonElement root, out IncidentContext? context, out string? error)
+    {
+        context = null;
+        error = null;
+
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("object", out var incident)
+            || incident.ValueKind != JsonValueKind.Object)
+        {
+            error = "Body has no 'object' (expected the Sentinel incident trigger payload).";
+            return false;
+        }
+
+        var armId = GetString(incident, "id");
+        if (!IsIncidentArmId(armId))
+        {
+            error = "object.id is not a Sentinel incident ARM ID.";
+            return false;
+        }
+
+        incident.TryGetProperty("properties", out var props);
+
+        var accounts = new List<AccountEntity>();
+        var hosts = new List<HostEntity>();
+        var indicators = new List<IndicatorEntity>();
+        var mails = new List<MailMessageEntity>();
+        var apps = new List<ApplicationEntity>();
+        var rejected = new List<string>();
+
+        if (props.ValueKind == JsonValueKind.Object
+            && props.TryGetProperty("relatedEntities", out var entities)
+            && entities.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var entity in entities.EnumerateArray().Take(MaxEntities))
+            {
+                ParseEntity(entity, accounts, hosts, indicators, mails, apps, rejected);
+            }
+        }
+
+        // The 7.9 analytics rule maps CloudApplication by name only (its AppId identifier is the numeric Defender
+        // for Cloud Apps ID) and carries the Entra application ID in the custom detail "AppId". Use that when no
+        // entity gave us one.
+        if (apps.Count == 0)
+        {
+            var fromDetails = GetCustomDetailAppIds(props);
+            if (fromDetails.Count > 0)
+            {
+                apps.AddRange(fromDetails.Select(id => new ApplicationEntity(id, null)));
+                rejected.RemoveAll(r => r.StartsWith("CloudApplication:", StringComparison.Ordinal));
+            }
+        }
+
+        context = new IncidentContext
+        {
+            IncidentArmId = armId!,
+            IncidentNumber = props.ValueKind == JsonValueKind.Object && props.TryGetProperty("incidentNumber", out var n)
+                && n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out var num) ? num : null,
+            Title = Truncate(GetString(props, "title"), 512) ?? "",
+            Severity = ParseSeverity(GetString(props, "severity")),
+            ProductNames = GetStringArray(props, "additionalData", "alertProductNames"),
+            Labels = GetLabels(props),
+            Accounts = DistinctBy(accounts, a => (a.ObjectId ?? a.Upn)!.ToUpperInvariant()),
+            Hosts = DistinctBy(hosts, h => (h.MachineId ?? h.HostName ?? "").ToUpperInvariant()),
+            Indicators = DistinctBy(indicators, i => $"{i.Type}|{i.Value.ToUpperInvariant()}"),
+            MailMessages = DistinctBy(mails, m => $"{m.NetworkMessageId}|{m.Recipient}".ToUpperInvariant()),
+            Applications = DistinctBy(apps, a => a.AppId.ToUpperInvariant()),
+            IncidentUrl = SafeUrl(GetString(props, "additionalData", "providerIncidentUrl")) ?? SafeUrl(GetString(props, "incidentUrl")),
+            RejectedEntities = rejected,
+        };
+        return true;
+    }
+
+    /// <summary>
+    /// <c>/subscriptions/{guid}/resourceGroups/{rg}/providers/Microsoft.OperationalInsights/workspaces/{ws}/providers/Microsoft.SecurityInsights/Incidents/{id}</c>
+    /// </summary>
+    public static bool IsIncidentArmId(string? value)
+    {
+        if (value is null || value.Length > 512)
+        {
+            return false;
+        }
+
+        var parts = value.Split('/');
+        return parts.Length == 13
+            && parts[0].Length == 0
+            && parts[1].Equals("subscriptions", StringComparison.OrdinalIgnoreCase)
+            && EntityValidator.IsGuid(parts[2])
+            && parts[3].Equals("resourceGroups", StringComparison.OrdinalIgnoreCase)
+            && IsArmName(parts[4])
+            && parts[5].Equals("providers", StringComparison.OrdinalIgnoreCase)
+            && parts[6].Equals("Microsoft.OperationalInsights", StringComparison.OrdinalIgnoreCase)
+            && parts[7].Equals("workspaces", StringComparison.OrdinalIgnoreCase)
+            && IsArmName(parts[8])
+            && parts[9].Equals("providers", StringComparison.OrdinalIgnoreCase)
+            && parts[10].Equals("Microsoft.SecurityInsights", StringComparison.OrdinalIgnoreCase)
+            && parts[11].Equals("Incidents", StringComparison.OrdinalIgnoreCase)
+            && IsArmName(parts[12]);
+    }
+
+    private static bool IsArmName(string part) =>
+        part.Length is > 0 and <= 90 && part.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or '(' or ')');
+
+    private static void ParseEntity(
+        JsonElement entity,
+        List<AccountEntity> accounts,
+        List<HostEntity> hosts,
+        List<IndicatorEntity> indicators,
+        List<MailMessageEntity> mails,
+        List<ApplicationEntity> apps,
+        List<string> rejected)
+    {
+        if (entity.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var kind = GetString(entity, "kind");
+        if (!entity.TryGetProperty("properties", out var p) || p.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        switch (kind)
+        {
+            case "Account":
+                {
+                    var objectId = GetString(p, "aadUserId");
+                    var name = GetString(p, "accountName");
+                    var suffix = GetString(p, "upnSuffix");
+                    var upn = name is not null && suffix is not null ? $"{name}@{suffix}" : null;
+                    objectId = EntityValidator.IsGuid(objectId) ? objectId : null;
+                    upn = EntityValidator.IsUpn(upn) ? upn : null;
+                    if (objectId is null && upn is null)
+                    {
+                        rejected.Add("Account: no valid object ID or UPN");
+                        return;
+                    }
+
+                    accounts.Add(new AccountEntity(upn, objectId));
+                    return;
+                }
+
+            case "Host":
+                {
+                    var machineId = GetString(p, "additionalData", "MdatpDeviceId") ?? GetString(p, "mdatpDeviceId") ?? GetString(p, "MdatpDeviceId");
+                    var hostName = GetString(p, "hostName");
+                    var dns = GetString(p, "dnsDomain");
+                    var fqdn = hostName is null ? null : dns is null ? hostName : $"{hostName}.{dns}";
+                    machineId = EntityValidator.IsMachineId(machineId) ? machineId!.ToLowerInvariant() : null;
+                    fqdn = fqdn is not null && (EntityValidator.IsDomain(fqdn) || IsNetBiosName(fqdn)) ? fqdn : null;
+                    if (machineId is null && fqdn is null)
+                    {
+                        rejected.Add("Host: no valid Defender machine ID or host name");
+                        return;
+                    }
+
+                    hosts.Add(new HostEntity(machineId, fqdn));
+                    return;
+                }
+
+            case "Ip":
+                AddIndicator(IndicatorType.IpAddress, GetString(p, "address"), indicators, rejected);
+                return;
+
+            case "DnsResolution":
+                AddIndicator(IndicatorType.DomainName, GetString(p, "domainName"), indicators, rejected);
+                return;
+
+            case "Url":
+                AddIndicator(IndicatorType.Url, GetString(p, "url"), indicators, rejected);
+                return;
+
+            case "FileHash":
+                {
+                    var type = GetString(p, "algorithm")?.ToUpperInvariant() switch
+                    {
+                        "SHA1" => IndicatorType.FileSha1,
+                        "SHA256" => IndicatorType.FileSha256,
+                        "MD5" => IndicatorType.FileMd5,
+                        _ => (IndicatorType?)null,
+                    };
+                    if (type is null)
+                    {
+                        rejected.Add("FileHash: unsupported algorithm");
+                        return;
+                    }
+
+                    AddIndicator(type.Value, GetString(p, "hashValue")?.ToLowerInvariant(), indicators, rejected);
+                    return;
+                }
+
+            case "MailMessage":
+                {
+                    var id = GetString(p, "networkMessageId");
+                    var recipient = GetString(p, "recipient");
+                    if (!EntityValidator.IsNetworkMessageId(id) || !EntityValidator.IsEmailAddress(recipient))
+                    {
+                        rejected.Add("MailMessage: invalid network message ID or recipient");
+                        return;
+                    }
+
+                    var sender = GetString(p, "p2Sender") ?? GetString(p, "p1Sender") ?? GetString(p, "sender");
+                    mails.Add(new MailMessageEntity(
+                        id!.ToLowerInvariant(),
+                        recipient!,
+                        EntityValidator.IsEmailAddress(sender) ? sender : null,
+                        Truncate(GetString(p, "subject"), 256),
+                        GetStringArray(p, "threats"),
+                        GetString(p, "deliveryAction")));
+                    return;
+                }
+
+            case "CloudApplication":
+                {
+                    // appId is the Entra application (client) ID. Defender for Cloud Apps uses a numeric appId
+                    // for SaaS apps; only GUIDs identify an OAuth client we can act on.
+                    var appId = GetString(p, "aadApplicationId") ?? GetString(p, "appId") ?? GetString(p, "applicationId");
+                    if (!EntityValidator.IsGuid(appId))
+                    {
+                        rejected.Add("CloudApplication: no Entra application ID");
+                        return;
+                    }
+
+                    apps.Add(new ApplicationEntity(appId!.ToLowerInvariant(), Truncate(GetString(p, "name") ?? GetString(p, "friendlyName"), 256)));
+                    return;
+                }
+
+            default:
+                return;
+        }
+    }
+
+    private static string? SafeUrl(string? value) => Cards.CardText.IsSafeLink(value) ? value : null;
+
+    private static void AddIndicator(IndicatorType type, string? value, List<IndicatorEntity> indicators, List<string> rejected)
+    {
+        if (EntityValidator.IsValidIndicator(type, value))
+        {
+            indicators.Add(new IndicatorEntity(type, value!));
+        }
+        else
+        {
+            rejected.Add($"{type}: invalid value");
+        }
+    }
+
+    /// <summary>
+    /// Reads <c>AppId</c> from the alerts' custom details. Sentinel puts them in each alert's
+    /// <c>properties.additionalData["Custom Details"]</c> as a JSON string such as <c>{"AppId":["guid"]}</c>.
+    /// Only GUIDs are kept. To verify against a captured payload (DESIGN.md 19).
+    /// </summary>
+    internal static List<string> GetCustomDetailAppIds(JsonElement props)
+    {
+        var ids = new List<string>();
+        if (props.ValueKind != JsonValueKind.Object
+            || !props.TryGetProperty("alerts", out var alerts)
+            || alerts.ValueKind != JsonValueKind.Array)
+        {
+            return ids;
+        }
+
+        foreach (var alert in alerts.EnumerateArray().Take(50))
+        {
+            var raw = GetString(alert, "properties", "additionalData", "Custom Details");
+            if (raw is null || raw.Length > 65_536)
+            {
+                continue;
+            }
+
+            try
+            {
+                using var doc = JsonDocument.Parse(raw, new JsonDocumentOptions { MaxDepth = 8 });
+                if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("AppId", out var value))
+                {
+                    continue;
+                }
+
+                IEnumerable<JsonElement> values = value.ValueKind == JsonValueKind.Array ? value.EnumerateArray() : [value];
+                ids.AddRange(values
+                    .Where(v => v.ValueKind == JsonValueKind.String && EntityValidator.IsGuid(v.GetString()))
+                    .Select(v => v.GetString()!.ToLowerInvariant()));
+            }
+            catch (JsonException)
+            {
+                // Malformed custom details are ignored, not fatal.
+            }
+        }
+
+        return [.. ids.Distinct(StringComparer.Ordinal).Take(MaxEntities)];
+    }
+
+    private static bool IsNetBiosName(string value) =>
+        value.Length is > 0 and <= 15 && value.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
+
+    private static IncidentSeverity ParseSeverity(string? value) =>
+        Enum.TryParse<IncidentSeverity>(value, ignoreCase: true, out var s) && Enum.IsDefined(s) ? s : IncidentSeverity.Informational;
+
+    private static List<string> GetLabels(JsonElement props)
+    {
+        if (props.ValueKind != JsonValueKind.Object
+            || !props.TryGetProperty("labels", out var labels)
+            || labels.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        return [.. labels.EnumerateArray()
+            .Select(l => l.ValueKind == JsonValueKind.Object ? GetString(l, "labelName") : null)
+            .OfType<string>()
+            .Select(l => Truncate(l, 256)!)];
+    }
+
+    private static string? GetString(JsonElement element, params string[] path)
+    {
+        foreach (var name in path)
+        {
+            if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out element))
+            {
+                return null;
+            }
+        }
+
+        return element.ValueKind == JsonValueKind.String ? element.GetString() : null;
+    }
+
+    private static List<string> GetStringArray(JsonElement element, params string[] path)
+    {
+        foreach (var name in path)
+        {
+            if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out element))
+            {
+                return [];
+            }
+        }
+
+        return element.ValueKind == JsonValueKind.Array
+            ? [.. element.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => Truncate(e.GetString(), 128)!)]
+            : [];
+    }
+
+    private static string? Truncate(string? value, int max) => value is null || value.Length <= max ? value : value[..max];
+
+    private static List<T> DistinctBy<T>(List<T> items, Func<T, string> key) => [.. items.DistinctBy(key, StringComparer.Ordinal)];
+}

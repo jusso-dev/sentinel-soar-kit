@@ -1,0 +1,174 @@
+name: release
+
+# On a tag vX.Y.Z on main (DESIGN.md 13.2):
+#   1. Build and test, exactly as CI (calls ci.yml).
+#   2. Package: responder Function zip, compiled Bicep (main.json), Logic App workflows zip, a manifest stamped with
+#      the commit SHA, and SHA256SUMS.
+#   3. If vars.DEV_ENABLED is 'true', deploy to dev with the same reusable deploy workflow and run its smoke test.
+#   4. Publish a GitHub release with those assets. Skipped if the dev deploy ran and failed.
+# Clients deploy a release with deploy-client.yml, never main.
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+# Least privilege per job: only publish can write (contents), only deploy-dev can request an OIDC token.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  package:
+    needs: ci
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check tag
+        id: v
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag $tag isn't vX.Y.Z."; exit 1
+          fi
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+            echo "::error::Tag $tag isn't on main."; exit 1
+          fi
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "DIST=$RUNNER_TEMP/dist" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Publish responder
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$DIST"
+          out="$RUNNER_TEMP/responder"
+          dotnet publish src/Soar.Responder/Soar.Responder.csproj -c Release -o "$out" \
+            -p:Version="$VERSION" -p:SourceRevisionId="$GITHUB_SHA" -p:ContinuousIntegrationBuild=true
+          [ -f "$out/host.json" ] || { echo "::error::Publish output has no host.json."; exit 1; }
+          rm -f "$out/local.settings.json"
+          printf '{"version":"%s","commit":"%s"}\n' "$VERSION" "$GITHUB_SHA" > "$out/soar-release.json"
+          (cd "$out" && zip -q -r -X "$DIST/soar-responder-$VERSION.zip" .)
+
+      - name: Compile Bicep
+        run: |
+          set -euo pipefail
+          [ -f infra/main.bicep ] || { echo "::error::infra/main.bicep not found; can't release without infrastructure."; exit 1; }
+          az bicep install
+          az bicep build --file infra/main.bicep --outfile "$DIST/main.json"
+
+      - name: Package Logic App workflows
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          src=infra/workflows
+          [ -d "$src" ] || { echo "::error::$src not found."; exit 1; }
+          # Logic App Standard zip deploy needs host.json and the workflow folders at the zip root.
+          [ -f "$src/host.json" ] || { echo "::error::$src/host.json not found; Logic App zip deploy needs it at the root."; exit 1; }
+          (cd "$src" && zip -q -r -X "$DIST/soar-workflows-$VERSION.zip" . -x 'local.settings.json' -x '*/local.settings.json')
+
+      - name: Manifest and SHA256 sums
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd "$DIST"
+          cat > release-manifest.json <<EOF
+          {
+            "version": "$VERSION",
+            "tag": "$GITHUB_REF_NAME",
+            "commit": "$GITHUB_SHA",
+            "repository": "$GITHUB_REPOSITORY",
+            "run": "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID",
+            "createdUtc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+          EOF
+          files=(main.json release-manifest.json "soar-responder-$VERSION.zip" "soar-workflows-$VERSION.zip")
+          if command -v sha256sum >/dev/null; then sha256sum "${files[@]}" > SHA256SUMS; else shasum -a 256 "${files[@]}" > SHA256SUMS; fi
+          cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: ${{ env.DIST }}
+          if-no-files-found: error
+          retention-days: 14
+
+  deploy-dev:
+    needs: package
+    if: vars.DEV_ENABLED == 'true'
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/deploy-client.yml
+    with:
+      client: ${{ vars.DEV_CLIENT || 'dev' }}
+      environment: dev
+      version: ${{ github.ref_name }}
+      github_environment: dev
+      assets_artifact: release-assets
+
+  publish:
+    needs: [package, deploy-dev]
+    if: >-
+      always() &&
+      needs.package.result == 'success' &&
+      (needs.deploy-dev.result == 'success' || needs.deploy-dev.result == 'skipped')
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/dist
+
+      - name: Verify SHA256 sums
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/dist"
+          if command -v sha256sum >/dev/null; then sha256sum --check --strict SHA256SUMS; else shasum -a 256 --check --strict SHA256SUMS; fi
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEV_RESULT: ${{ needs.deploy-dev.result }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/dist"
+          dev="not run (DEV_ENABLED isn't true)"
+          [ "$DEV_RESULT" = "success" ] && dev="deployed and smoke-tested"
+          # shellcheck disable=SC2016 # backticks are Markdown, not a command.
+          printf 'Commit: %s\n\nDev: %s\n\nVerify downloads with `sha256sum --check SHA256SUMS`.\n' "$GITHUB_SHA" "$dev" > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --generate-notes \
+            ./*

@@ -1,0 +1,172 @@
+using System.Globalization;
+using System.Net;
+using System.Text;
+using Soar.Core.Decisions;
+using Soar.Core.Model;
+
+namespace Soar.Core.Reporting;
+
+/// <summary>Outcome of one planned step, for write-back.</summary>
+public sealed record StepOutcome(PlannedStep Step, ActionResult Result, string? ApprovedBy = null);
+
+/// <summary>
+/// Builds the single incident comment (HTML, which Sentinel renders) and the tags written at the end of
+/// every orchestration (DESIGN.md 5.6). Every value from the incident is HTML-encoded.
+/// </summary>
+public static class IncidentCommentBuilder
+{
+    public const int MaxCommentLength = 30_000;
+
+    public static string Build(IncidentContext incident, ResponsePlan plan, SoarMode mode, IReadOnlyList<StepOutcome> outcomes, string correlationId)
+    {
+        ArgumentNullException.ThrowIfNull(incident);
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(outcomes);
+
+        var sb = new StringBuilder();
+        sb.Append("<p><b>SOAR ").Append(E(plan.Playbook)).Append("</b> (mode ").Append(mode).Append(", correlation ").Append(E(correlationId)).Append(")</p>");
+
+        sb.Append("<p><b>Entities</b>: ")
+            .Append(incident.Accounts.Count).Append(" account(s), ")
+            .Append(incident.Hosts.Count).Append(" host(s), ")
+            .Append(incident.Indicators.Count).Append(" indicator(s) (")
+            .Append(incident.Indicators.Count(i => i.ThreatIntelMatch)).Append(" with TI match), ")
+            .Append(incident.MailMessages.Count).Append(" message(s)</p>");
+
+        if (outcomes.Count > 0)
+        {
+            sb.Append("<p><b>Actions</b></p><ul>");
+            foreach (var o in outcomes)
+            {
+                sb.Append("<li>").Append(E(o.Step.ActionName)).Append(" on <code>").Append(E(o.Step.TargetId)).Append("</code>: ")
+                    .Append(o.Result.Status).Append(". ").Append(E(o.Result.Message));
+                if (o.ApprovedBy is not null)
+                {
+                    sb.Append(" Approved by ").Append(E(o.ApprovedBy)).Append('.');
+                }
+
+                sb.Append("</li>");
+            }
+
+            sb.Append("</ul>");
+        }
+        else
+        {
+            sb.Append("<p>No response actions.</p>");
+        }
+
+        if (incident.Enrichment is { } enrichment)
+        {
+            AppendEnrichment(sb, enrichment);
+        }
+
+        AppendList(sb, "Notes", plan.Notes);
+        AppendList(sb, "Rejected entities", incident.RejectedEntities);
+
+        var html = sb.ToString();
+        return html.Length <= MaxCommentLength ? html : html[..(MaxCommentLength - 20)] + "… (truncated)";
+    }
+
+    /// <summary>Tags from DESIGN.md 5.6: <c>soar-actioned</c>, <c>soar-approved-by:&lt;upn&gt;</c>, <c>soar-skipped:&lt;reason&gt;</c>, <c>soar-failed</c>, <c>soar-dryrun</c>.</summary>
+    public static IReadOnlyList<string> Tags(SoarMode mode, IReadOnlyList<StepOutcome> outcomes)
+    {
+        ArgumentNullException.ThrowIfNull(outcomes);
+        var tags = new SortedSet<string>(StringComparer.Ordinal);
+        if (mode == SoarMode.DryRun)
+        {
+            tags.Add("soar-dryrun");
+        }
+
+        foreach (var o in outcomes)
+        {
+            switch (o.Result.Status)
+            {
+                case ActionStatus.Succeeded:
+                    tags.Add("soar-actioned");
+                    if (o.ApprovedBy is not null)
+                    {
+                        tags.Add($"soar-approved-by:{o.ApprovedBy.ToLowerInvariant()}");
+                    }
+
+                    break;
+                case ActionStatus.Failed:
+                    tags.Add("soar-failed");
+                    break;
+                case ActionStatus.Skipped when o.Result.ErrorCode is not null:
+                    tags.Add($"soar-skipped:{o.Result.ErrorCode}");
+                    break;
+            }
+        }
+
+        return [.. tags];
+    }
+
+    /// <summary>The 7.2 enrichment block: one line per user, sign-in summary, device, TI match and related incident.</summary>
+    private static void AppendEnrichment(StringBuilder sb, IncidentEnrichment e)
+    {
+        var lines = new List<string>();
+        lines.AddRange(e.Users.Select(u =>
+            $"User {u.UserPrincipalName}: {(u.AccountEnabled ? "enabled" : "disabled")}, risk {u.RiskLevel ?? "unknown"}"
+            + (u.Department is null ? "" : $", {u.Department}") + (u.JobTitle is null ? "" : $", {u.JobTitle}")
+            + (u.DirectoryRoles.Count > 0 ? $", roles: {string.Join(", ", u.DirectoryRoles)}" : ", no directory roles")));
+        lines.AddRange(e.SignIns.Select(s =>
+            $"Sign-ins for {s.UserPrincipalName}: {s.SignIns} ({s.Failures} failed); countries {Join(s.Countries)}; IPs {Join(s.IpAddresses)}; apps {Join(s.Applications)}"
+            + (s.LastSignIn is { } last ? $"; last {last:yyyy-MM-dd HH:mm} UTC" : "")));
+        lines.AddRange(e.Devices.Select(d =>
+            $"Device {d.ComputerDnsName ?? d.MachineId}: {d.OsPlatform ?? "unknown OS"}, risk {d.RiskScore ?? "unknown"}, exposure {d.ExposureLevel ?? "unknown"}, "
+            + $"health {d.HealthStatus ?? "unknown"}, group {d.DeviceGroup ?? "none"}" + (d.Tags.Count > 0 ? $", tags {Join(d.Tags)}" : "")));
+        lines.AddRange(e.ThreatIntelMatches.Select(v => $"Threat intel match on sender {v}"));
+        if (e.Email is { } email)
+        {
+            lines.Add($"Email: {email.Copies.Count} cop{(email.Copies.Count == 1 ? "y" : "ies")} still in mailboxes ({email.Copies.Count(c => c.IsNearCopy)} near copies)"
+                + (email.ClicksChecked ? $"; {email.Clicks.Count} click(s), {email.Clicks.Count(c => c.Reached)} reached the URL" : "; clicks not checked"));
+            var auth = email.Copies.Select(c => c.Authentication).FirstOrDefault();
+            if (auth is not null)
+            {
+                lines.Add($"Authentication: SPF {auth.Spf ?? "?"}, DKIM {auth.Dkim ?? "?"}, DMARC {auth.Dmarc ?? "?"}, composite {auth.CompAuth ?? "?"}");
+            }
+
+            lines.AddRange(email.Clicks.Where(c => c.Reached).Take(10).Select(c => $"{c.UserPrincipalName} reached {c.Url} ({c.ActionType}, {c.Timestamp:yyyy-MM-dd HH:mm} UTC)"));
+        }
+
+        lines.AddRange(e.InboxRules.Select(r =>
+            $"Inbox rule \"{r.DisplayName}\" for {r.UserTarget} ({(r.IsEnabled ? "enabled" : "disabled")}): {r.Summary}"
+            + (r.Suspicious ? $". Suspicious: {string.Join("; ", r.Reasons)}" : "")));
+        lines.AddRange(e.OAuthGrants.Select(g =>
+            $"{g.AppName ?? g.AppId} ({g.Publisher ?? "unknown publisher"}) granted {g.ConsentType} for {g.PrincipalUpn ?? g.PrincipalId ?? "all users"}: {string.Join(' ', g.Scopes)}"
+            + (g.HighRiskScopes.Count > 0 ? $". High risk: {string.Join(' ', g.HighRiskScopes)}" : "")));
+        lines.AddRange(e.RelatedIncidents.Take(10).Select(r =>
+            $"Related incident #{r.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? r.IncidentName} {r.Title} ({r.Severity}, {r.Status}, {r.CreatedTime:yyyy-MM-dd})"
+            + (r.SameTitle ? ", same title" : "") + (r.SharedEntities is { Count: > 0 } se ? $", shares {Join(se)}" : "")));
+        lines.AddRange(e.ProtectedAccounts.Select(a => $"Protected identity: {a}"));
+
+        if (lines.Count > 0)
+        {
+            AppendList(sb, $"Enrichment ({string.Join(", ", e.Sources)})", lines);
+        }
+    }
+
+    private static string Join(IEnumerable<string> values)
+    {
+        var list = values.ToList();
+        return list.Count == 0 ? "none" : string.Join(", ", list);
+    }
+
+    private static void AppendList(StringBuilder sb, string title, IReadOnlyList<string> items)
+    {
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        sb.Append("<p><b>").Append(E(title)).Append("</b></p><ul>");
+        foreach (var item in items)
+        {
+            sb.Append("<li>").Append(E(item)).Append("</li>");
+        }
+
+        sb.Append("</ul>");
+    }
+
+    private static string E(string value) => WebUtility.HtmlEncode(value);
+}

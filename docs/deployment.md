@@ -1,0 +1,133 @@
+# Deployment and onboarding
+
+How one client goes from nothing to a running kit. Follows DESIGN.md sections 13, 17 and 18. **Nothing here has been run against a real tenant yet**: the steps are built and statically checked, and the first dev-tenant deployment (phase K0) is what proves them. Items marked *to verify* are listed at the end.
+
+## What runs where
+
+| Who | Where | What |
+|---|---|---|
+| Client admin, through PIM | Their workstation | One-off scripts that need Entra or subscription admin rights |
+| `gh-deploy-<client>` | The client's self-hosted runner inside the SOAR VNet | Every deployment (`deploy-client.yml`) |
+| CI | `vars.CI_RUNNER`, default `ubuntu-latest` | Build, tests, lint. No Azure access. |
+| Release | Same as CI, plus the `dev` runner when `DEV_ENABLED=true` | Builds release assets |
+
+No AWS CodeBuild or CodePipeline, anywhere.
+
+## 1. One-off onboarding (client admin)
+
+Run in this order. Every script supports `-WhatIf`; run with it first.
+
+```powershell
+# Graph sign-in for the admin (delegated). The scripts call Invoke-MgGraphRequest.
+Connect-MgGraph -TenantId <tenant> -Scopes Application.ReadWrite.All, AppRoleAssignment.ReadWrite.All, Group.ReadWrite.All
+
+# a. Groups: SOAR-Protected-Identities and SOAR-Approvers. Put the IDs into soar.config.json.
+./scripts/New-ProtectedGroups.ps1 -TenantId <tenant> -ProtectedMembers breakglass01@client.com -ApproverMembers soc1@client.com
+
+# b. Responder app registration with the Responder.Invoke app role. Put the client ID and URI into the bicepparam.
+./scripts/New-ResponderAppRegistration.ps1 -Client <client> -TenantId <tenant>
+```
+
+```sh
+# c. Set-only Key Vault role for the deploy identity (subscription scope, needs roleDefinitions/write).
+az deployment sub create -l australiaeast -f infra/onboarding/secretWriterRole.bicep -p soarResourceGroupName=rg-soar-prod
+# Put the output roleDefinitionId into the bicepparam as deployVaultWriterRoleId.
+```
+
+Also by hand (DESIGN.md 18 checklist): the Lighthouse offer (`infra/lighthouse/delegation.bicep`), the `gh-deploy-<client>` app registration with a GitHub OIDC federated credential, the resource group, the Teams service account, attack disruption exclusions for break-glass accounts, and GitHub environments `<client>-pilot` and `<client>-prod`, each with variables `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID` and `RESOURCE_GROUP` and required reviewers. No secrets.
+
+## 2. Client folder
+
+```sh
+cp -r clients/_template clients/<client>
+```
+
+- `soar.config.json`: groups, allowlists, protected devices, quick wins, licence flags, business hours, network tier and address space. `client` must equal the folder name. Leave `mode` as `DryRun`.
+- `params.prod.bicepparam` and `params.pilot.bicepparam`: every value marked `REPLACE`. They read quick wins and network settings from `soar.config.json`.
+- `VERSION`: the release this client runs.
+
+Check locally: `pwsh scripts/Test-ClientConfig.ps1` and `az bicep build-params --file clients/<client>/params.prod.bicepparam`.
+
+The strict tier needs a /23 address space; standard fits in a /24.
+
+## 3. Runner
+
+The first deployment has to create the runner VM it will later run on. Bootstrap once from an admin workstation with a short-lived registration token (never stored):
+
+```sh
+az deployment group create -g rg-soar-prod -f infra/main.bicep \
+  -p clients/<client>/params.prod.bicepparam \
+  -p deployRunner=true runnerRegistrationToken=<token from GitHub> deployAutomationRules=false
+```
+
+After that, every deployment runs on the runner with `runs-on: [self-hosted, <client>]`.
+
+## 4. Deploy (`deploy-client.yml`)
+
+Manual dispatch with `client`, `environment` and `version`. The job:
+
+1. Validates the config, downloads the release assets and checks their SHA256 sums.
+2. Signs in with GitHub OIDC.
+3. Flattens `soar.config.json` into `Soar__*` app settings (`scripts/ConvertTo-AppSettings.ps1`, which refuses anything that looks like a secret).
+4. **Pass 1:** deploys `main.json` with the compiled bicepparam, `soarAppSettings`, `gitSha` and `deployAutomationRules=false`.
+5. Zip-deploys the Function app and the Logic App workflows.
+6. **Pass 2:** the same deployment with `deployAutomationRules=true`. Sentinel checks that a rule's playbook exists, so rules go on only after the workflows are loaded.
+7. Reads the `approval` and `post-card` workflow callback URLs and writes them to Key Vault (`approval-workflow-url`, `post-card-workflow-url`), masked, then restarts the Function app. This must come after every Bicep pass, because each pass resets those secrets to a placeholder.
+8. Runs `Test-AppRoles.ps1` and fails on drift.
+9. Smoke test: posts a fixture to `/api/incidents/notify` from inside the VNet. It only runs while the client is in `DryRun` or `Off`.
+
+`az deployment group create` can't take a `.bicepparam` together with `main.json`, so the job compiles the bicepparam to JSON first (`az bicep build-params`) and adds the overrides after it.
+
+## 5. Grant API permissions (client admin, through PIM)
+
+Once the first deployment has created the identities:
+
+```powershell
+./scripts/Grant-AppRoles.ps1 -ConfigPath clients/<client>/soar.config.json `
+  -ResponderPrincipalId <responderIdentityPrincipalId output> `
+  -LogicAppPrincipalId <logicAppPrincipalId output> `
+  -ResponderAppClientId <responder app client ID> `
+  -DeployPrincipalId <gh-deploy-<client> object ID> -WhatIf
+```
+
+It grants only what the enabled quick wins need (`scripts/SoarPermissionMap.psd1`), plus `Responder.Invoke` for the Logic App identity. It never removes roles. `-DeployPrincipalId` gives the deploy identity Graph `Application.Read.All` so the pipeline's drift check can run. `-DeploySmokeTest` also gives it `Responder.Invoke` for the smoke test; its app ID then has to be in `callers.allowedAppIds`.
+
+Then authorise the `teams` and `office365` API connections once, in the portal, as the Teams service account.
+
+### Permission map
+
+| Quick win | Graph | WindowsDefenderATP |
+|---|---|---|
+| always | User.Read.All, GroupMember.Read.All, RoleManagement.Read.Directory, ThreatHunting.Read.All | Ti.ReadWrite.All |
+| phishing | SecurityAnalyzedMessage.ReadWrite.All, User.RevokeSessions.All, IdentityRiskyUser.ReadWrite.All (+ User-PasswordProfile.ReadWrite.All if `phishing.forcePasswordChangeWithoutRiskPolicy`) | |
+| riskySignIn | User.RevokeSessions.All, User.EnableDisableAccount.All, IdentityRiskyUser.ReadWrite.All | |
+| deviceMalware | | Machine.Read.All, Machine.Scan, Machine.CollectForensics, Machine.Isolate, Machine.RestrictExecution, Ti.ReadWrite.All |
+| inboxRules | MailboxSettings.ReadWrite | |
+| riskyOAuthConsent | DelegatedPermissionGrant.ReadWrite.All, Application.Read.All | |
+| enrichmentComment | IdentityRiskyUser.Read.All (not needed if ReadWrite is granted) | Machine.Read.All |
+| severityNotify, breakGlassPage, privilegedRoleOutsidePim, noiseReduction, weeklyReport | none | none |
+
+Azure roles (Log Analytics Reader, Sentinel Responder, Monitoring Metrics Publisher, Key Vault Secrets User, storage data roles) are assigned by Bicep.
+
+## 6. Go live
+
+DESIGN.md 13.1: at least a week in `DryRun`, then `ApprovalOnly` with a pilot group, then `Enforce` for the agreed Auto actions. Change `mode` in `soar.config.json` and redeploy, or use `scripts/Set-KillSwitch.ps1` for an immediate change (see the runbook).
+
+## Releases (`release.yml`)
+
+Tag `vX.Y.Z` on `main`. The workflow builds and tests, publishes `soar-responder-<v>.zip`, `main.json`, `soar-workflows-<v>.zip`, `release-manifest.json` (with the commit SHA) and `SHA256SUMS` as a GitHub release. If `DEV_ENABLED=true`, it deploys to `dev` first and blocks the release if that fails.
+
+## To verify in the dev tenant
+
+From the build (details in DESIGN.md 19):
+
+- Teams connector "Post adaptive card and wait for a response": the response shape (`responder.userPrincipalName`, `submitActionId`, `data.*`), whether the timeout accepts an expression, and the post-card path.
+- Whether the Logic App needs the `AzureConnectors` service tag (`allowAzureConnectorsTag`).
+- Flex Consumption: Easy Auth with public access off, Durable on identity-based storage, `config-zip` over the private endpoint, and `FunctionAppLogs` for the zero-invocations alert.
+- Logic App Standard on private storage (content share settings).
+- Built-in Azure Policy IDs, and the automation rule product-name values.
+- `listCallbackUrl` through `hostruntime` at api-version 2024-04-01.
+- App-only `forceChangePasswordNextSignIn` with `User-PasswordProfile.ReadWrite.All` (Learn names it least-privileged for app-only; the directory-role rule is for delegated calls). Check it against users with admin roles.
+- `GET machines/{id}` with `Machine.Read.All` (Learn lists only `Machine.ReadWrite.All` for that endpoint).
+- The Advanced Hunting column and ActionType names the phishing and sign-in queries use.
+- Custom details shape for the 7.9 rule (the parser reads `alerts[].properties.additionalData["Custom Details"]`).

@@ -1,0 +1,44 @@
+{
+  "eventUniqueId": "a1b2c3d4-0010-4000-8000-000000000010",
+  "objectSchemaType": "Incident",
+  "objectEventType": "Create",
+  "workspaceInfo": {
+    "SubscriptionId": "11111111-2222-3333-4444-555555555555",
+    "ResourceGroupName": "rg-sentinel",
+    "WorkspaceName": "law-sentinel"
+  },
+  "workspaceId": "99999999-8888-7777-6666-555555555555",
+  "object": {
+    "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/a1b2c3d4-0010-4000-8000-000000000010",
+    "name": "a1b2c3d4-0010-4000-8000-000000000010",
+    "type": "Microsoft.SecurityInsights/Incidents",
+    "etag": "\"0300a1b2-0000-0000-0000-000000000000\"",
+    "properties": {
+      "title": "Suspicious inbox forwarding rule",
+      "severity": "Medium",
+      "status": "New",
+      "incidentNumber": 110,
+      "createdTimeUtc": "2026-11-17T01:00:00Z",
+      "incidentUrl": "https://portal.azure.com/#asset/Microsoft_Azure_Security_Insights/Incident/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/a1b2c3d4-0010-4000-8000-000000000010",
+      "labels": [],
+      "additionalData": {
+        "alertsCount": 1,
+        "alertProductNames": [
+          "Microsoft Defender for Cloud Apps"
+        ],
+        "providerIncidentUrl": "https://security.microsoft.com/incidents/110?tid=12345678-aaaa-bbbb-cccc-1234567890ab"
+      },
+      "relatedEntities": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Account-1",
+          "kind": "Account",
+          "properties": {
+            "accountName": "alice",
+            "upnSuffix": "contoso.com",
+            "aadUserId": "aaaaaaaa-1111-2222-3333-444444444444"
+          }
+        }
+      ]
+    }
+  }
+}

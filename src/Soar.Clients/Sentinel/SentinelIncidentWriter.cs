@@ -1,0 +1,114 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Soar.Clients.Http;
+using Soar.Core.Abstractions;
+using Soar.Core.Model;
+
+namespace Soar.Clients.Sentinel;
+
+/// <summary>
+/// Sentinel incidents ARM API (DESIGN.md 5.6). Comments are PUT with a new ID. Labels need a read-modify-write
+/// of the incident with its ETag; a concurrent update (412) is retried a few times.
+/// </summary>
+public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) : JsonApiClient(http, "Sentinel"), IIncidentWriter
+{
+    private const int MaxLabelAttempts = 3;
+
+    public async Task AddCommentAsync(string incidentArmId, string message, CancellationToken ct)
+    {
+        var path = $"{Path(incidentArmId)}/comments/{Guid.NewGuid()}?api-version={apiVersion}";
+        using var _ = await SendJsonAsync(HttpMethod.Put, path, new { properties = new { message } }, ct).ConfigureAwait(false);
+    }
+
+    public Task AddLabelsAsync(string incidentArmId, IReadOnlyCollection<string> labels, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(labels);
+        return UpdateAsync(incidentArmId, props =>
+        {
+            var existing = props["labels"]?.AsArray() ?? [];
+            var names = new HashSet<string>(existing.Select(l => (string?)l?["labelName"]).OfType<string>(), StringComparer.OrdinalIgnoreCase);
+            var toAdd = labels.Where(names.Add).ToList();
+            if (toAdd.Count == 0)
+            {
+                return false;
+            }
+
+            props["labels"] = new JsonArray([.. existing.Select(l => l?.DeepClone()), .. toAdd.Select(n => (JsonNode)new JsonObject
+            {
+                ["labelName"] = n,
+                ["labelType"] = "User",
+            })]);
+            return true;
+        }, ct);
+    }
+
+    /// <summary>Status Closed with a classification and comment. Reason is set to match the classification.</summary>
+    public Task CloseAsync(string incidentArmId, IncidentClassification classification, string comment, CancellationToken ct) =>
+        UpdateAsync(incidentArmId, props =>
+        {
+            if (string.Equals((string?)props["status"], "Closed", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            props["status"] = "Closed";
+            props["classification"] = classification.ToString();
+            props["classificationReason"] = classification == IncidentClassification.BenignPositive ? "SuspiciousButExpected" : "IncorrectAlertLogic";
+            props["classificationComment"] = comment.Length <= 1000 ? comment : comment[..1000];
+            return true;
+        }, ct);
+
+    /// <summary>
+    /// GET the incident, apply <paramref name="change"/> to a copy of its writable properties, and PUT it back
+    /// with the ETag. A concurrent update (412 or 409) is retried with a fresh read. <paramref name="change"/>
+    /// returns false when there's nothing to do.
+    /// </summary>
+    private async Task UpdateAsync(string incidentArmId, Func<JsonObject, bool> change, CancellationToken ct)
+    {
+        var path = $"{Path(incidentArmId)}?api-version={apiVersion}";
+        for (var attempt = 1; ; attempt++)
+        {
+            var incident = await GetAsync(path, ct).ConfigureAwait(false) ?? throw new ApiException("Incident not found.");
+            var props = incident["properties"]?.AsObject() ?? throw new ApiException("Incident has no properties.");
+            var writable = new JsonObject();
+            foreach (var name in WritableProperties)
+            {
+                if (props[name] is { } value)
+                {
+                    writable[name] = value.DeepClone();
+                }
+            }
+
+            if (!change(writable))
+            {
+                return;
+            }
+
+            var body = new JsonObject { ["etag"] = incident["etag"]?.DeepClone(), ["properties"] = writable };
+            RemoveNulls(writable);
+
+            try
+            {
+                using var _ = await SendJsonAsync(HttpMethod.Put, path, body, ct).ConfigureAwait(false);
+                return;
+            }
+            catch (ApiException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict && attempt < MaxLabelAttempts)
+            {
+                // Someone else updated the incident between our GET and PUT. Read it again.
+            }
+        }
+    }
+
+    private static readonly string[] WritableProperties =
+        ["title", "severity", "status", "description", "classification", "classificationReason", "classificationComment", "owner", "labels"];
+
+    private static string Path(string incidentArmId) => incidentArmId.TrimStart('/');
+
+    private static void RemoveNulls(JsonObject obj)
+    {
+        foreach (var key in obj.Where(p => p.Value is null).Select(p => p.Key).ToList())
+        {
+            obj.Remove(key);
+        }
+    }
+}

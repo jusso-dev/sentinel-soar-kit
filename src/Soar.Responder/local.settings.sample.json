@@ -1,0 +1,26 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "dotnet-isolated",
+    "Soar__Mode": "DryRun",
+    "Soar__TenantId": "00000000-0000-0000-0000-000000000000",
+    "Soar__Callers__AllowedAppIds__0": "00000000-0000-0000-0000-000000000000",
+    "Soar__Callers__AllowUnauthenticatedLocal": "true",
+    "Soar__ProtectedIdentities__GroupId": "00000000-0000-0000-0000-00000000000b",
+    "Soar__ProtectedIdentities__UpnPatterns__0": "breakglass*@*",
+    "Soar__Approvals__ApproverGroupId": "00000000-0000-0000-0000-00000000000a",
+    "Soar__Clients__SentinelWorkspaceId": "00000000-0000-0000-0000-000000000000",
+    "Soar__Clients__ManagedIdentityClientId": "",
+    "Soar__Clients__Offline": "true",
+    "Soar__Report__Schedule": "0 0 22 * * 0",
+    "Soar__BusinessHours__TimeZone": "AUS Eastern Standard Time",
+    "Soar__Enrichment__SignInTable": "EntraIdSignInEvents",
+    "Soar__NoiseReduction__KnownBenign__0__Name": "Example scanner",
+    "Soar__NoiseReduction__KnownBenign__0__TitlePattern": "Nessus scan from *",
+    "Soar__NoiseReduction__KnownBenign__0__Owner": "secops@example.com",
+    "Soar__NoiseReduction__KnownBenign__0__AddedOn": "2026-01-01",
+    "Soar__NoiseReduction__KnownBenign__0__ReviewBy": "2027-12-31",
+    "Soar__Clients__PostCardWorkflowUrl": ""
+  }
+}

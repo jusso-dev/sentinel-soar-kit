@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <!-- Test names use underscores; async test methods don't need the Async suffix. -->
+    <NoWarn>$(NoWarn);CA1707;CA2007;CA1861;CA2000;CA1859;CA1812;CA5394;CA1062;CA1031;xUnit1051;CA1001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="NSubstitute" />
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Soar.Responder\Soar.Responder.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Soar.Testing\Soar.Testing.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\src\Soar.Responder\host.json" Link="host.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

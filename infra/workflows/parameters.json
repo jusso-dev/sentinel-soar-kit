@@ -1,0 +1,22 @@
+{
+  "responderBaseUrl": {
+    "type": "String",
+    "value": "@appsetting('SOAR_RESPONDER_BASE_URL')"
+  },
+  "responderAudience": {
+    "type": "String",
+    "value": "@appsetting('SOAR_RESPONDER_AUDIENCE')"
+  },
+  "teamsTeamId": {
+    "type": "String",
+    "value": "@appsetting('TEAMS_TEAM_ID')"
+  },
+  "teamsChannelId": {
+    "type": "String",
+    "value": "@appsetting('TEAMS_CHANNEL_ID')"
+  },
+  "teamsPriorityChannelId": {
+    "type": "String",
+    "value": "@appsetting('TEAMS_PRIORITY_CHANNEL_ID')"
+  }
+}

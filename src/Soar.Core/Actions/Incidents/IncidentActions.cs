@@ -1,0 +1,99 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Soar.Core.Abstractions;
+using Soar.Core.Cards;
+using Soar.Core.Guards;
+using Soar.Core.Model;
+using Soar.Core.Parsing;
+
+namespace Soar.Core.Actions.Incidents;
+
+/// <summary>
+/// Closes the incident with a classification (DESIGN.md 7.1 clean path, 7.10 known benign). Target is the
+/// incident ARM ID; parameters <c>classification</c> and <c>comment</c>. Auto by default; ApprovalOnly puts it on a card.
+/// The plan never includes this for an incident with a protected identity.
+/// </summary>
+public sealed class CloseIncidentAction(ActionServices services, IIncidentWriter incidents) : ResponseActionBase(services)
+{
+    public const string ClassificationParameter = "classification";
+    public const string CommentParameter = "comment";
+
+    public override string Name => ActionNames.CloseIncident;
+    public override ActionMode DefaultMode => ActionMode.Auto;
+    public override TargetKind TargetKind => TargetKind.Incident;
+
+    public override Task<GuardResult> CheckGuardsAsync(ActionRequest request, CancellationToken ct) =>
+        Task.FromResult(
+            !SentinelIncidentParser.IsIncidentArmId(request.TargetId) || !string.Equals(request.TargetId, request.IncidentArmId, StringComparison.OrdinalIgnoreCase)
+                ? GuardResult.Deny(GuardCodes.InvalidTarget, "Can only close the incident being handled.")
+            : !TryClassification(request, out _)
+                ? GuardResult.Deny(GuardCodes.InvalidTarget, "Missing or unknown classification.")
+            : GuardResult.Allow());
+
+    protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
+    {
+        TryClassification(request, out var classification);
+        var comment = request.GetParameter(CommentParameter) ?? request.Reason;
+        await incidents.CloseAsync(request.TargetId, classification, $"SOAR: {comment}", ct).ConfigureAwait(false);
+        return ActionResult.Succeeded($"Incident closed as {classification}.");
+    }
+
+    private static bool TryClassification(ActionRequest request, out IncidentClassification value) =>
+        Enum.TryParse(request.GetParameter(ClassificationParameter), ignoreCase: false, out value) && Enum.IsDefined(value);
+}
+
+/// <summary>
+/// Posts a Teams card (DESIGN.md 6.6, 7.3, 7.7, 7.8). Target is the incident ARM ID; parameters <c>kind</c>
+/// (<see cref="NotifyKind"/>) and <c>priority</c>. Mode Notify: it changes nothing in the tenant, so it runs
+/// in DryRun too and never waits for approval. Only Off stops it.
+/// </summary>
+public sealed class NotifyTeamsAction(ActionServices services, INotificationClient notifications) : ResponseActionBase(services)
+{
+    public const string KindParameter = "kind";
+    public const string PriorityParameter = "priority";
+    public const string NotesParameter = "notes";
+
+    public override string Name => ActionNames.NotifyTeams;
+    public override ActionMode DefaultMode => ActionMode.Notify;
+    public override TargetKind TargetKind => TargetKind.Incident;
+    protected override bool ExecutesInDryRun => true;
+
+    protected override string IdempotencyTarget(ActionRequest request) => $"{request.TargetId}|{request.GetParameter(KindParameter)}";
+
+    public override Task<GuardResult> CheckGuardsAsync(ActionRequest request, CancellationToken ct) =>
+        Task.FromResult(
+            request.Incident is null || !string.Equals(request.TargetId, request.IncidentArmId, StringComparison.OrdinalIgnoreCase)
+                ? GuardResult.Deny(GuardCodes.InvalidTarget, "Notify needs the incident being handled.")
+            : !Enum.TryParse<NotifyKind>(request.GetParameter(KindParameter), out _)
+                ? GuardResult.Deny(GuardCodes.InvalidTarget, "Missing or unknown notify kind.")
+            : GuardResult.Allow());
+
+    protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
+    {
+        var kind = Enum.Parse<NotifyKind>(request.GetParameter(KindParameter)!);
+        var notes = DecodeNotes(request.GetParameter(NotesParameter));
+        var card = SoarCards.Notify(request.Incident!, kind, notes);
+        var priority = string.Equals(request.GetParameter(PriorityParameter), "true", StringComparison.OrdinalIgnoreCase);
+        await notifications.PostCardAsync(card, priority, null, ct).ConfigureAwait(false);
+        return ActionResult.Succeeded($"Teams card posted ({kind}{(priority ? ", priority" : "")}).");
+    }
+
+    public static string EncodeNotes(IEnumerable<string> notes) => JsonSerializer.Serialize(notes.Take(10).ToArray());
+
+    private static List<string> DecodeNotes(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonNode.Parse(value) is JsonArray a ? [.. a.Select(n => n?.GetValue<string>()).OfType<string>()] : [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+}

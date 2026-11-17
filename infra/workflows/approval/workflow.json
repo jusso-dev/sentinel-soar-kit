@@ -1,0 +1,163 @@
+{
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "triggers": {
+      "manual": {
+        "type": "Request",
+        "kind": "Http",
+        "inputs": {
+          "method": "POST",
+          "schema": {
+            "type": "object",
+            "required": [
+              "instanceId",
+              "callbackUrl",
+              "card"
+            ],
+            "properties": {
+              "instanceId": {
+                "type": "string"
+              },
+              "incidentArmId": {
+                "type": "string"
+              },
+              "incidentTitle": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string"
+              },
+              "steps": {
+                "type": "array"
+              },
+              "notes": {
+                "type": [
+                  "array",
+                  "string",
+                  "null"
+                ]
+              },
+              "timeoutMinutes": {
+                "type": "integer"
+              },
+              "correlationId": {
+                "type": "string"
+              },
+              "callbackUrl": {
+                "type": "string"
+              },
+              "card": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "actions": {
+      "Post_adaptive_card_and_wait_for_a_response": {
+        "type": "ApiConnectionWebhook",
+        "runAfter": {},
+        "inputs": {
+          "host": {
+            "connection": {
+              "referenceName": "teams"
+            }
+          },
+          "body": {
+            "notificationUrl": "@{listCallbackUrl()}",
+            "body": {
+              "messageBody": "@{string(triggerBody()?['card'])}",
+              "updateMessage": "Decision recorded. The responder re-checks the approver before acting.",
+              "recipient": {
+                "groupId": "@parameters('teamsTeamId')",
+                "channelId": "@parameters('teamsChannelId')"
+              }
+            }
+          },
+          "path": "/v1.0/teams/conversation/gatherinput/poster/Flow bot/location/@{encodeURIComponent('Channel')}/$subscriptions"
+        },
+        "limit": {
+          "timeout": "@{concat('PT', string(triggerBody()?['timeoutMinutes']), 'M')}"
+        }
+      },
+      "Send_decision_to_responder": {
+        "type": "Http",
+        "runAfter": {
+          "Post_adaptive_card_and_wait_for_a_response": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "method": "POST",
+          "uri": "@triggerBody()?['callbackUrl']",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "approved": "@or(equals(body('Post_adaptive_card_and_wait_for_a_response')?['submitActionId'], 'Approve'), equals(body('Post_adaptive_card_and_wait_for_a_response')?['data']?['action'], 'approve'))",
+            "responderUpn": "@{coalesce(body('Post_adaptive_card_and_wait_for_a_response')?['responder']?['userPrincipalName'], body('Post_adaptive_card_and_wait_for_a_response')?['responder']?['email'])}",
+            "comment": "@body('Post_adaptive_card_and_wait_for_a_response')?['data']?['comment']"
+          },
+          "authentication": {
+            "type": "ManagedServiceIdentity",
+            "audience": "@parameters('responderAudience')"
+          }
+        },
+        "operationOptions": "DisableAsyncPattern"
+      },
+      "Fail_unless_accepted": {
+        "type": "If",
+        "runAfter": {
+          "Send_decision_to_responder": [
+            "Succeeded",
+            "Failed",
+            "TimedOut"
+          ]
+        },
+        "expression": {
+          "and": [
+            {
+              "not": {
+                "equals": [
+                  "@outputs('Send_decision_to_responder')?['statusCode']",
+                  202
+                ]
+              }
+            }
+          ]
+        },
+        "actions": {
+          "Terminate_failed": {
+            "type": "Terminate",
+            "runAfter": {},
+            "inputs": {
+              "runStatus": "Failed",
+              "runError": {
+                "code": "@{coalesce(string(outputs('Send_decision_to_responder')?['statusCode']), 'NoResponse')}",
+                "message": "Responder did not accept the approval decision (expected 202)."
+              }
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        }
+      },
+      "Timed_out_no_action": {
+        "type": "Terminate",
+        "runAfter": {
+          "Post_adaptive_card_and_wait_for_a_response": [
+            "TimedOut"
+          ]
+        },
+        "inputs": {
+          "runStatus": "Succeeded"
+        }
+      }
+    },
+    "outputs": {}
+  },
+  "kind": "Stateful"
+}

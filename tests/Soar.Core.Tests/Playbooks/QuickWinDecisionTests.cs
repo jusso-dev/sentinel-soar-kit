@@ -1,0 +1,426 @@
+using Soar.Core.Model;
+using Soar.Core.Options;
+using Soar.Testing;
+
+namespace Soar.Core.Tests.Playbooks;
+
+
+/// <summary>Decision rules for the notify playbook (7.3, 7.7, 7.8, 7.10), phishing (7.1), inbox rules (7.6) and consent (7.9).</summary>
+public class NotifyDecisionTests
+{
+    private readonly Kit _kit = new();
+    private static readonly DateTimeOffset MondayMorningUtc = new(2026, 11, 16, 9, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset SundayNightUtc = new(2026, 11, 15, 22, 0, 0, TimeSpan.Zero);
+
+    private Soar.Core.Decisions.ResponsePlan Plan(string fixture, DateTimeOffset? now = null, Func<IncidentContext, IncidentContext>? change = null, IncidentEnrichment? enrichment = null)
+    {
+        var incident = Fixtures.Incident(fixture) with
+        {
+            Enrichment = (enrichment ?? new IncidentEnrichment()) with { EnrichedAt = now ?? MondayMorningUtc, Sources = enrichment?.Sources ?? ["protected identities"] },
+        };
+        return _kit.Decisions.Plan(change?.Invoke(incident) ?? incident, PlaybookTypes.Notify);
+    }
+
+    private static string? Kind(Soar.Core.Decisions.ResponsePlan plan) =>
+        plan.Steps.SingleOrDefault(s => s.ActionName == ActionNames.NotifyTeams)?.Parameters?["kind"];
+
+    [Fact]
+    public void High_gets_a_card_any_time() => Assert.Equal("Severity", Kind(Plan("identity-high", SundayNightUtc)));
+
+    [Fact]
+    public void Medium_gets_a_card_only_in_business_hours()
+    {
+        Assert.Equal("Severity", Kind(Plan("identity-medium", MondayMorningUtc)));
+        var night = Plan("identity-medium", SundayNightUtc);
+        Assert.Null(Kind(night));
+        Assert.Contains(night.Notes, n => n.Contains("outside business hours", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Business_hours_use_the_configured_time_zone()
+    {
+        // 22:00 UTC Sunday is 09:00 Monday in Sydney (AEDT, UTC+11).
+        _kit.Config.BusinessHours.TimeZone = "Australia/Sydney";
+        Assert.Equal("Severity", Kind(Plan("identity-medium", SundayNightUtc)));
+        Assert.Null(Kind(Plan("identity-medium", MondayMorningUtc)));
+    }
+
+    [Fact]
+    public void Windows_time_zone_ids_work_too()
+    {
+        _kit.Config.BusinessHours.TimeZone = "AUS Eastern Standard Time";
+        Assert.Equal("Severity", Kind(Plan("identity-medium", SundayNightUtc)));
+    }
+
+    [Fact]
+    public void Unknown_time_zone_sends_the_card_rather_than_hiding_it()
+    {
+        _kit.Config.BusinessHours.TimeZone = "Mars/Olympus_Mons";
+        Assert.Equal("Severity", Kind(Plan("identity-medium", SundayNightUtc)));
+    }
+
+    [Theory]
+    [InlineData("device-low")]
+    [InlineData("known-benign")]
+    public void Low_and_informational_get_no_card(string fixture) => Assert.Null(Kind(Plan(fixture)));
+
+    [Fact]
+    public void Break_glass_label_gets_a_priority_card_and_no_action()
+    {
+        var plan = Plan("breakglass-signin");
+        var step = Assert.Single(plan.Steps);
+        Assert.Equal(("BreakGlass", "true"), (step.Parameters!["kind"], step.Parameters["priority"]));
+        Assert.Equal(ActionMode.Notify, step.Mode);
+    }
+
+    [Fact]
+    public void Privileged_role_label_gets_a_priority_card() => Assert.Equal("PrivilegedRole", Kind(Plan("privileged-role")));
+
+    [Fact]
+    public void Priority_quick_win_off_falls_back_to_the_severity_card()
+    {
+        _kit.Config.QuickWins[Soar.Core.Model.QuickWins.BreakGlassPage] = false;
+        Assert.Equal("Severity", Kind(Plan("breakglass-signin")));
+    }
+
+    [Fact]
+    public void Severity_notify_off_means_no_card()
+    {
+        _kit.Config.QuickWins[Soar.Core.Model.QuickWins.SeverityNotify] = false;
+        Assert.Empty(Plan("identity-high").Steps);
+    }
+
+    private KnownBenignRule Nessus(Action<KnownBenignRule>? change = null)
+    {
+        var rule = new KnownBenignRule
+        {
+            Name = "Nessus", TitlePattern = "Nessus scan from *", Owner = "secops@contoso.com",
+            AddedOn = MondayMorningUtc.AddDays(-30), ReviewBy = MondayMorningUtc.AddDays(60),
+        };
+        change?.Invoke(rule);
+        _kit.Config.NoiseReduction.KnownBenign.Add(rule);
+        return rule;
+    }
+
+    [Fact]
+    public void Known_benign_match_closes_as_benign_positive()
+    {
+        Nessus();
+        var step = Assert.Single(Plan("known-benign").Steps);
+        Assert.Equal(ActionNames.CloseIncident, step.ActionName);
+        Assert.Equal("BenignPositive", step.Parameters!["classification"]);
+        Assert.Equal(ActionMode.Auto, step.Mode);
+    }
+
+    [Fact]
+    public void New_rule_only_says_would_have_closed_for_14_days()
+    {
+        Nessus(r => r.AddedOn = MondayMorningUtc.AddDays(-3));
+        var plan = Plan("known-benign");
+        Assert.Empty(plan.Steps);
+        Assert.Contains(IncidentLabels.WouldClose, plan.Labels);
+        Assert.Contains(plan.Notes, n => n.StartsWith("Would have closed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Explicit_dry_run_until_overrides_the_default()
+    {
+        Nessus(r => r.DryRunUntil = MondayMorningUtc.AddDays(1));
+        Assert.Contains(IncidentLabels.WouldClose, Plan("known-benign").Labels);
+    }
+
+    [Fact]
+    public void Expired_rule_does_not_close()
+    {
+        Nessus(r => r.ReviewBy = MondayMorningUtc.AddDays(-1));
+        var plan = Plan("known-benign");
+        Assert.Empty(plan.Steps);
+        Assert.Contains(plan.Notes, n => n.Contains("expired", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Rule_without_review_date_does_not_close()
+    {
+        Nessus(r => r.ReviewBy = null);
+        Assert.Empty(Plan("known-benign").Steps);
+    }
+
+    [Fact]
+    public void Protected_identity_incident_is_never_closed()
+    {
+        Nessus(r => r.TitlePattern = "*");
+        var plan = Plan("identity-high", enrichment: new IncidentEnrichment { ProtectedAccounts = ["breakglass01 (protected)"], Sources = ["protected identities"] });
+        Assert.DoesNotContain(plan.Steps, s => s.ActionName == ActionNames.CloseIncident);
+        Assert.Contains(plan.Notes, n => n.Contains("Never auto-closed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Unchecked_accounts_count_as_protected()
+    {
+        Nessus(r => r.TitlePattern = "*");
+        var plan = Plan("identity-high", enrichment: new IncidentEnrichment { Sources = [] });
+        Assert.DoesNotContain(plan.Steps, s => s.ActionName == ActionNames.CloseIncident);
+    }
+
+    [Fact]
+    public void Priority_labels_are_never_closed_as_noise()
+    {
+        Nessus(r => r.TitlePattern = "*");
+        Assert.Equal("BreakGlass", Kind(Plan("breakglass-signin")));
+    }
+
+    [Fact]
+    public void Noise_reduction_off_ignores_known_benign()
+    {
+        Nessus();
+        _kit.Config.QuickWins[Soar.Core.Model.QuickWins.NoiseReduction] = false;
+        Assert.DoesNotContain(Plan("known-benign").Steps, s => s.ActionName == ActionNames.CloseIncident);
+    }
+
+    private static IncidentEnrichment Related(TimeSpan ago, bool sameTitle = true, string[]? shared = null) => new()
+    {
+        Sources = ["protected identities"],
+        RelatedIncidents = [new RelatedIncident("orig", 50, "Impossible travel activity", "High", "Active", MondayMorningUtc - ago, "https://security.microsoft.com/incidents/50", sameTitle, shared ?? [Kit.AliceUpn])],
+    };
+
+    [Fact]
+    public void Duplicate_within_window_comments_and_sends_no_card()
+    {
+        var plan = Plan("identity-high", enrichment: Related(TimeSpan.FromHours(3)));
+        Assert.Empty(plan.Steps);
+        Assert.Contains(IncidentLabels.Duplicate, plan.Labels);
+        Assert.Contains(plan.Notes, n => n.Contains("duplicate of incident #50", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(30, true)]
+    [InlineData(3, false)]
+    public void Not_a_duplicate_when_old_or_different(int hoursAgo, bool sameTitle)
+    {
+        var plan = Plan("identity-high", enrichment: Related(TimeSpan.FromHours(hoursAgo), sameTitle));
+        Assert.Equal("Severity", Kind(plan));
+    }
+
+    [Fact]
+    public void Same_title_without_a_shared_entity_is_not_a_duplicate() =>
+        Assert.Equal("Severity", Kind(Plan("identity-high", enrichment: Related(TimeSpan.FromHours(1), shared: []))));
+}
+
+public class QuickWinToggleTests
+{
+    private readonly Kit _kit = new();
+
+    [Theory]
+    [InlineData(Soar.Core.Model.QuickWins.RiskySignIn, "identity-high", PlaybookTypes.RespondUser)]
+    [InlineData(Soar.Core.Model.QuickWins.DeviceMalware, "device-malware", PlaybookTypes.RespondDevice)]
+    [InlineData(Soar.Core.Model.QuickWins.Phishing, "phish-malicious", PlaybookTypes.RespondEmail)]
+    [InlineData(Soar.Core.Model.QuickWins.InboxRules, "inbox-rule", PlaybookTypes.RespondInboxRule)]
+    [InlineData(Soar.Core.Model.QuickWins.RiskyOAuthConsent, "oauth-consent", PlaybookTypes.RespondOAuthConsent)]
+    public void A_switched_off_quick_win_plans_nothing_and_says_so(string key, string fixture, string playbook)
+    {
+        _kit.Config.QuickWins[key] = false;
+        var plan = _kit.Decisions.Plan(Fixtures.Incident(fixture), playbook);
+        Assert.Empty(plan.Steps);
+        Assert.Contains(plan.Notes, n => n.Contains(key, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Missing_toggle_means_on() => Assert.True(new SoarOptions().IsQuickWinEnabled(Soar.Core.Model.QuickWins.Phishing));
+
+    [Fact]
+    public void Device_playbook_also_blocks_malicious_hashes()
+    {
+        var incident = Fixtures.Incident("device-malware");
+        incident = incident with { Indicators = [.. incident.Indicators.Select(i => i with { ThreatIntelMatch = true })] };
+        var plan = _kit.Decisions.Plan(incident, PlaybookTypes.RespondDevice);
+        Assert.Contains(plan.Steps, s => s.ActionName == ActionNames.BlockIndicator && s.Mode == ActionMode.Auto);
+    }
+
+    [Fact]
+    public void No_entra_p2_skips_confirm_compromised()
+    {
+        _kit.Config.Licences.EntraIdP2 = false;
+        var plan = _kit.Decisions.Plan(Fixtures.Incident("identity-high"), PlaybookTypes.RespondUser);
+        Assert.DoesNotContain(plan.Steps, s => s.ActionName == ActionNames.ConfirmCompromised);
+    }
+}
+
+public class PhishingDecisionTests
+{
+    private readonly Kit _kit = new();
+    private const string Reported = "5f1c0e2a-7b3d-4c8e-9a10-2b3c4d5e6f70";
+    private static readonly EmailAuthResult Pass = new("pass", "pass", "pass", "pass");
+    private static readonly EmailAuthResult Fail = new("fail", "pass", "fail", "fail");
+
+    private Soar.Core.Decisions.ResponsePlan Plan(string fixture, EmailEnrichment email, IReadOnlyList<string>? tiSenders = null) =>
+        _kit.Decisions.Plan(Fixtures.Incident(fixture) with
+        {
+            Enrichment = new IncidentEnrichment { EnrichedAt = DateTimeOffset.UnixEpoch, Email = email, ThreatIntelMatches = tiSenders ?? [] },
+        }, PlaybookTypes.RespondEmail);
+
+    private static EmailCopy Copy(string id, string recipient, EmailAuthResult auth, bool near = false, params string[] threats) =>
+        new(id, recipient, "newsletter@marketing.example", "Your account", threats, "Inbox", auth, null, near);
+
+    [Fact]
+    public void Clean_report_is_tagged_and_closed_as_false_positive()
+    {
+        var plan = Plan("phish-user-reported", new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true });
+
+        var step = Assert.Single(plan.Steps);
+        Assert.Equal((ActionNames.CloseIncident, "FalsePositive", ActionMode.Auto), (step.ActionName, step.Parameters!["classification"], step.Mode));
+        Assert.Contains(IncidentLabels.Clean, plan.Labels);
+    }
+
+    [Fact]
+    public void Clean_close_can_be_turned_off()
+    {
+        _kit.Config.Phishing.CloseClean = false;
+        var plan = Plan("phish-user-reported", new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true });
+        Assert.Empty(plan.Steps);
+        Assert.Contains(IncidentLabels.Clean, plan.Labels);
+    }
+
+    [Theory]
+    [InlineData("auth-fail")]
+    [InlineData("sender-ti")]
+    [InlineData("clicks-unknown")]
+    [InlineData("no-copy-data")]
+    public void Not_clean_without_full_evidence(string variant)
+    {
+        var email = variant switch
+        {
+            "auth-fail" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Fail)], ClicksChecked = true },
+            "clicks-unknown" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = false },
+            "no-copy-data" => new EmailEnrichment { ClicksChecked = true },
+            _ => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true },
+        };
+        var plan = Plan("phish-user-reported", email, variant == "sender-ti" ? ["marketing.example"] : null);
+
+        Assert.DoesNotContain(plan.Steps, s => s.ActionName == ActionNames.CloseIncident);
+        Assert.Contains(plan.Steps, s => s.ActionName == ActionNames.SoftDeleteEmail && s.Mode == ActionMode.RequiresApproval);
+    }
+
+    [Fact]
+    public void Malicious_verdict_soft_deletes_every_copy_automatically()
+    {
+        var plan = Plan("phish-malicious", new EmailEnrichment
+        {
+            Copies =
+            [
+                Copy("73ca4154-58d8-43d0-a890-08dc18c52e6d", "hannah.jarvis@contoso.com", Fail),
+                Copy("73ca4154-58d8-43d0-a890-08dc18c52e6d", "zed@contoso.com", Fail),
+                Copy("99999999-58d8-43d0-a890-08dc18c52e6d", "carol@contoso.com", Fail, near: true),
+            ],
+            ClicksChecked = true,
+        });
+
+        var deletes = plan.Steps.Where(s => s.ActionName == ActionNames.SoftDeleteEmail).ToList();
+        Assert.Equal(2, deletes.Count);
+        Assert.All(deletes, d => Assert.Equal(ActionMode.Auto, d.Mode));
+        Assert.Equal("hannah.jarvis@contoso.com,preston.morales@contoso.com,zed@contoso.com", deletes[0].Parameters!["recipients"]);
+        Assert.EndsWith("(near copy)", deletes[1].Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Too_many_copies_need_approval()
+    {
+        _kit.Config.Phishing.MaxCopies = 2;
+        var plan = Plan("phish-malicious", new EmailEnrichment
+        {
+            Copies = [Copy("73ca4154-58d8-43d0-a890-08dc18c52e6d", "a@contoso.com", Fail), Copy("73ca4154-58d8-43d0-a890-08dc18c52e6d", "b@contoso.com", Fail)],
+            ClicksChecked = true,
+        });
+        Assert.All(plan.Steps.Where(s => s.ActionName == ActionNames.SoftDeleteEmail), s => Assert.Equal(ActionMode.RequiresApproval, s.Mode));
+        Assert.Contains(plan.Notes, n => n.Contains("over the cap", StringComparison.Ordinal));
+    }
+
+    private static readonly EmailEnrichment WithClicks = new()
+    {
+        Copies = [],
+        Clicks =
+        [
+            new UrlClick("carol@contoso.com", "https://evil-invoices.example/pay", "ClickAllowed", ["Phish"], DateTimeOffset.UnixEpoch, null),
+            new UrlClick("dave@contoso.com", "https://evil-invoices.example/pay", "ClickBlocked", ["Phish"], DateTimeOffset.UnixEpoch, null),
+        ],
+        ClicksChecked = true,
+    };
+
+    [Fact]
+    public void Users_who_reached_the_url_are_escalated_with_approval()
+    {
+        var plan = Plan("phish-malicious", WithClicks);
+        var userSteps = plan.Steps.Where(s => s.TargetKind == TargetKind.User).ToList();
+
+        Assert.Equal(["carol@contoso.com"], userSteps.Select(s => s.TargetId).Distinct());
+        Assert.Equal([ActionNames.RevokeSessions, ActionNames.ConfirmCompromised], userSteps.Select(s => s.ActionName));
+        Assert.All(userSteps, s => Assert.Equal(ActionMode.RequiresApproval, s.Mode));
+    }
+
+    [Fact]
+    public void Force_password_change_is_planned_when_configured()
+    {
+        _kit.Config.Phishing.ForcePasswordChangeWithoutRiskPolicy = true;
+        var plan = Plan("phish-malicious", WithClicks);
+        Assert.Contains(plan.Steps, s => s.ActionName == ActionNames.ForcePasswordChange && s.TargetId == "carol@contoso.com" && s.Mode == ActionMode.RequiresApproval);
+    }
+}
+
+public class InboxRuleAndConsentDecisionTests
+{
+    private readonly Kit _kit = new();
+
+    [Fact]
+    public void Suspicious_rules_are_deleted_on_approval_and_forwarding_stays_manual()
+    {
+        var incident = Fixtures.Incident("inbox-rule") with
+        {
+            Enrichment = new IncidentEnrichment
+            {
+                Sources = ["inbox rules"],
+                InboxRules =
+                [
+                    new InboxRuleFinding(Kit.AliceId, "AQAAAJ5dZp8=", "..", true, true, ["forwards to external address x@evil.example"], "forward to x@evil.example"),
+                    new InboxRuleFinding(Kit.AliceId, "AQAAAJ5dZqA=", "Newsletters", true, false, [], "move to Newsletters"),
+                ],
+            },
+        };
+
+        var plan = _kit.Decisions.Plan(incident, PlaybookTypes.RespondInboxRule);
+
+        var step = Assert.Single(plan.Steps);
+        Assert.Equal((ActionNames.DeleteInboxRule, Kit.AliceId, "AQAAAJ5dZp8=", ActionMode.RequiresApproval),
+            (step.ActionName, step.TargetId, step.Parameters!["ruleId"], step.Mode));
+        Assert.Contains(plan.Notes, n => n.Contains("Set-Mailbox -Identity \"alice@contoso.com\" -ForwardingSmtpAddress $null", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Rules_that_could_not_be_listed_are_noted()
+    {
+        var plan = _kit.Decisions.Plan(Fixtures.Incident("inbox-rule"), PlaybookTypes.RespondInboxRule);
+        Assert.Contains(plan.Notes, n => n.Contains("couldn't be listed", StringComparison.Ordinal));
+    }
+
+    private static OAuthGrantFinding Grant(string id, string principal, params string[] risky) =>
+        new(id, "7a7a7a7a-1111-2222-3333-444444444444", "Mail Helper Pro", "Unverified", "sp-client", "sp-graph", "Principal", principal, principal + "@contoso.com",
+            ["User.Read", .. risky], risky);
+
+    [Fact]
+    public void High_risk_grants_are_revoked_with_sessions_on_approval()
+    {
+        var incident = Fixtures.Incident("oauth-consent") with
+        {
+            Enrichment = new IncidentEnrichment { Sources = ["oauth grants"], OAuthGrants = [Grant("grantAliceAbcdef", Kit.AliceId, "Mail.ReadWrite"), Grant("grantDaveAbcdefg", "dddddddd-1111-2222-3333-444444444444")] },
+        };
+
+        var plan = _kit.Decisions.Plan(incident, PlaybookTypes.RespondOAuthConsent);
+
+        Assert.Equal(
+        [
+            $"{ActionNames.RevokeOAuthGrant}:grantAliceAbcdef",
+            $"{ActionNames.RevokeSessions}:{Kit.AliceId}",
+        ], plan.Steps.Select(s => $"{s.ActionName}:{s.TargetId}"));
+        Assert.All(plan.Steps, s => Assert.Equal(ActionMode.RequiresApproval, s.Mode));
+        Assert.Equal("User.Read Mail.ReadWrite", plan.Steps[0].Parameters!["scope"]);
+        Assert.Contains(plan.Notes, n => n.Contains("no high-risk scopes", StringComparison.Ordinal));
+    }
+}

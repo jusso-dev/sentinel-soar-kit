@@ -1,0 +1,83 @@
+using System.Text.Json.Nodes;
+using Soar.Clients.Http;
+using Soar.Core.Abstractions;
+using Soar.Core.Model;
+
+namespace Soar.Clients.Defender;
+
+/// <summary>Defender for Endpoint API (DESIGN.md 6.3, 6.4).</summary>
+public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defender"), IDefenderClient
+{
+    public async Task<DefenderMachine?> GetMachineAsync(string machineId, CancellationToken ct)
+    {
+        var node = await GetOrNullAsync($"machines/{Segment(machineId)}", ct).ConfigureAwait(false);
+        if (node is null)
+        {
+            return null;
+        }
+
+        return new DefenderMachine(
+            (string?)node["id"] ?? machineId,
+            (string?)node["computerDnsName"],
+            [.. (node["machineTags"]?.AsArray() ?? []).Select(t => (string?)t).OfType<string>()],
+            (string?)node["rbacGroupName"],
+            (string?)node["healthStatus"],
+            (string?)node["riskScore"],
+            (string?)node["lastIpAddress"],
+            (string?)node["osPlatform"],
+            (string?)node["exposureLevel"]);
+    }
+
+    /// <summary>Pending or in-progress action of the same type, so we don't stack on AIR or attack disruption.</summary>
+    public async Task<bool> HasPendingMachineActionAsync(string machineId, string actionType, CancellationToken ct)
+    {
+        var filter = $"machineId eq {ODataString(machineId)} and type eq {ODataString(actionType)}";
+        var node = await GetAsync($"machineactions?$filter={Uri.EscapeDataString(filter)}&$top=20", ct).ConfigureAwait(false);
+        return (node?["value"]?.AsArray() ?? []).Any(a => (string?)a?["status"] is "Pending" or "InProgress");
+    }
+
+    public Task<MachineActionResult> IsolateAsync(string machineId, IsolationType type, string comment, CancellationToken ct) =>
+        MachineActionAsync(machineId, "isolate", new { Comment = comment, IsolationType = type.ToString() }, ct);
+
+    public Task<MachineActionResult> UnisolateAsync(string machineId, string comment, CancellationToken ct) =>
+        MachineActionAsync(machineId, "unisolate", new { Comment = comment }, ct);
+
+    public Task<MachineActionResult> RunAntiVirusScanAsync(string machineId, string comment, CancellationToken ct) =>
+        MachineActionAsync(machineId, "runAntiVirusScan", new { Comment = comment, ScanType = "Quick" }, ct);
+
+    public Task<MachineActionResult> CollectInvestigationPackageAsync(string machineId, string comment, CancellationToken ct) =>
+        MachineActionAsync(machineId, "collectInvestigationPackage", new { Comment = comment }, ct);
+
+    public async Task<string> SubmitIndicatorAsync(IndicatorSubmission indicator, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(indicator);
+        var body = new
+        {
+            indicatorValue = indicator.Value,
+            indicatorType = indicator.Type.ToString(),
+            action = indicator.Remediate ? "BlockAndRemediate" : "Block",
+            title = indicator.Title,
+            description = indicator.Description,
+            expirationTime = indicator.ExpiresAt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture),
+            severity = "High",
+            generateAlert = true,
+        };
+
+        var node = await SendForJsonAsync(HttpMethod.Post, "indicators", body, ct).ConfigureAwait(false);
+        return Id(node, "indicator");
+    }
+
+    public async Task DeleteIndicatorAsync(string indicatorId, CancellationToken ct)
+    {
+        using var _ = await SendJsonAsync(HttpMethod.Delete, $"indicators/{Segment(indicatorId)}", null, ct).ConfigureAwait(false);
+    }
+
+    private async Task<MachineActionResult> MachineActionAsync(string machineId, string verb, object body, CancellationToken ct)
+    {
+        var node = await SendForJsonAsync(HttpMethod.Post, $"machines/{Segment(machineId)}/{verb}", body, ct).ConfigureAwait(false);
+        return new MachineActionResult(Id(node, verb), (string?)node?["status"] ?? "Unknown");
+    }
+
+    private static string Id(JsonNode? node, string what) =>
+        node?["id"]?.ToString() ?? throw new ApiException($"Defender {what} response has no id.");
+}

@@ -1,0 +1,535 @@
+using System.Globalization;
+using Microsoft.Extensions.Options;
+using Soar.Core.Actions.Apps;
+using Soar.Core.Actions.Email;
+using Soar.Core.Actions.Incidents;
+using Soar.Core.Actions.Indicators;
+using Soar.Core.Actions.Mailbox;
+using Soar.Core.Cards;
+using Soar.Core.Guards;
+using Soar.Core.Model;
+using Soar.Core.Options;
+
+namespace Soar.Core.Decisions;
+
+/// <summary>One planned action against one target.</summary>
+public sealed record PlannedStep(
+    string ActionName,
+    TargetKind TargetKind,
+    string TargetId,
+    ActionMode Mode,
+    string Reason,
+    IReadOnlyDictionary<string, string>? Parameters = null);
+
+public sealed record ResponsePlan(
+    string Playbook,
+    IReadOnlyList<PlannedStep> Steps,
+    IReadOnlyList<string> Notes)
+{
+    /// <summary>Labels to add whatever the step outcomes (for example <c>soar-duplicate</c>, <c>soar-clean</c>).</summary>
+    public IReadOnlyList<string> Labels { get; init; } = [];
+
+    public IEnumerable<PlannedStep> AutoSteps => Steps.Where(s => s.Mode == ActionMode.Auto);
+    public IEnumerable<PlannedStep> ApprovalSteps => Steps.Where(s => s.Mode == ActionMode.RequiresApproval);
+}
+
+/// <summary>
+/// Decides what to do for an incident: which actions, against which targets, and whether each runs
+/// automatically, waits for approval, or is a notification (DESIGN.md sections 6 and 7). Pure and
+/// synchronous so every rule can be tested against fixture incidents. "Now" is the enrichment time, so the
+/// same enriched incident always gives the same plan. Automation rule conditions are deliberately loose;
+/// this is where the real decision lives.
+/// </summary>
+public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
+{
+    /// <summary><c>ThreatTypes</c> values that count as a malicious Defender verdict (DESIGN.md 7.1).</summary>
+    public static IReadOnlySet<string> MaliciousThreats { get; } =
+        new HashSet<string>(["Phish", "Malware", "HighConfPhish", "High confidence phish"], StringComparer.OrdinalIgnoreCase);
+
+    public ResponsePlan Plan(IncidentContext incident, string playbook)
+    {
+        ArgumentNullException.ThrowIfNull(incident);
+        if (!PlaybookTypes.IsKnown(playbook))
+        {
+            throw new ArgumentException($"Unknown playbook type '{playbook}'.", nameof(playbook));
+        }
+
+        var config = options.CurrentValue;
+        var ctx = new PlanContext(incident, config);
+
+        if (QuickWins.ForPlaybook(playbook) is { } quickWin && !config.IsQuickWinEnabled(quickWin))
+        {
+            ctx.Notes.Add($"Quick win {quickWin} is switched off for this client, so no actions.");
+            return ctx.ToPlan(playbook, []);
+        }
+
+        var steps = playbook switch
+        {
+            PlaybookTypes.RespondUser => PlanUser(ctx),
+            PlaybookTypes.RespondDevice => PlanDevice(ctx),
+            PlaybookTypes.RespondIoc => PlanIndicators(ctx),
+            PlaybookTypes.RespondEmail => PlanEmail(ctx),
+            PlaybookTypes.RespondInboxRule => PlanInboxRules(ctx),
+            PlaybookTypes.RespondOAuthConsent => PlanOAuthConsent(ctx),
+            _ => PlanNotify(ctx),
+        };
+
+        return ctx.ToPlan(playbook, ApplyFanOutCap(steps, ctx.Notes, config.FanOut));
+    }
+
+    private sealed class PlanContext(IncidentContext incident, SoarOptions config)
+    {
+        public IncidentContext Incident { get; } = incident;
+        public SoarOptions Config { get; } = config;
+        public List<string> Notes { get; } = [.. incident.Enrichment?.Notes ?? []];
+        public List<string> Labels { get; } = [];
+        public DateTimeOffset Now => Incident.Enrichment?.EnrichedAt ?? DateTimeOffset.UtcNow;
+
+        public ResponsePlan ToPlan(string playbook, List<PlannedStep> steps) =>
+            new(playbook, steps, [.. Notes.Distinct(StringComparer.Ordinal)]) { Labels = [.. Labels.Distinct(StringComparer.Ordinal)] };
+    }
+
+    // 6.2 and 7.5: revoke sessions (auto), confirm compromised (auto for High, approval otherwise),
+    // disable account (approval, High only).
+    private static List<PlannedStep> PlanUser(PlanContext ctx)
+    {
+        var incident = ctx.Incident;
+        if (incident.Accounts.Count == 0)
+        {
+            ctx.Notes.Add("No valid account entities, so no user actions.");
+            return [];
+        }
+
+        var high = incident.Severity == IncidentSeverity.High;
+        var steps = new List<PlannedStep>();
+        foreach (var account in incident.Accounts)
+        {
+            var target = account.TargetId;
+            steps.Add(new(ActionNames.RevokeSessions, TargetKind.User, target, ActionMode.Auto, $"Identity alert: {incident.Title}"));
+            if (ctx.Config.Licences.EntraIdP2)
+            {
+                steps.Add(new(ActionNames.ConfirmCompromised, TargetKind.User, target,
+                    high ? ActionMode.Auto : ActionMode.RequiresApproval,
+                    high ? "High severity identity incident" : "Identity incident below High severity"));
+            }
+
+            if (high)
+            {
+                steps.Add(new(ActionNames.DisableUser, TargetKind.User, target, ActionMode.RequiresApproval, "High severity identity incident"));
+            }
+        }
+
+        if (!ctx.Config.Licences.EntraIdP2)
+        {
+            ctx.Notes.Add("Confirm compromised skipped: needs Entra ID P2.");
+        }
+
+        return steps;
+    }
+
+    // 6.3 and 7.4: Medium or above. Scan and collect (auto), isolate (approval).
+    private static List<PlannedStep> PlanDevice(PlanContext ctx)
+    {
+        var incident = ctx.Incident;
+        if (incident.Severity < IncidentSeverity.Medium)
+        {
+            ctx.Notes.Add($"Severity {incident.Severity} is below Medium, so no device actions.");
+            return [];
+        }
+
+        var steps = new List<PlannedStep>();
+        foreach (var host in incident.Hosts)
+        {
+            if (host.MachineId is null)
+            {
+                ctx.Notes.Add($"Host {host.HostName} has no Defender machine ID, so no device actions.");
+                continue;
+            }
+
+            steps.Add(new(ActionNames.RunAvScan, TargetKind.Device, host.MachineId, ActionMode.Auto, "Device alert: quick scan"));
+            steps.Add(new(ActionNames.CollectPackage, TargetKind.Device, host.MachineId, ActionMode.Auto, "Device alert: collect evidence"));
+            steps.Add(new(ActionNames.IsolateDevice, TargetKind.Device, host.MachineId, ActionMode.RequiresApproval, $"Device alert: {incident.Title}"));
+        }
+
+        if (incident.Hosts.Count == 0)
+        {
+            ctx.Notes.Add("No host entities, so no device actions.");
+        }
+
+        // 7.4: malicious hashes from the alert can be blocked as indicators automatically.
+        steps.AddRange(PlanIndicators(ctx, onlyFileHashes: true));
+        return steps;
+    }
+
+    // 6.4: only indicators with a TI match. Hashes and URLs auto, IPs and domains approval.
+    private static List<PlannedStep> PlanIndicators(PlanContext ctx, bool onlyFileHashes = false)
+    {
+        var steps = new List<PlannedStep>();
+        foreach (var indicator in ctx.Incident.Indicators)
+        {
+            var isFile = indicator.Type is IndicatorType.FileSha1 or IndicatorType.FileSha256 or IndicatorType.FileMd5;
+            if (onlyFileHashes && !isFile)
+            {
+                continue;
+            }
+
+            if (!indicator.ThreatIntelMatch)
+            {
+                ctx.Notes.Add($"{indicator.Type} {indicator.Value} has no threat intel match, so it isn't blocked.");
+                continue;
+            }
+
+            steps.Add(new(ActionNames.BlockIndicator, TargetKind.Indicator, indicator.Value,
+                BlockIndicatorAction.DefaultModeFor(indicator.Type), "Threat intel match",
+                new Dictionary<string, string> { [BlockIndicatorAction.IndicatorTypeParameter] = indicator.Type.ToString() }));
+        }
+
+        return steps;
+    }
+
+    // 7.1: copies, verdict, clean close, soft delete, click follow-up, manual sender block.
+    private static List<PlannedStep> PlanEmail(PlanContext ctx)
+    {
+        var incident = ctx.Incident;
+        if (incident.MailMessages.Count == 0)
+        {
+            ctx.Notes.Add("No valid mail message entities, so no email actions.");
+            return [];
+        }
+
+        var email = incident.Enrichment?.Email;
+        var reportedIds = incident.MailMessages.Select(m => m.NetworkMessageId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var copies = email?.Copies ?? [];
+
+        var malicious = incident.MailMessages.Any(m => m.Threats.Any(MaliciousThreats.Contains))
+            || copies.Any(c => reportedIds.Contains(c.NetworkMessageId) && c.Threats.Any(MaliciousThreats.Contains));
+        var tiMatch = incident.Indicators.Any(i => i.ThreatIntelMatch) || (incident.Enrichment?.ThreatIntelMatches.Count ?? 0) > 0;
+        var reportedCopies = copies.Where(c => reportedIds.Contains(c.NetworkMessageId)).ToList();
+        var authPassed = reportedCopies.Count > 0 && reportedCopies.All(c => c.Authentication.Passed);
+        var flaggedClicks = email?.Clicks.Where(c => c.Threats.Count > 0 || malicious).ToList() ?? [];
+        var clicksKnownClean = email is { ClicksChecked: true } && flaggedClicks.Count == 0;
+
+        if (email is null)
+        {
+            ctx.Notes.Add("Copy search and click follow-up didn't run, so only the reported messages are covered.");
+        }
+
+        // Clean: no malicious verdict, no TI match, authentication passed, no flagged clicks.
+        if (!malicious && !tiMatch && authPassed && clicksKnownClean)
+        {
+            ctx.Labels.Add(IncidentLabels.Clean);
+            ctx.Notes.Add("Clean: no malicious Defender verdict, no threat intel match, authentication passed, no flagged clicks.");
+            return ctx.Config.Phishing.CloseClean
+                ? [CloseStep(incident, IncidentClassification.FalsePositive, "Phishing report checked and clean.")]
+                : [];
+        }
+
+        var steps = new List<PlannedStep>();
+
+        // Soft delete every copy still in a mailbox. Copies of a malicious campaign inherit the verdict.
+        var byMessage = incident.MailMessages.Select(m => (m.NetworkMessageId, m.Recipient, Near: false))
+            .Concat(copies.Select(c => (c.NetworkMessageId, c.Recipient, Near: c.IsNearCopy)))
+            .GroupBy(x => x.NetworkMessageId, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var totalRecipients = byMessage.Sum(g => g.Select(x => x.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        var overCap = totalRecipients > ctx.Config.Phishing.MaxCopies;
+        if (overCap)
+        {
+            ctx.Notes.Add($"{totalRecipients} mailboxes is over the cap of {ctx.Config.Phishing.MaxCopies}, so the soft delete needs approval.");
+        }
+
+        foreach (var group in byMessage)
+        {
+            var recipients = string.Join(',', group.Select(x => x.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase));
+            var near = group.All(x => x.Near);
+            var reason = (malicious ? "Defender verdict malicious" : tiMatch ? "Suspicious: threat intel match" : "Suspicious: no malicious Defender verdict")
+                + (near ? " (near copy)" : "");
+            steps.Add(new(ActionNames.SoftDeleteEmail, TargetKind.Email, group.Key.ToLowerInvariant(),
+                malicious && !overCap ? ActionMode.Auto : ActionMode.RequiresApproval, reason,
+                new Dictionary<string, string> { [SoftDeleteEmailAction.RecipientsParameter] = recipients }));
+        }
+
+        // Users who reached a flagged URL: one approval each for revoke, confirm and (optionally) password change.
+        var clickers = email?.Clicks.Where(c => c.Reached && (malicious || tiMatch || c.Threats.Count > 0))
+            .Select(c => c.UserPrincipalName).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList() ?? [];
+        foreach (var upn in clickers)
+        {
+            steps.Add(new(ActionNames.RevokeSessions, TargetKind.User, upn, ActionMode.RequiresApproval, "Clicked a link in a phishing message"));
+            if (ctx.Config.Licences.EntraIdP2)
+            {
+                steps.Add(new(ActionNames.ConfirmCompromised, TargetKind.User, upn, ActionMode.RequiresApproval, "Clicked a link in a phishing message"));
+            }
+
+            if (ctx.Config.Phishing.ForcePasswordChangeWithoutRiskPolicy)
+            {
+                steps.Add(new(ActionNames.ForcePasswordChange, TargetKind.User, upn, ActionMode.RequiresApproval, "Clicked a link in a phishing message"));
+            }
+        }
+
+        if (clickers.Count > 0)
+        {
+            ctx.Notes.Add($"{clickers.Count} user(s) reached a flagged URL. If they entered credentials, check their recent sign-ins and inbox rules (quick win 7.6).");
+        }
+        else if (email is { ClicksChecked: true })
+        {
+            ctx.Notes.Add("Nobody reached a URL from these messages.");
+        }
+
+        var senders = incident.MailMessages.Select(m => m.Sender).Concat(copies.Select(c => c.Sender))
+            .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Take(5).ToList();
+        if (senders.Count > 0)
+        {
+            // Decision D2: sender blocking is manual in v1.
+            ctx.Notes.Add("Block the sender manually in the Tenant Allow/Block List: "
+                + string.Join("; ", senders.Select(s => $"New-TenantAllowBlockListItems -ListType Sender -Block -Entries \"{s}\"")));
+        }
+
+        return steps;
+    }
+
+    // 7.6: delete suspicious inbox rules on approval. Mailbox forwarding stays manual.
+    private static List<PlannedStep> PlanInboxRules(PlanContext ctx)
+    {
+        var incident = ctx.Incident;
+        if (incident.Accounts.Count == 0)
+        {
+            ctx.Notes.Add("No valid account entities, so no inbox rule actions.");
+            return [];
+        }
+
+        var findings = incident.Enrichment?.InboxRules ?? [];
+        var steps = findings.Where(f => f.Suspicious)
+            .Select(f => new PlannedStep(ActionNames.DeleteInboxRule, TargetKind.User, f.UserTarget, ActionMode.RequiresApproval,
+                $"Suspicious inbox rule \"{f.DisplayName}\": {string.Join("; ", f.Reasons)}",
+                new Dictionary<string, string>
+                {
+                    [DeleteInboxRuleAction.RuleIdParameter] = f.RuleId,
+                    ["summary"] = f.Summary,
+                }))
+            .ToList();
+
+        if (steps.Count == 0)
+        {
+            ctx.Notes.Add(incident.Enrichment?.Sources.Contains("inbox rules") == true
+                ? "No suspicious inbox rules found."
+                : "Inbox rules couldn't be listed, so nothing was checked.");
+        }
+
+        foreach (var account in incident.Accounts.Where(a => a.Upn is not null))
+        {
+            ctx.Notes.Add($"Mailbox-level forwarding isn't visible to Graph. Check and clear it in Exchange Online PowerShell: "
+                + $"Get-Mailbox -Identity \"{account.Upn}\" | Format-List ForwardingSmtpAddress,ForwardingAddress,DeliverToMailboxAndForward; "
+                + $"Set-Mailbox -Identity \"{account.Upn}\" -ForwardingSmtpAddress $null -ForwardingAddress $null -DeliverToMailboxAndForward $false");
+        }
+
+        return steps;
+    }
+
+    // 7.9: revoke the affected users' delegated grants that carry high-risk scopes, and their sessions.
+    private static List<PlannedStep> PlanOAuthConsent(PlanContext ctx)
+    {
+        var incident = ctx.Incident;
+        if (incident.Applications.Count == 0)
+        {
+            ctx.Notes.Add("No application entity, so no consent actions.");
+            return [];
+        }
+
+        var steps = new List<PlannedStep>();
+        var users = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var grant in incident.Enrichment?.OAuthGrants ?? [])
+        {
+            if (grant.PrincipalId is null)
+            {
+                continue;
+            }
+
+            if (grant.HighRiskScopes.Count == 0)
+            {
+                ctx.Notes.Add($"{grant.AppName ?? grant.AppId} grant for {grant.PrincipalUpn ?? grant.PrincipalId} has no high-risk scopes, so it isn't revoked.");
+                continue;
+            }
+
+            steps.Add(new(ActionNames.RevokeOAuthGrant, TargetKind.Grant, grant.GrantId, ActionMode.RequiresApproval,
+                $"Consent to {grant.AppName ?? grant.AppId} with high-risk scopes",
+                new Dictionary<string, string>
+                {
+                    [RevokeOAuthGrantAction.PrincipalIdParameter] = grant.PrincipalId,
+                    [RevokeOAuthGrantAction.ClientIdParameter] = grant.ClientServicePrincipalId,
+                    [RevokeOAuthGrantAction.ResourceIdParameter] = grant.ResourceId,
+                    [RevokeOAuthGrantAction.ScopeParameter] = string.Join(' ', grant.Scopes),
+                    ["summary"] = $"{grant.PrincipalUpn ?? grant.PrincipalId}: {string.Join(' ', grant.HighRiskScopes)}",
+                }));
+            users.Add(grant.PrincipalId);
+        }
+
+        // Existing tokens outlive the grant, so pair with session revocation.
+        steps.AddRange(users.Order(StringComparer.OrdinalIgnoreCase).Select(u =>
+            new PlannedStep(ActionNames.RevokeSessions, TargetKind.User, u, ActionMode.RequiresApproval, "Tokens issued to the consented app stay valid until revoked")));
+
+        if (steps.Count == 0 && incident.Enrichment?.Sources.Contains("oauth grants") != true)
+        {
+            ctx.Notes.Add("Grants couldn't be listed, so nothing was checked.");
+        }
+
+        ctx.Notes.Add("Disabling the app's service principal is left manual.");
+        return steps;
+    }
+
+    // notify: 7.10 noise reduction, then 7.7/7.8 priority cards, then 7.3 severity cards.
+    private static List<PlannedStep> PlanNotify(PlanContext ctx)
+    {
+        var incident = ctx.Incident;
+        var config = ctx.Config;
+        var steps = new List<PlannedStep>();
+        var priorityLabel = incident.Labels.Any(l => l is IncidentLabels.BreakGlass or IncidentLabels.PrivilegedRole);
+
+        var duplicate = false;
+        if (config.IsQuickWinEnabled(QuickWins.NoiseReduction) && !priorityLabel)
+        {
+            if (PlanKnownBenign(ctx) is { } close)
+            {
+                // Closed as benign: no card.
+                return [close];
+            }
+
+            duplicate = MarkDuplicate(ctx);
+        }
+
+        var priority = incident.Labels.Contains(IncidentLabels.BreakGlass, StringComparer.OrdinalIgnoreCase) && config.IsQuickWinEnabled(QuickWins.BreakGlassPage)
+            ? NotifyKind.BreakGlass
+            : incident.Labels.Contains(IncidentLabels.PrivilegedRole, StringComparer.OrdinalIgnoreCase) && config.IsQuickWinEnabled(QuickWins.PrivilegedRoleOutsidePim)
+                ? NotifyKind.PrivilegedRole
+                : (NotifyKind?)null;
+
+        if (priority is { } kind)
+        {
+            steps.Add(NotifyStep(incident, kind, priority: true, "Priority alert: notify only, no action on the account", ctx.Notes));
+            return steps;
+        }
+
+        if (duplicate)
+        {
+            return steps;
+        }
+
+        if (!config.IsQuickWinEnabled(QuickWins.SeverityNotify))
+        {
+            ctx.Notes.Add("Quick win severityNotify is switched off, so no Teams card.");
+            return steps;
+        }
+
+        switch (incident.Severity)
+        {
+            case IncidentSeverity.High:
+                steps.Add(NotifyStep(incident, NotifyKind.Severity, priority: false, "High severity incident", ctx.Notes));
+                break;
+            case IncidentSeverity.Medium when config.BusinessHours.IsWithin(ctx.Now):
+                steps.Add(NotifyStep(incident, NotifyKind.Severity, priority: false, "Medium severity incident in business hours", ctx.Notes));
+                break;
+            case IncidentSeverity.Medium:
+                ctx.Notes.Add("Medium severity outside business hours, so no Teams card.");
+                break;
+            default:
+                ctx.Notes.Add($"{incident.Severity} severity, so no Teams card.");
+                break;
+        }
+
+        return steps;
+    }
+
+    private static PlannedStep? PlanKnownBenign(PlanContext ctx)
+    {
+        var incident = ctx.Incident;
+        var config = ctx.Config.NoiseReduction;
+        var rule = config.KnownBenign.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.TitlePattern) && Glob.IsMatch(incident.Title, r.TitlePattern));
+        if (rule is null)
+        {
+            return null;
+        }
+
+        var name = $"known-benign rule \"{rule.Name}\" (owner {rule.Owner})";
+        if (rule.IsExpired(ctx.Now))
+        {
+            ctx.Notes.Add(rule.ReviewBy is { } r
+                ? $"Matches {name}, but the rule expired on {r:yyyy-MM-dd}. Not closing until it's reviewed."
+                : $"Matches {name}, but the rule has no review date. Not closing.");
+            return null;
+        }
+
+        var protectedAccounts = incident.Enrichment?.ProtectedAccounts ?? [];
+        var accountsChecked = incident.Accounts.Count == 0 || incident.Enrichment?.Sources.Contains("protected identities") == true;
+        if (protectedAccounts.Count > 0 || !accountsChecked)
+        {
+            ctx.Notes.Add($"Matches {name}, but involves a protected identity or the check couldn't complete"
+                + (protectedAccounts.Count > 0 ? $" ({string.Join(", ", protectedAccounts)})" : "") + ". Never auto-closed.");
+            return null;
+        }
+
+        if (rule.IsInDryRun(ctx.Now, config.DefaultDryRunPeriod))
+        {
+            ctx.Labels.Add(IncidentLabels.WouldClose);
+            ctx.Notes.Add($"Would have closed as BenignPositive: matches {name}. The rule is still in its DryRun period.");
+            return null;
+        }
+
+        return CloseStep(incident, IncidentClassification.BenignPositive, $"Matches {name}.");
+    }
+
+    private static bool MarkDuplicate(PlanContext ctx)
+    {
+        var window = ctx.Config.NoiseReduction.DuplicateWindow;
+        var original = (ctx.Incident.Enrichment?.RelatedIncidents ?? [])
+            .Where(r => r.SameTitle && (r.SharedEntities?.Count ?? 0) > 0 && r.CreatedTime >= ctx.Now - window && r.CreatedTime <= ctx.Now)
+            .OrderBy(r => r.CreatedTime)
+            .FirstOrDefault();
+        if (original is null)
+        {
+            return false;
+        }
+
+        ctx.Labels.Add(IncidentLabels.Duplicate);
+        ctx.Notes.Add($"Likely duplicate of incident #{original.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? original.IncidentName} "
+            + $"(same title and entity {original.SharedEntities![0]}, {original.CreatedTime:yyyy-MM-dd HH:mm} UTC)"
+            + (original.IncidentUrl is null ? "" : $": {original.IncidentUrl}") + ". No Teams card.");
+        return true;
+    }
+
+    private static PlannedStep CloseStep(IncidentContext incident, IncidentClassification classification, string comment) =>
+        new(ActionNames.CloseIncident, TargetKind.Incident, incident.IncidentArmId, ActionMode.Auto, comment,
+            new Dictionary<string, string>
+            {
+                [CloseIncidentAction.ClassificationParameter] = classification.ToString(),
+                [CloseIncidentAction.CommentParameter] = comment,
+            });
+
+    private static PlannedStep NotifyStep(IncidentContext incident, NotifyKind kind, bool priority, string reason, IEnumerable<string> notes) =>
+        new(ActionNames.NotifyTeams, TargetKind.Incident, incident.IncidentArmId, ActionMode.Notify, reason,
+            new Dictionary<string, string>
+            {
+                [NotifyTeamsAction.KindParameter] = kind.ToString(),
+                [NotifyTeamsAction.PriorityParameter] = priority ? "true" : "false",
+                [NotifyTeamsAction.NotesParameter] = NotifyTeamsAction.EncodeNotes(notes),
+            });
+
+    private static List<PlannedStep> ApplyFanOutCap(List<PlannedStep> steps, List<string> notes, FanOutOptions caps)
+    {
+        var result = steps;
+        foreach (var (kind, cap) in new[]
+        {
+            (TargetKind.User, caps.MaxUsers),
+            (TargetKind.Device, caps.MaxDevices),
+            (TargetKind.Indicator, caps.MaxIndicators),
+        })
+        {
+            var targets = result.Where(s => s.TargetKind == kind).Select(s => s.TargetId).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            if (targets > cap)
+            {
+                notes.Add($"{targets} {kind} targets is over the cap of {cap}, so every {kind} action needs approval.");
+                result = [.. result.Select(s => s.TargetKind == kind && s.Mode == ActionMode.Auto ? s with { Mode = ActionMode.RequiresApproval } : s)];
+            }
+        }
+
+        return result;
+    }
+}

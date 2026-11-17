@@ -1,0 +1,402 @@
+name: deploy-client
+
+# Deploys one kit release to one client environment (DESIGN.md 10.7, 13.2).
+#
+# - Runs only on that client's self-hosted runner inside its SOAR VNet: runs-on [self-hosted, <client>].
+# - Uses the GitHub environment <client>-<environment>, which holds vars AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
+#   AZURE_CLIENT_ID and RESOURCE_GROUP, and has required reviewers. No secrets: azure/login uses GitHub OIDC with the
+#   federated credential on gh-deploy-<client>.
+# - Deploys release assets (verified against SHA256SUMS), never a build of main.
+# - Never grants Graph or Defender roles; it only checks them (scripts/Test-AppRoles.ps1, DESIGN.md 10.9).
+#
+# Also callable (workflow_call) so release.yml can deploy to dev, or a caller can fan out over clients with a matrix;
+# each client stays a separate job with its own environment approval.
+#
+# Runner needs: bash, pwsh 7.4+, az CLI 2.53+ (Bicep is installed by the job), gh, curl, sha256sum or shasum.
+#
+# main.bicep outputs this workflow reads: functionAppName, functionAppHostName, logicAppName, keyVaultName,
+# responderPrincipalId, logicAppPrincipalId, responderAppClientId, responderAppIdUri.
+
+on:
+  workflow_dispatch:
+    inputs:
+      client:
+        description: Client short name (clients/<client>)
+        type: string
+        required: true
+      environment:
+        description: Environment
+        type: choice
+        options: [pilot, prod]
+        default: pilot
+      version:
+        description: Release tag to deploy, for example v1.2.0
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      client:
+        type: string
+        required: true
+      environment:
+        description: pilot, prod or dev
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      github_environment:
+        description: GitHub environment name. Default <client>-<environment>.
+        type: string
+        default: ''
+      assets_artifact:
+        description: Take release assets from this artifact in the calling run instead of the GitHub release.
+        type: string
+        default: ''
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.client }}-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy ${{ inputs.client }}-${{ inputs.environment }} ${{ inputs.version }}
+    runs-on: [self-hosted, "${{ inputs.client }}"]
+    environment: ${{ inputs.github_environment || format('{0}-{1}', inputs.client, inputs.environment) }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Inputs reach scripts through env only, never interpolated into a script body.
+      CLIENT: ${{ inputs.client }}
+      DEPLOY_ENV: ${{ inputs.environment }}
+      VERSION_INPUT: ${{ inputs.version }}
+      ASSETS_ARTIFACT: ${{ inputs.assets_artifact }}
+      RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
+    steps:
+      - name: Check inputs
+        id: v
+        run: |
+          set -euo pipefail
+          version="${VERSION_INPUT#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must look like v1.2.3 (got '$VERSION_INPUT')"; exit 1
+          fi
+          if ! [[ "$CLIENT" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]]; then
+            echo "::error::client must be a short lower-case name"; exit 1
+          fi
+          case "$DEPLOY_ENV" in pilot|prod|dev) ;; *) echo "::error::environment must be pilot, prod or dev"; exit 1 ;; esac
+          if [ -z "$RESOURCE_GROUP" ]; then
+            echo "::error::Set the RESOURCE_GROUP variable on the GitHub environment."; exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "tag=v$version"
+          } >> "$GITHUB_OUTPUT"
+          # Keep this job's Azure CLI state (tokens included) in the job's temp dir, removed at the end, so nothing
+          # is cached on the runner between jobs (DESIGN.md 13.2).
+          echo "AZURE_CONFIG_DIR=$RUNNER_TEMP/azure-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Validate client config
+        shell: pwsh
+        run: |
+          ./scripts/Test-ClientConfig.ps1
+          foreach ($f in "clients/$env:CLIENT/soar.config.json", "clients/$env:CLIENT/params.$env:DEPLOY_ENV.bicepparam") {
+            if (-not (Test-Path -LiteralPath $f)) { Write-Output "::error::$f not found"; exit 1 }
+          }
+          $tenant = (Get-Content "clients/$env:CLIENT/soar.config.json" -Raw | ConvertFrom-Json).tenantId
+          if ($tenant -ne $env:AZURE_TENANT_ID) {
+            Write-Output "::error::soar.config.json tenantId doesn't match the environment's AZURE_TENANT_ID."; exit 1
+          }
+        env:
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+
+      # Use the release's infra source, so the .bicepparam is compiled against the same main.bicep as main.json.
+      - name: Check out infra/ at the release tag
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth 1 origin "refs/tags/$TAG:refs/tags/$TAG"
+          rm -rf infra
+          git checkout "$TAG" -- infra
+
+      - name: Download release assets
+        if: inputs.assets_artifact == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dist"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/dist" --clobber
+
+      - name: Download release assets (this run)
+        if: inputs.assets_artifact != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.assets_artifact }}
+          path: ${{ runner.temp }}/dist
+
+      - name: Verify SHA256 sums
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/dist"
+          for f in SHA256SUMS main.json "soar-responder-$VERSION.zip" "soar-workflows-$VERSION.zip" release-manifest.json; do
+            [ -f "$f" ] || { echo "::error::Release asset $f is missing."; exit 1; }
+          done
+          if command -v sha256sum >/dev/null; then sha256sum --check --strict SHA256SUMS; else shasum -a 256 --check --strict SHA256SUMS; fi
+          commit=$(pwsh -NoProfile -Command '(Get-Content release-manifest.json -Raw | ConvertFrom-Json).commit')
+          if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::release-manifest.json has no commit SHA."; exit 1; fi
+          echo "RELEASE_SHA=$commit" >> "$GITHUB_ENV"
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build app settings from soar.config.json
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'soar-app-settings.json'
+          ./scripts/ConvertTo-AppSettings.ps1 -Client $env:CLIENT -AsJson | Set-Content -LiteralPath $out -NoNewline
+          $count = ((Get-Content $out -Raw | ConvertFrom-Json -AsHashtable).Keys).Count
+          Write-Output "$count Soar__* settings."
+
+      # az deployment group create can't take a .bicepparam together with --template-file main.json ("Only a .bicep
+      # file is allowed with a .bicepparam file"), and the .bicepparam's `using` points at main.bicep source. So:
+      # compile the .bicepparam to a JSON parameters file (against the release's main.bicep, checked out above),
+      # then deploy the release's main.json with that file and inline overrides. Later --parameters win.
+      - name: Deploy infrastructure (Bicep)
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          az bicep install
+          az bicep build-params --file "clients/$CLIENT/params.$DEPLOY_ENV.bicepparam" --outfile "$RUNNER_TEMP/params.json"
+          name="soar-$CLIENT-$DEPLOY_ENV-$VERSION-$GITHUB_RUN_ID"
+          name="${name:0:64}"
+          az deployment group create \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "$name" \
+            --template-file "$RUNNER_TEMP/dist/main.json" \
+            --parameters "@$RUNNER_TEMP/params.json" \
+            --parameters "soarAppSettings=@$RUNNER_TEMP/soar-app-settings.json" "gitSha=$RELEASE_SHA" \
+              "deployAutomationRules=false" \
+            --query properties.outputs -o json > "$RUNNER_TEMP/outputs.json"
+          # Pass 1 of 2. Automation rules are deployed in pass 2, after the workflows exist (Sentinel checks that a
+          # rule's playbook exists). Kept for pass 2:
+          echo "DEPLOY_NAME=$name" >> "$GITHUB_ENV"
+
+      - name: Read deployment outputs
+        shell: pwsh
+        run: |
+          $outputs = Get-Content (Join-Path $env:RUNNER_TEMP 'outputs.json') -Raw | ConvertFrom-Json -AsHashtable
+          $map = [ordered]@{
+            FUNCTION_APP            = 'functionAppName'
+            FUNCTION_HOST           = 'functionAppHostName'
+            LOGIC_APP               = 'logicAppName'
+            KEY_VAULT               = 'keyVaultName'
+            RESPONDER_PRINCIPAL_ID  = 'responderPrincipalId'
+            LOGIC_APP_PRINCIPAL_ID  = 'logicAppPrincipalId'
+            RESPONDER_APP_CLIENT_ID = 'responderAppClientId'
+            RESPONDER_APP_ID_URI    = 'responderAppIdUri'
+          }
+          $missing = @()
+          foreach ($name in $map.Keys) {
+            $value = if ($outputs -and $outputs.ContainsKey($map[$name])) { "$($outputs[$map[$name]].value)" } else { '' }
+            if (-not $value -or $value -notmatch '^[A-Za-z0-9:/._-]+$') { $missing += $map[$name]; continue }
+            "$name=$value" | Add-Content -LiteralPath $env:GITHUB_ENV
+          }
+          if ($missing) { Write-Output "::error::main.bicep outputs missing or invalid: $($missing -join ', ')"; exit 1 }
+
+      # Flex Consumption: config-zip uses one deploy for Flex apps (Microsoft Learn, flex-consumption-how-to).
+      # Public access is off; the runner reaches the SCM endpoint over the private endpoint.
+      - name: Deploy responder Function package
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          az functionapp deployment source config-zip \
+            --resource-group "$RESOURCE_GROUP" --name "$FUNCTION_APP" \
+            --src "$RUNNER_TEMP/dist/soar-responder-$VERSION.zip" --build-remote false -o none
+
+      - name: Deploy Logic App workflows
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          az logicapp deployment source config-zip \
+            --resource-group "$RESOURCE_GROUP" --name "$LOGIC_APP" \
+            --src "$RUNNER_TEMP/dist/soar-workflows-$VERSION.zip" -o none
+
+      # Pass 2 of 2: the same deployment with automation rules on. Every Bicep run resets the two callback-URL secrets
+      # to a placeholder, so the next step (which writes them) must come after this one.
+      - name: Deploy Sentinel automation rules (pass 2)
+        run: |
+          set -euo pipefail
+          az deployment group create \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "${DEPLOY_NAME:0:58}-rules" \
+            --template-file "$RUNNER_TEMP/dist/main.json" \
+            --parameters "@$RUNNER_TEMP/params.json" \
+            --parameters "soarAppSettings=@$RUNNER_TEMP/soar-app-settings.json" "gitSha=$RELEASE_SHA" \
+              "deployAutomationRules=true" \
+            -o none
+
+      # A GitHub OIDC client assertion lasts about 5 minutes and federated sign-in gets no refresh token, so a token for
+      # a new audience (Graph, the responder) requested after the long deploy steps would fail with AADSTS700024.
+      # Sign in again with a fresh assertion just before.
+      - name: Refresh Azure login (callback URLs)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # The callback URLs carry a SAS signature. They're masked before anything could print them, written to Key Vault
+      # from a 0600 temp file (not the command line) and never echoed. The Function reads them through Key Vault
+      # references. The deploy identity needs a role that can set (not read) secrets on this vault.
+      - name: Store workflow callback URLs in Key Vault
+        run: |
+          set -euo pipefail
+          sub=$(az account show --query id -o tsv)
+          base="https://management.azure.com/subscriptions/$sub/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Web/sites/$LOGIC_APP/hostruntime/runtime/webhooks/workflow/api/management/workflows"
+          api="2024-04-01"
+          for pair in "approval:approval-workflow-url" "post-card:post-card-workflow-url"; do
+            workflow="${pair%%:*}"
+            secret="${pair#*:}"
+            trigger=""
+            for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+              trigger=$(az rest --method get --url "$base/$workflow/triggers?api-version=$api" --query "value[0].name" -o tsv 2>/dev/null || true)
+              [ -n "$trigger" ] && break
+              echo "Waiting for workflow $workflow to load ($attempt)..."
+              sleep 10
+            done
+            if [ -z "$trigger" ]; then echo "::error::Workflow $workflow has no trigger on $LOGIC_APP."; exit 1; fi
+            url=$(az rest --method post --url "$base/$workflow/triggers/$trigger/listCallbackUrl?api-version=$api" --query value -o tsv)
+            if [ -z "$url" ]; then echo "::error::No callback URL for $workflow."; exit 1; fi
+            echo "::add-mask::$url"
+            sig=$(printf '%s' "$url" | sed -n 's/.*[?&]sig=\([^&]*\).*/\1/p')
+            [ -n "$sig" ] && echo "::add-mask::$sig"
+            file=$(mktemp "$RUNNER_TEMP/cb.XXXXXX")
+            chmod 600 "$file"
+            printf '%s' "$url" > "$file"
+            unset url sig
+            az keyvault secret set --vault-name "$KEY_VAULT" --name "$secret" --file "$file" --encoding utf-8 \
+              --content-type "text/plain" -o none
+            rm -f "$file"
+            echo "Stored $secret."
+          done
+          # Key Vault references resolve at start-up; restart so the app picks up a new secret version now.
+          az functionapp restart --resource-group "$RESOURCE_GROUP" --name "$FUNCTION_APP" -o none
+
+      - name: Install Microsoft.Graph.Authentication
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable Microsoft.Graph.Authentication | Where-Object Version -EQ ([version]'2.41.2'))) {
+            Install-PSResource -Name Microsoft.Graph.Authentication -Version 2.41.2 -Repository PSGallery -Scope CurrentUser -TrustRepository -Quiet
+          }
+
+      - name: Refresh Azure login (role check and smoke test)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Read-only. Needs Graph Application.Read.All on the deploy identity (Grant-AppRoles.ps1 -DeployPrincipalId).
+      - name: Check Graph and Defender app roles (drift)
+        shell: pwsh
+        env:
+          STRICT: ${{ vars.APP_ROLES_STRICT }}
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'app-roles.json'
+          $params = @{
+            ConfigPath           = "clients/$env:CLIENT/soar.config.json"
+            ResponderPrincipalId = $env:RESPONDER_PRINCIPAL_ID
+            LogicAppPrincipalId  = $env:LOGIC_APP_PRINCIPAL_ID
+            ResponderAppClientId = $env:RESPONDER_APP_CLIENT_ID
+            UseAzCliToken        = $true
+            AsJson               = $true
+            Strict               = ($env:STRICT -eq 'true')
+          }
+          & ./scripts/Test-AppRoles.ps1 @params | Tee-Object -FilePath $report
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output '::error::Graph or Defender app roles drift from what this release needs. A client admin must run scripts/Grant-AppRoles.ps1 through PIM.'
+            exit 1
+          }
+
+      # Posts a sanitised fixture from inside the VNet with an Entra token for the responder's app ID URI. Checks the
+      # private path, Easy Auth, the caller check and intake (202). Only runs while the client is in DryRun or Off,
+      # so a fixture can never trigger a real action or a Teams card. Needs Responder.Invoke for the deploy identity
+      # and its app ID in callers.allowedAppIds (Grant-AppRoles.ps1 -DeploySmokeTest).
+      - name: Smoke test
+        if: vars.SMOKE_TEST != 'false'
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016 # $env:CLIENT is PowerShell, expanded by pwsh.
+          mode=$(pwsh -NoProfile -Command '(Get-Content "clients/$env:CLIENT/soar.config.json" -Raw | ConvertFrom-Json).mode')
+          case "$mode" in
+            DryRun|Off) ;;
+            *) echo "::notice::Smoke test skipped: mode is $mode. It only posts fixtures in DryRun or Off."; exit 0 ;;
+          esac
+          token=$(az account get-access-token --scope "$RESPONDER_APP_ID_URI/.default" --query accessToken -o tsv)
+          echo "::add-mask::$token"
+          header=$(mktemp "$RUNNER_TEMP/hdr.XXXXXX")
+          chmod 600 "$header"
+          printf 'Authorization: Bearer %s\n' "$token" > "$header"
+          unset token
+          code=000
+          for attempt in 1 2 3 4 5 6; do
+            code=$(curl -sS -o "$RUNNER_TEMP/smoke.txt" -w '%{http_code}' --max-time 60 -X POST \
+              -H @"$header" -H 'Content-Type: application/json' \
+              --data-binary @tests/fixtures/incidents/identity-high.json \
+              "https://$FUNCTION_HOST/api/incidents/notify" || echo 000)
+            case "$code" in 202) break ;; 000|5*) echo "Responder not ready (HTTP $code, attempt $attempt), retrying..."; sleep 20 ;; *) break ;; esac
+          done
+          rm -f "$header"
+          if [ "$code" != "202" ]; then
+            echo "::error::Smoke test got HTTP $code, expected 202."
+            head -c 2000 "$RUNNER_TEMP/smoke.txt" || true
+            exit 1
+          fi
+          echo "Smoke test passed (202)."
+
+      - name: Summary
+        if: always()
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          {
+            echo "### Deploy $CLIENT-$DEPLOY_ENV"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Release | ${TAG:-?} |"
+            echo "| Commit | ${RELEASE_SHA:-?} |"
+            echo "| Resource group | $RESOURCE_GROUP |"
+            echo "| Job status | ${{ job.status }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sign out and remove Azure CLI state
+        if: always()
+        run: |
+          az logout >/dev/null 2>&1 || true
+          az account clear >/dev/null 2>&1 || true
+          if [ -n "${AZURE_CONFIG_DIR:-}" ]; then rm -rf "$AZURE_CONFIG_DIR"; fi
+          rm -f "$RUNNER_TEMP"/cb.* "$RUNNER_TEMP"/hdr.* || true

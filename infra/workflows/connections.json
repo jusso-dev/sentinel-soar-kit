@@ -1,0 +1,46 @@
+{
+  "managedApiConnections": {
+    "azuresentinel": {
+      "api": {
+        "id": "@appsetting('azuresentinel_apiId')"
+      },
+      "connection": {
+        "id": "@appsetting('azuresentinel_connectionId')"
+      },
+      "authentication": {
+        "type": "ManagedServiceIdentity"
+      },
+      "connectionRuntimeUrl": "@appsetting('azuresentinel_connectionRuntimeUrl')",
+      "connectionProperties": {
+        "authentication": {
+          "type": "ManagedServiceIdentity",
+          "audience": "https://management.core.windows.net/"
+        }
+      }
+    },
+    "teams": {
+      "api": {
+        "id": "@appsetting('teams_apiId')"
+      },
+      "connection": {
+        "id": "@appsetting('teams_connectionId')"
+      },
+      "authentication": {
+        "type": "ManagedServiceIdentity"
+      },
+      "connectionRuntimeUrl": "@appsetting('teams_connectionRuntimeUrl')"
+    },
+    "office365": {
+      "api": {
+        "id": "@appsetting('office365_apiId')"
+      },
+      "connection": {
+        "id": "@appsetting('office365_connectionId')"
+      },
+      "authentication": {
+        "type": "ManagedServiceIdentity"
+      },
+      "connectionRuntimeUrl": "@appsetting('office365_connectionRuntimeUrl')"
+    }
+  }
+}

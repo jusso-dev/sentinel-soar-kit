@@ -1,0 +1,62 @@
+{
+  "eventUniqueId": "a1b2c3d4-0007-4000-8000-000000000007",
+  "objectSchemaType": "Incident",
+  "objectEventType": "Create",
+  "workspaceInfo": {
+    "SubscriptionId": "11111111-2222-3333-4444-555555555555",
+    "ResourceGroupName": "rg-sentinel",
+    "WorkspaceName": "law-sentinel"
+  },
+  "workspaceId": "99999999-8888-7777-6666-555555555555",
+  "object": {
+    "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/a1b2c3d4-0007-4000-8000-000000000007",
+    "name": "a1b2c3d4-0007-4000-8000-000000000007",
+    "type": "Microsoft.SecurityInsights/Incidents",
+    "etag": "\"0300a1b2-0000-0000-0000-000000000000\"",
+    "properties": {
+      "title": "Connection to known malicious IP",
+      "severity": "Medium",
+      "status": "New",
+      "incidentNumber": 107,
+      "createdTimeUtc": "2026-11-17T01:00:00Z",
+      "labels": [],
+      "additionalData": {
+        "alertsCount": 1,
+        "alertProductNames": [
+          "Microsoft Sentinel"
+        ]
+      },
+      "relatedEntities": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Ip-1",
+          "kind": "Ip",
+          "properties": {
+            "address": "198.51.100.23"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Ip-2",
+          "kind": "Ip",
+          "properties": {
+            "address": "10.0.0.5"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/DnsResolution-3",
+          "kind": "DnsResolution",
+          "properties": {
+            "domainName": "bad.example"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/FileHash-4",
+          "kind": "FileHash",
+          "properties": {
+            "algorithm": "SHA1",
+            "hashValue": "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+          }
+        }
+      ]
+    }
+  }
+}

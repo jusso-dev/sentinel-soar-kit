@@ -2,6 +2,89 @@
 
 A reusable, C#-first SOAR kit for Microsoft-only environments: Microsoft Sentinel, Defender XDR, Entra ID, Intune and Microsoft 365. Sentinel automation rules trigger thin Logic Apps, which hand off to a C# Azure Functions responder. Disruptive actions are approved in Teams. Each client gets its own isolated deployment.
 
-**Status:** design only. No code yet.
+**Status:** the whole kit is built: responder code, Bicep, Logic App workflows, Teams cards, every quick win in [DESIGN.md](DESIGN.md) section 7, the PowerShell onboarding scripts, and the CI, release and deploy pipelines. It's tested locally (unit tests, Pester, Bicep lint, a local Functions host). **It hasn't been deployed to a tenant yet.** The first dev-tenant deployment (phase K0) is next; the items it must confirm are in [docs/deployment.md](docs/deployment.md#to-verify-in-the-dev-tenant) and DESIGN.md section 19.
 
-Read the design: [DESIGN.md](DESIGN.md)
+- Design: [DESIGN.md](DESIGN.md) (section 11.6 lists what's built and the decisions the code made)
+- Deployment and onboarding: [docs/deployment.md](docs/deployment.md)
+- Developer guide: [docs/development.md](docs/development.md)
+- Runbook (kill switch, rollback, protected targets): [docs/runbook.md](docs/runbook.md)
+
+## Quick start
+
+Needs the .NET 10 SDK (see `global.json`). PowerShell 7.4+ with Pester 5 and PSScriptAnalyzer for the scripts, and the Bicep CLI for `infra/`.
+
+```sh
+dotnet build SentinelSoarKit.slnx
+dotnet test --solution SentinelSoarKit.slnx
+pwsh -c 'Invoke-Pester scripts/tests'
+pwsh scripts/Test-ClientConfig.ps1           # validates clients/*/soar.config.json
+az bicep build --file infra/main.bicep && az bicep lint --file infra/main.bicep
+```
+
+To run the whole Function app locally with no tenant, see [Run locally](docs/development.md#run-locally).
+
+## How it works
+
+1. A Sentinel automation rule runs a thin Logic App workflow: `notify` for every new incident, plus one of `respond-user`, `respond-device`, `respond-email`, `respond-ioc`, `respond-inbox-rule` or `respond-oauth-consent` when the incident matches.
+2. The workflow POSTs the incident trigger body unchanged to `POST /api/incidents/{playbookType}`.
+3. The responder checks the caller, validates every entity, and starts one Durable orchestration per incident and playbook. It returns 202.
+4. The orchestration enriches the incident, asks the **decision engine** what to do, runs the Auto steps, puts approval-gated steps on one Teams adaptive card, waits, re-checks the approver, then runs them.
+5. Every action goes through the same pipeline: kill switch, per-action switch, idempotency, **guards**, approval check, DryRun, the API call, one audit row in `SoarAudit_CL`.
+6. It ends with one incident comment and `soar-*` tags.
+
+## What's built
+
+| Area | Where | Notes |
+|---|---|---|
+| Response actions | `src/Soar.Core/Actions` | Revoke sessions, disable user, confirm compromised, force password change, isolate device, AV scan, collect package, block indicator, soft delete email, delete inbox rule, revoke OAuth grant, close incident, notify Teams. Rollback where the API allows. |
+| Action pipeline | `ResponseActionBase` | Kill switch, per-action switch, idempotency, guards, approval, DryRun, audit (DESIGN.md 11.3). |
+| Guards | `src/Soar.Core/Guards` | Protected identity (group, role, UPN pattern), protected device (tag, group, list), allowlist. All fail closed. |
+| Decision engine | `src/Soar.Core/Decisions` | Playbooks 6.1 to 6.6 and every quick win in section 7. Fan-out caps. Quick-win toggles. Sender block stays manual (D2). |
+| Enrichment | `src/Soar.Core/Enrichment` | User, risk, sign-ins, device, threat intel and related incidents (5.4, 7.2). Each source fails soft. |
+| Quick wins | `Decisions`, `Reports`, `Cards` | 7.1 phishing (copies, clicks, user escalation, clean close), 7.2 enrichment, 7.3 severity notify in business hours, 7.4 device, 7.5 risky sign-in, 7.6 inbox rules, 7.7 break-glass page, 7.8 role outside PIM, 7.9 OAuth consent, 7.10 noise reduction, 7.11 weekly report. |
+| Teams cards | `src/Soar.Core/Cards` | Adaptive Card 1.4 for approvals, notifications and the weekly report. Incident text is escaped. |
+| Orchestration | `IncidentWorkflow` + `src/Soar.Responder` | Durable Functions (isolated) and a weekly timer. Logic is in Core, so it's tested without the Durable runtime. |
+| API clients | `src/Soar.Clients` | Graph (users, risk, mailbox rules, OAuth grants, Advanced Hunting, email remediation), Defender for Endpoint, Sentinel incidents, Log Analytics KQL, Logs Ingestion audit, Table Storage idempotency, both Logic App workflows. |
+| Infrastructure | `infra/` | Bicep for both network tiers (standard, strict) plus a demo-only `none`: Flex Consumption Function, Logic App Standard, VNet, NSGs, NAT or Firewall, private endpoints and DNS, AMPLS, Key Vault, storage, runner VM, policy, locks, Defender for Cloud, diagnostics, alerts, the audit table and DCR, automation and analytics rules, RBAC, Lighthouse. |
+| Logic App workflows | `infra/workflows/` | Seven thin trigger workflows, `approval` (Teams card and wait) and `post-card` (Teams and email). |
+| Scripts | `scripts/` | Settings flattening, app registration, protected groups, app-role grant and drift check from one permission map, kill switch, config validation. All with `-WhatIf`. |
+| Pipelines | `.github/workflows/` | `ci.yml`, `release.yml` (signed-sum release assets, optional dev deploy), `deploy-client.yml` (OIDC, client runner, two Bicep passes, callback URLs to Key Vault, drift check, smoke test). |
+| Local replay | `tools/replay` | Posts a fixture to a local responder. |
+
+## Tests
+
+| Suite | Count | Covers |
+|---|---|---|
+| `Soar.Core.Tests` | 427 | Every action and rollback; the pipeline; guards; validation; parsing against 15 fixtures; a decision snapshot across every fixture and playbook; every playbook end to end over fakes (approve, deny, time out, self-approval, non-approver, Off mid-run); cards; enrichment; noise reduction; KQL safety; Durable serialisation; config binding. |
+| `Soar.Clients.Tests` | 55 | Exact Graph, Defender, Sentinel and workflow requests; paging; ETag retries; KQL injection safety; retry policy; DI wiring; SAS URLs never leak. |
+| `Soar.Responder.Tests` | 20 | HTTP intake (auth, routing, validation, dedupe) and the Function surface. |
+| Pester (`scripts/tests`) | 133 | Every script with Graph and `az` mocked: idempotency, `-WhatIf` writes nothing, only enabled quick wins get roles, drift detection, secret rejection. |
+
+Static checks: the Release build has zero warnings (warnings are errors), PSScriptAnalyzer is clean, Bicep build and lint have zero warnings, and actionlint passes.
+
+Line coverage: Soar.Core 97%, Soar.Clients 82%, Soar.Responder 23%. The Functions glue (triggers, activities, timer, orchestrator adapter) isn't unit-tested; it's checked end to end with a local Functions host, Azurite and the replay tool, covering every playbook including the approval round trip.
+
+## Repo layout
+
+```
+src/
+  Soar.Core/         Response logic. No Azure Functions dependency.
+  Soar.Clients/      HTTP clients for Graph, Defender, Sentinel, Azure Monitor, Logic Apps.
+  Soar.Responder/    Azure Functions app (isolated worker, Durable, timer).
+tests/
+  Soar.Testing/      Shared fakes, Kit (wired core over fakes), fixtures loader.
+  Soar.*.Tests/      xUnit v3 tests.
+  fixtures/incidents Sanitised Sentinel trigger payloads.
+infra/
+  main.bicep         One deployment per client environment.
+  modules/           One file per concern (DESIGN.md 12).
+  workflows/         Logic App Standard project (zip-deployed).
+  onboarding/        One-off subscription-scope role for the deploy identity.
+  lighthouse/        Azure Lighthouse offer.
+clients/_template/   soar.config.json and bicepparam files to copy per client.
+schemas/             soar.config.json schema.
+scripts/             PowerShell onboarding and operations, with Pester tests.
+tools/replay/        Posts a fixture to a local responder.
+docs/                Deployment, development and runbook.
+.github/workflows/   CI, release, deploy.
+```

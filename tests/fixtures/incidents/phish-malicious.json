@@ -1,0 +1,68 @@
+{
+  "eventUniqueId": "a1b2c3d4-0005-4000-8000-000000000005",
+  "objectSchemaType": "Incident",
+  "objectEventType": "Create",
+  "workspaceInfo": {
+    "SubscriptionId": "11111111-2222-3333-4444-555555555555",
+    "ResourceGroupName": "rg-sentinel",
+    "WorkspaceName": "law-sentinel"
+  },
+  "workspaceId": "99999999-8888-7777-6666-555555555555",
+  "object": {
+    "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/a1b2c3d4-0005-4000-8000-000000000005",
+    "name": "a1b2c3d4-0005-4000-8000-000000000005",
+    "type": "Microsoft.SecurityInsights/Incidents",
+    "etag": "\"0300a1b2-0000-0000-0000-000000000000\"",
+    "properties": {
+      "title": "Email messages containing malicious URL removed after delivery",
+      "severity": "Medium",
+      "status": "New",
+      "incidentNumber": 105,
+      "createdTimeUtc": "2026-11-17T01:00:00Z",
+      "labels": [],
+      "additionalData": {
+        "alertsCount": 1,
+        "alertProductNames": [
+          "Microsoft Defender for Office 365"
+        ]
+      },
+      "relatedEntities": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/MailMessage-1",
+          "kind": "MailMessage",
+          "properties": {
+            "networkMessageId": "73ca4154-58d8-43d0-a890-08dc18c52e6d",
+            "recipient": "hannah.jarvis@contoso.com",
+            "p2Sender": "billing@evil-invoices.example",
+            "subject": "Overdue invoice",
+            "threats": [
+              "Phish"
+            ],
+            "deliveryAction": "Delivered"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/MailMessage-2",
+          "kind": "MailMessage",
+          "properties": {
+            "networkMessageId": "73ca4154-58d8-43d0-a890-08dc18c52e6d",
+            "recipient": "preston.morales@contoso.com",
+            "p2Sender": "billing@evil-invoices.example",
+            "subject": "Overdue invoice",
+            "threats": [
+              "Phish"
+            ],
+            "deliveryAction": "Delivered"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Url-3",
+          "kind": "Url",
+          "properties": {
+            "url": "https://evil-invoices.example/pay"
+          }
+        }
+      ]
+    }
+  }
+}

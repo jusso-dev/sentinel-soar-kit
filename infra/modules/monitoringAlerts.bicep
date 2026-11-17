@@ -1,0 +1,148 @@
+// Azure Monitor alerts (DESIGN.md 15) to the MSP on-call action group:
+//   1. Logic App run failures (any).
+//   2. Function exceptions above a threshold.
+//   3. Zero responder invocations in 24 hours while incidents exist (broken wiring).
+// Approval timeouts aren't alerted here: the orchestration comments on the incident and pages on-call itself.
+//
+// 1 and 2 are metric alerts, so they work with the telemetry workspace and App Insights query access set to
+// private only. 3 is a log search alert on the client's Sentinel workspace (whose query access stays public),
+// reading the Function app's diagnostic logs that diagnostics.bicep sends there.
+
+param location string
+param namePrefix string
+param functionAppName string
+param logicAppId string
+param appInsightsId string
+
+@description('Client Sentinel workspace resource ID (holds SecurityIncident and the Function app diagnostic logs).')
+param sentinelWorkspaceResourceId string
+
+@description('Email receivers for the action group. Empty means alerts fire with no receiver (wire up later in the portal or here).')
+param alertEmailAddresses array = []
+
+@description('Exceptions in one hour that count as "above a threshold".')
+param exceptionThreshold int = 5
+
+param tags object = {}
+
+resource actionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
+  name: 'ag-${namePrefix}-oncall'
+  location: 'global'
+  tags: tags
+  properties: {
+    groupShortName: 'soaroncall'
+    enabled: true
+    emailReceivers: [for (email, i) in alertEmailAddresses: {
+      name: 'oncall-${i}'
+      emailAddress: email
+      useCommonAlertSchema: true
+    }]
+  }
+}
+
+resource logicFailures 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+  name: 'alert-${namePrefix}-logic-run-failures'
+  location: 'global'
+  tags: tags
+  properties: {
+    description: 'A SOAR Logic App workflow run failed (DESIGN.md 15). Check the run history of the named workflow.'
+    severity: 1
+    enabled: true
+    scopes: [ logicAppId ]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT5M'
+    autoMitigate: true
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allOf: [
+        {
+          criterionType: 'StaticThresholdCriterion'
+          name: 'failed-runs'
+          metricNamespace: 'Microsoft.Web/sites'
+          metricName: 'WorkflowRunsCompleted'
+          dimensions: [
+            { name: 'workflowName', operator: 'Include', values: [ '*' ] }
+            { name: 'status', operator: 'Include', values: [ 'Failed' ] }
+          ]
+          operator: 'GreaterThan'
+          threshold: 0
+          timeAggregation: 'Total'
+        }
+      ]
+    }
+    actions: [ { actionGroupId: actionGroup.id } ]
+  }
+}
+
+resource functionExceptions 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+  name: 'alert-${namePrefix}-function-exceptions'
+  location: 'global'
+  tags: tags
+  properties: {
+    description: 'The SOAR responder logged more than ${exceptionThreshold} exceptions in an hour (DESIGN.md 15).'
+    severity: 2
+    enabled: true
+    scopes: [ appInsightsId ]
+    evaluationFrequency: 'PT15M'
+    windowSize: 'PT1H'
+    autoMitigate: true
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allOf: [
+        {
+          criterionType: 'StaticThresholdCriterion'
+          name: 'exceptions'
+          metricNamespace: 'microsoft.insights/components'
+          metricName: 'exceptions/count'
+          operator: 'GreaterThan'
+          threshold: exceptionThreshold
+          timeAggregation: 'Count'
+        }
+      ]
+    }
+    actions: [ { actionGroupId: actionGroup.id } ]
+  }
+}
+
+// Fires when incidents were created in the last 24 hours but the responder's incident trigger never ran.
+// Every new incident runs the notify playbook (automation rule order 2), so this means broken wiring.
+// To verify: Flex Consumption emits FunctionAppLogs with AppName and FunctionName.
+resource zeroInvocations 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = {
+  name: 'alert-${namePrefix}-zero-invocations'
+  location: location
+  tags: tags
+  properties: {
+    displayName: 'SOAR responder: no invocations in 24h while incidents exist'
+    description: 'Incidents were created but the responder received none (DESIGN.md 15). Check automation rules, Logic App runs, the Sentinel connection and the Function app.'
+    severity: 1
+    enabled: true
+    scopes: [ sentinelWorkspaceResourceId ]
+    evaluationFrequency: 'PT1H'
+    windowSize: 'P1D'
+    autoMitigate: false
+    criteria: {
+      allOf: [
+        {
+          query: replace('''
+let incidents = toscalar(SecurityIncident | where CreatedTime > ago(24h) | summarize dcount(IncidentName));
+// The empty datatable keeps the query valid before FunctionAppLogs exists (first deployment).
+let invocations = toscalar(union isfuzzy=true (datatable(TimeGenerated: datetime, AppName: string, FunctionName: string)[]), FunctionAppLogs
+    | where TimeGenerated > ago(24h)
+    | where AppName =~ "__APP_NAME__"
+    | where FunctionName == "IncidentHttpTrigger"
+    | count);
+print Incidents = incidents, Invocations = invocations, App = "__APP_NAME__"
+| where Incidents > 0 and Invocations == 0
+''', '__APP_NAME__', functionAppName)
+          timeAggregation: 'Count'
+          operator: 'GreaterThan'
+          threshold: 0
+          failingPeriods: { numberOfEvaluationPeriods: 1, minFailingPeriodsToAlert: 1 }
+        }
+      ]
+    }
+    actions: { actionGroups: [ actionGroup.id ] }
+  }
+}
+
+output actionGroupId string = actionGroup.id

@@ -1,0 +1,45 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Soar.Clients.Http;
+using Soar.Core.Abstractions;
+
+namespace Soar.Clients;
+
+/// <summary>
+/// Posts a card through the post-card Logic App workflow. Body:
+/// <c>{"card": object, "priority": bool, "email": {"to": [], "subject": "", "html": ""} | null}</c>.
+/// The trigger URL carries a SAS signature: never log it.
+/// </summary>
+public sealed class NotificationWorkflowClient(HttpClient http, Uri workflowUrl) : INotificationClient
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public async Task PostCardAsync(JsonObject card, bool priority, CardEmail? email, CancellationToken ct)
+    {
+        var payload = new JsonObject
+        {
+            ["card"] = card.DeepClone(),
+            ["priority"] = priority,
+            ["email"] = email is null ? null : new JsonObject
+            {
+                ["to"] = new JsonArray([.. email.To.Select(t => (JsonNode?)t)]),
+                ["subject"] = email.Subject,
+                ["html"] = email.Html,
+            },
+        };
+
+        using var response = await http.PostAsJsonAsync(workflowUrl, payload, Json, ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            throw new ApiException(response.StatusCode, "Post-card workflow", body);
+        }
+    }
+}
+
+/// <summary>Used when no post-card workflow is configured: cards are dropped with a warning at startup.</summary>
+public sealed class NullNotificationClient : INotificationClient
+{
+    public Task PostCardAsync(JsonObject card, bool priority, CardEmail? email, CancellationToken ct) => Task.CompletedTask;
+}

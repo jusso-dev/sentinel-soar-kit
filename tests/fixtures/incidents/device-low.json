@@ -1,0 +1,43 @@
+{
+  "eventUniqueId": "a1b2c3d4-0004-4000-8000-000000000004",
+  "objectSchemaType": "Incident",
+  "objectEventType": "Create",
+  "workspaceInfo": {
+    "SubscriptionId": "11111111-2222-3333-4444-555555555555",
+    "ResourceGroupName": "rg-sentinel",
+    "WorkspaceName": "law-sentinel"
+  },
+  "workspaceId": "99999999-8888-7777-6666-555555555555",
+  "object": {
+    "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/a1b2c3d4-0004-4000-8000-000000000004",
+    "name": "a1b2c3d4-0004-4000-8000-000000000004",
+    "type": "Microsoft.SecurityInsights/Incidents",
+    "etag": "\"0300a1b2-0000-0000-0000-000000000000\"",
+    "properties": {
+      "title": "Suspicious PowerShell command line",
+      "severity": "Low",
+      "status": "New",
+      "incidentNumber": 104,
+      "createdTimeUtc": "2026-11-17T01:00:00Z",
+      "labels": [],
+      "additionalData": {
+        "alertsCount": 1,
+        "alertProductNames": [
+          "Microsoft Defender for Endpoint"
+        ]
+      },
+      "relatedEntities": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Host-1",
+          "kind": "Host",
+          "properties": {
+            "hostName": "WS-0043",
+            "additionalData": {
+              "MdatpDeviceId": "89abcdef0123456789abcdef0123456789abcdef"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

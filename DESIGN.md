@@ -2,7 +2,7 @@
 
 **Owner:** Justin Middler
 **Clients:** the MSP's Microsoft-only clients. A reusable kit, deployed once per client tenant.
-**Status:** Draft v0.4, 17 Nov 2026
+**Status:** Draft v0.6, 18 Nov 2026. Kit fully built and tested locally (section 11.6). Not yet deployed to any tenant: phase K0 (dev tenant) is next.
 **Repo:** `jusso-dev/sentinel-soar-kit` (private)
 
 **Changelog**
@@ -11,6 +11,8 @@
 - v0.2, 17 Nov 2026: Justin's decisions D1 to D7, default quick wins, Microsoft-only threat intel, multi-client kit structure.
 - v0.3, 17 Nov 2026: made provider-neutral (no MSP branding), repo moved to `jusso-dev/sentinel-soar-kit`.
 - v0.4, 17 Nov 2026: network isolation and hardening (section 10), Logic App Standard instead of Consumption, standard and strict network tiers, private deployment path, updated costs.
+- v0.6, 18 Nov 2026: rest of the kit built: Bicep (`infra/`), Logic App Standard workflows, Teams adaptive cards, quick wins 7.2, 7.3 and 7.6 to 7.11, the rest of the phishing flow (7.1), PowerShell onboarding scripts with Pester tests, and release and deploy pipelines. Section 11.6 rewritten with build status, the decisions the code made (C1 to C26) and deviations from this design (V1 to V14). Section 19 updated with what the dev tenant must confirm.
+- v0.5, 17 Nov 2026: responder code built (`src/`, `tests/`), with 313 unit tests. New section 11.6 lists what's built and the decisions the code made where the design was open or inconsistent. Section 11.2 structure updated to match the code. Section 13.2 notes the CI runner choice. Section 19 updated.
 
 ---
 
@@ -798,45 +800,59 @@ Change from the earlier design: the pipeline no longer grants Graph app roles it
 
 ### 11.1 Stack
 
-- .NET isolated worker on Azure Functions Flex Consumption. Target the current LTS .NET supported by Flex Consumption at build time (**to verify**, likely .NET 10).
+- .NET isolated worker on Azure Functions Flex Consumption. Built on .NET 10 (LTS). **To verify** that Flex Consumption runs .NET 10 isolated in the client's region.
 - Durable Functions (isolated) for orchestrations. **To verify** Durable Functions storage provider support on Flex Consumption before committing.
-- `Microsoft.Graph` SDK v5 for Graph.
-- Typed `HttpClient` for the Defender for Endpoint API and Sentinel ARM calls, with `Microsoft.Extensions.Http.Resilience` (Polly v8) for retries on 429 and 5xx, honouring `Retry-After`.
+- Graph through a typed `HttpClient` rather than the `Microsoft.Graph` SDK: the kit calls about ten endpoints, and plain requests are easier to test exactly and keep the package small.
+- Typed `HttpClient` for Graph, the Defender for Endpoint API and Sentinel ARM calls, with `Microsoft.Extensions.Http.Resilience` (Polly v8). 429 is retried for every method, honouring `Retry-After`. 5xx, timeouts and network errors are retried for GET only, so a POST such as `isolate` is never sent twice.
 - `Azure.Identity`: `DefaultAzureCredential` for local dev; in Azure, configure it to use the user-assigned MI (`ManagedIdentityCredential` with the client ID) so it can't silently fall back to another credential.
 - `Azure.Monitor.Query` for KQL, `Azure.Monitor.Ingestion` for audit rows, `Azure.Data.Tables` for idempotency.
+- Tests: xUnit v3 on Microsoft.Testing.Platform, NSubstitute, `FakeTimeProvider`.
 
 ### 11.2 Project structure
 
+As built (v0.5). Items marked *planned* don't exist yet.
+
 ```
+SentinelSoarKit.slnx
 src/
-  Soar.Responder/                 Function app (triggers, orchestrations, DI wiring)
+  Soar.Core/                      No Azure Functions dependency
+    Actions/IResponseAction.cs    Interface and ActionCatalog
+    Actions/ResponseActionBase.cs Shared pipeline (11.3)
+    Actions/Users/                Revoke sessions, disable user, confirm compromised
+    Actions/Devices/              Isolate, AV scan, collect package
+    Actions/Indicators/           Block indicator
+    Actions/Email/                Soft delete email
+    Guards/                       Protected identity, protected device, allowlist
+    Decisions/DecisionEngine.cs   Rules: auto, approval or skip
+    Approvals/                    Approver checks, approval request and decision
+    Parsing/                      Sentinel incident trigger payload to IncidentContext
+    Validation/                   Entity format checks (9.6)
+    Security/CallerAuthorizer.cs  Code-level caller check behind Easy Auth (10.4)
+    Workflow/                     IncidentWorkflow (orchestration logic) and WorkflowServices (activity bodies)
+    Reporting/                    Incident comment and tags (5.6)
+    State/, Audit/                Idempotency and audit abstractions
+    Model/, Options/
+    Enrichment/                   planned: user, device and sign-in enrichment (5.4, 7.2)
+  Soar.Clients/                   Graph, Defender, Sentinel ARM, TI KQL, Logs Ingestion, Table Storage, approval workflow
+                                  planned: Teams adaptive card builder
+  Soar.Responder/                 Function app
     Triggers/IncidentHttpTrigger.cs
     Triggers/ApprovalCallbackTrigger.cs
     Orchestrations/IncidentOrchestrator.cs
-    Activities/                   Thin wrappers calling IResponseAction
+    Activities/SoarActivities.cs  Thin wrappers over WorkflowServices
+    Intake/                       HTTP intake logic, testable without the runtime
+    Local/OfflineClients.cs       Development-only stand-in clients
     Program.cs
-  Soar.Core/                      No Azure Functions dependency
-    Actions/IResponseAction.cs
-    Actions/Users/RevokeSessionsAction.cs
-    Actions/Users/DisableUserAction.cs
-    Actions/Users/ConfirmCompromisedAction.cs
-    Actions/Devices/IsolateDeviceAction.cs
-    Actions/Devices/RunAvScanAction.cs
-    Actions/Devices/CollectPackageAction.cs
-    Actions/Indicators/BlockIndicatorAction.cs
-    Actions/Email/SoftDeleteEmailAction.cs
-    Guards/ProtectedIdentityGuard.cs
-    Guards/ProtectedDeviceGuard.cs
-    Guards/AllowlistGuard.cs
-    Decisions/DecisionEngine.cs   Rules: auto, approval or skip
-    Enrichment/
-    Model/IncidentContext.cs
-  Soar.Clients/                   Defender, Graph, Sentinel, Teams card builders
 tests/
-  Soar.Core.Tests/                xUnit, fakes for every client
-  Soar.Responder.Tests/           Orchestration tests
-  fixtures/incidents/*.json       Real (sanitised) trigger payloads
+  Soar.Testing/                   Shared fakes and Kit (a wired core over fakes)
+  Soar.Core.Tests/                xUnit
+  Soar.Clients.Tests/             Request shapes against a stub handler
+  Soar.Responder.Tests/           Intake and Function surface
+  fixtures/incidents/*.json       Sanitised trigger payloads
+tools/replay/                     Posts a fixture to a local responder
 ```
+
+The orchestration logic lives in `Soar.Core` behind `IWorkflowOperations`, so it's tested without the Durable runtime. The Durable orchestrator is a one-line adapter.
 
 ### 11.3 Core interfaces
 
@@ -848,6 +864,7 @@ public interface IResponseAction
     string Name { get; }                       // "isolate-device"
     ActionMode DefaultMode { get; }
     TargetKind TargetKind { get; }             // User, Device, Indicator, Email
+    ActionMode ModeFor(ActionRequest request); // e.g. block-indicator: Auto for hashes, approval for IPs
 
     Task<GuardResult> CheckGuardsAsync(ActionRequest request, CancellationToken ct);
     Task<ActionResult> ExecuteAsync(ActionRequest request, CancellationToken ct);
@@ -859,7 +876,9 @@ public sealed record ActionRequest(
     string TargetId,
     string Reason,
     string? ApprovedBy,
-    string CorrelationId);
+    string CorrelationId,
+    string Playbook = "",
+    IReadOnlyDictionary<string, string>? Parameters = null); // e.g. indicatorType, recipients
 ```
 
 A base class handles the shared steps so each action only implements the API call:
@@ -869,25 +888,87 @@ public abstract class ResponseActionBase : IResponseAction
 {
     // 1. Kill switch and per-action switch
     // 2. Idempotency lookup
-    // 3. Guards (protected identity/device, allowlist, fan-out cap)
-    // 4. DryRun short-circuit
-    // 5. ExecuteCoreAsync
-    // 6. Audit row + incident comment
+    // 3. Guards (protected identity/device, allowlist, target format). Fail closed.
+    // 4. Approval check: an approval-gated action never runs without ApprovedBy
+    // 5. DryRun short-circuit
+    // 6. ExecuteCoreAsync, then one audit row
     protected abstract Task<ActionResult> ExecuteCoreAsync(ActionRequest r, CancellationToken ct);
 }
 ```
 
+As built, two steps moved: the fan-out cap is applied by the decision engine when it plans (it needs all targets at once), and the incident comment is written once per orchestration rather than once per action, so the analyst sees one comment.
+
 ### 11.4 Testing in code
 
-- Unit tests for every action against fake clients, including: protected target is refused, DryRun calls nothing, a repeat call is a no-op, 429 is retried, and approval by the subject is rejected.
-- `DecisionEngine` tests driven by fixture incidents, so a rule change shows exactly which incidents change outcome.
-- Contract tests for the Logic App payload shape, using captured trigger payloads.
+- Unit tests for every action against fake clients, including: protected target is refused, DryRun calls nothing, a repeat call is a no-op, 429 is retried, and approval by the subject is rejected. **Built.**
+- `DecisionEngine` tests driven by fixture incidents, so a rule change shows exactly which incidents change outcome. **Built**, including a snapshot across every fixture and playbook.
+- Contract tests for the Logic App payload shape, using captured trigger payloads. **Built** against sanitised payloads; replace with real captured payloads from the dev tenant (K0).
+- Serialisation tests for everything that crosses a Durable boundary. Added after the first local run found the Durable data converter couldn't read enums.
+- The Functions glue (triggers, activities, orchestrator adapter) has no unit tests. It's checked with `func start`, Azurite and `tools/replay` (11.5).
 
 ### 11.5 Local development
 
 - `func start` with Azurite for storage, `DefaultAzureCredential` signed in as a developer in the dev tenant (section 13.1).
 - `Soar__Mode=DryRun` by default in `local.settings.json` (git-ignored; a `local.settings.sample.json` is committed).
-- A `tools/replay` console app that posts a fixture incident to the local Function, so the whole flow runs without Sentinel.
+- A `tools/replay` console app that posts a fixture incident to the local Function, so the whole flow runs without Sentinel. **Built.**
+- `Soar__Clients__Offline=true` (Development only) swaps every API client for a stand-in that logs, so the full Durable flow, including approvals, runs with no tenant. Steps in `docs/development.md`.
+- Azure Functions Core Tools 4.16 or later. Older builds start but abort every Durable orchestration with a `TypeLoadException`.
+
+### 11.6 Build status, decisions and deviations (v0.6)
+
+**Built and tested locally:** everything in sections 5 to 9 and 10 to 13, as listed in the README. That covers the responder (13 actions, guards, decision engine for all seven playbook types, enrichment, cards, weekly report), `infra/` (both network tiers, every module in section 12, Logic App workflows, automation and analytics rules, Lighthouse), `scripts/` (section 12 list plus `ConvertTo-AppSettings.ps1`, `New-ResponderAppRegistration.ps1` and a shared permission map), and `ci.yml`, `release.yml` and `deploy-client.yml`. Checks: 502 .NET tests, 133 Pester tests, zero build, Bicep, PSScriptAnalyzer or actionlint warnings, and a local Functions host run through every playbook including the approval round trip.
+
+**Not built:** an operator trigger for rollback (each action has `RollbackAsync`, but nothing calls it yet); the optional later phases (PowerShell sender block, C# Teams bot, MFA fatigue template). **Not done:** any deployment. Section 19 lists what the dev tenant has to confirm.
+
+**Decisions the code made.** These need Justin's confirmation; each is one place in `DecisionEngine` or `ModePolicy` to change.
+
+| # | Topic | What the code does | Why |
+|---|---|---|---|
+| C1 | Revoke sessions mode | **Auto** on every identity incident. | Section 6.2 says Auto; quick win 7.5 says approval. The two disagree. 6.2 is the more specific playbook, and revoking is low impact. Switch to approval per client with `ApprovalOnly`, or change one line. |
+| C2 | Confirm compromised | **Auto for High severity, approval otherwise.** | 6.2 says auto "when risk is High". The trigger payload has incident severity, not user risk level, so severity stands in until user-risk enrichment (5.4) is built. |
+| C3 | Disable account | Planned **only for High** incidents, always approval. | 7.5: "Disable account as an extra approval option for High". |
+| C4 | `ApprovalOnly` mode | Every step, including Auto ones, goes on one card. | 9.3 wording. One card per incident keeps Teams quiet. |
+| C5 | `Off` mode | No actions, no cards and **no incident comment**. | Off is the strongest kill switch. DryRun still comments. |
+| C6 | Kill switch mid-run | Mode is re-read on every action, so switching to Off while waiting for approval stops the approved action (audited as `Disabled`). | 9.3: the kill switch must work "within seconds". |
+| C7 | Retries | 5xx retried for GET only, 429 for everything. | 11.1 said "429 and 5xx". Retrying a POST `isolate` after a 5xx can submit it twice; idempotency only covers our own repeats. |
+| C8 | Phishing verdict | Auto soft delete when any message entity has `Phish`, `Malware` or `HighConfPhish` in its threats; approval otherwise. | 7.1 step 4. AIR verdict lookup isn't built yet. |
+| C9 | Indicators without a TI match | Not blocked, noted in the comment. | 6.4 trigger says "that TI marks as malicious". |
+| C10 | Approver identity | The responder resolves the approver's UPN in Graph, then requires an enabled account in `SOAR-Approvers` that isn't a user target of any step on the card. | 5.5 approval rules. |
+| C11 | Missing config | Missing protected group, approver group, tenant or allowed callers makes the matching check refuse everything. | Fail closed. |
+| C12 | Protected device names | `Devices` entries match machine ID, full DNS name, or the short host name. | Easier to fill in at onboarding. |
+| C13 | Graph SDK | Not used; typed `HttpClient` instead. | See 11.1. |
+| C14 | `notify` playbook | Runs on every new incident (automation rule order 2). It writes the 7.2 enrichment comment, applies 7.10, and posts 7.3, 7.7 and 7.8 cards. | One entry point for every incident. |
+| C15 | Teams cards | A new action `notify-teams` that runs in DryRun, ApprovalOnly and Enforce; only Off stops it. | Cards are how DryRun output reaches people. |
+| C16 | Business hours | An unknown time zone counts as in hours. | A config mistake sends a card rather than hiding a Medium incident. |
+| C17 | Priority cards (7.7, 7.8) | Never closed as noise and never suppressed as duplicates. | |
+| C18 | Noise reduction (7.10) | A rule with no `reviewBy` never closes. Accounts that couldn't be checked count as protected. Duplicates need the same title and a shared entity. Closes use BenignPositive / SuspiciousButExpected. | Fail closed on hiding incidents. |
+| C19 | Phishing clean path (7.1) | Needs every point positively shown: no malicious verdict, no TI match (including sender and domain), authentication known and passed, and clicks actually checked. | "Clean" must be evidence, not missing data. |
+| C20 | Phishing copies | Copies inherit the malicious verdict; more than `maxCopies` makes the soft delete approval-gated; only users who actually reached the URL are escalated. | Fan-out cap (9.6) applied to email. |
+| C21 | Force password change | Built as `force-password-change`, behind `phishing.forcePasswordChangeWithoutRiskPolicy` (default off). | 7.1 step 6. Microsoft Learn: for app-only, `User-PasswordProfile.ReadWrite.All` is the least-privileged permission (the directory-role requirement applies to delegated calls). **To verify** in the dev tenant how it behaves against users who hold admin roles; the protected-identity guard refuses those anyway. |
+| C22 | Inbox rules (7.6) | Suspicious = forward, redirect or forward-as-attachment to a domain that isn't the user's or allowlisted; or delete or move to RSS, Archive, Junk or Deleted with fraud keywords; or a rule that hides every message. No automated rollback; the rule definition is kept in the audit row. | |
+| C23 | OAuth consent (7.9) | Only per-user grants with high-risk scopes are revoked, plus revoke sessions for those users. Tenant-wide admin consent stays manual, noted on the card. Rollback re-creates the grant. | Revoking tenant-wide consent breaks every user of the app. |
+| C24 | Device playbook (7.4) | Also blocks file hashes with a TI match automatically. | 7.4 text. |
+| C25 | No Entra ID P2 | `confirm-compromised` isn't planned and user risk isn't looked up. | Licence flags (12). |
+| C26 | Protected roles in config | `roleTemplateIds` adds to the 12 defaults and can't remove them. | .NET config binding appends to list defaults; also safer. |
+
+**Deviations from this design**, made during the build. Each needs Justin's sign-off.
+
+| # | Section | Deviation | Why |
+|---|---|---|---|
+| V1 | 10.9 | The deploy identity gets a **custom set-only Key Vault role** (`infra/onboarding/secretWriterRole.bicep`) on the SOAR vault, plus Graph `Application.Read.All` for the drift check. | The pipeline writes the two workflow callback URLs (SAS) after zip deploy, and `Test-AppRoles.ps1` reads app role assignments. It still can't read secrets. |
+| V2 | 8 | The deploy identity also needs Resource Policy Contributor and Locks Contributor on the SOAR resource group, and Log Analytics Contributor on the Sentinel workspace (for `SoarAudit_CL` and rules). | Bicep creates policy assignments, locks and the custom table. |
+| V3 | 10.6 | The Logic App's storage account keeps shared key access on for its content share (blob, queue and table use identity), with a policy exemption. | Microsoft documents that the Workflow Service Plan can't run with key access disabled. |
+| V4 | 10.2 | The strict tier needs a /23. | The 10.2 subnets plus two firewall /26 subnets don't fit in a /24. |
+| V5 | 7.7 | The break-glass rule runs every 5 minutes, not NRT. | The GA Bicep types don't include NRT rules. |
+| V6 | 5.1, 7.7 to 7.9 | Labels `soar-breakglass`, `soar-privileged-role` and `soar-oauth-consent` come from order-1 automation rules keyed on the analytics rule IDs. | Analytics rules can't set labels. |
+| V7 | 5.1 | No order-1 noise-suppression automation rule. | 7.10 is done in code through `notify`, where protected identities can be checked. |
+| V8 | 5.1 | `respond-ioc` is always enabled. | No quick-win key gates it. |
+| V9 | 15 | Telemetry goes to `law-soar-telemetry` (10.6), not the client's workspace (15). | Section 10.6 is the later, network-isolated design. |
+| V10 | 10.8 | VNet flow logs and the subscription activity log are left to the client admin. Defender subscription plans are opt-in; Defender for Storage is per account. | They're subscription-wide and may already exist. |
+| V11 | 13.2 | Deploys run Bicep twice: pass 1 without automation rules, then zip deploy, then pass 2 with rules, then the callback URLs (each Bicep pass resets them to a placeholder). | Sentinel checks that a rule's playbook exists. |
+| V12 | 13.2 | The smoke test only posts a fixture while the client is in DryRun or Off, and checks for 202, not the audit row. It needs `Responder.Invoke` on the deploy identity (`Grant-AppRoles.ps1 -DeploySmokeTest`). | A fixture must never cause a real action or card. |
+| V13 | 7.11 | The weekly report schedule is UTC (default Sunday 22:00 UTC = Monday 08:00 AEST). | Flex Consumption has no `WEBSITE_TIME_ZONE`. |
+| V14 | 10.4 | The responder app registration requests v2 tokens so it can use `api://soar-responder-<client>`; Easy Auth accepts both that URI and the client ID as audience. Tier `none` also allows the Logic App's own outbound IPs. | Entra identifier-URI rules; the `LogicApps` tag may not cover Standard. |
 
 ## 12. Infrastructure as code and repo layout
 
@@ -1000,6 +1081,8 @@ Sentinel runs in an Azure subscription, so any of these also needs an Azure subs
 ### 13.2 GitHub Actions
 
 The repo is private, and all jobs use self-hosted runners registered to this repo: `runs-on: [self-hosted]`. Build and release jobs use a general runner; client deployments use that client's own runner inside its VNet, `runs-on: [self-hosted, <client>]` (section 10.7). The runners are confirmed able to deploy to Azure (decision D4). GitHub-hosted runners are not used.
+
+*As built (v0.5):* `ci.yml` exists and needs no Azure access. Its `runs-on` comes from the repository variable `CI_RUNNER` and falls back to `ubuntu-latest` until the general self-hosted runner is registered. Set `CI_RUNNER=self-hosted` to follow this section. `release.yml` and `deploy-client.yml` aren't built.
 
 **`ci.yml`** (pull requests):
 
@@ -1189,6 +1272,20 @@ The provider-side questions from v0.1 are answered (see Decisions). What's left 
 
 ## 19. Items to verify before build
 
+Found during the v0.6 build (also in `docs/deployment.md`):
+
+- Teams "Post adaptive card and wait for a response" in Logic App Standard: the response shape (`responder.userPrincipalName`, `submitActionId`, `data.*`), whether the timeout accepts an expression, the post-card path, and how RichTextBlock renders.
+- Flex Consumption: Easy Auth with public access off, Durable on identity-based storage, `config-zip` over the private endpoint, and `FunctionAppLogs` for the zero-invocations alert.
+- Logic App Standard on private storage with a pre-created content share; strict-tier firewall hosts for managed connectors.
+- Built-in Azure Policy IDs (only checked against the azure-policy repo) and Sentinel automation rule `AlertProductNames` values.
+- Whether the Easy Auth v2 issuer setting accepts v1 managed identity tokens.
+- `listCallbackUrl` through `hostruntime` at api-version 2024-04-01.
+- `GET machines/{id}` with `Machine.Read.All` (Learn lists only `Machine.ReadWrite.All` for that endpoint).
+- Inbox-rule folder lookup (`GET mailFolders/{id}`) may need `Mail.ReadBasic.All` beyond `MailboxSettings.ReadWrite`. If it fails, those rules aren't assessed and a note says so.
+- Advanced Hunting column and ActionType names: `EntraIdSignInEvents`, `EmailPostDeliveryEvents`, `UrlClickEvents`, `AuthenticationDetails`. Also the SecurityIncident and SecurityAlert entity keys the related-incidents and weekly-report queries use.
+- The 7.9 incident's custom details shape (the parser reads `alerts[].properties.additionalData["Custom Details"]`).
+- App-only `forceChangePasswordNextSignIn` with `User-PasswordProfile.ReadWrite.All` (C21), including against users with admin roles.
+
 Network and hardening (section 10):
 
 - Teams "wait for a response" callback and managed connector traffic with Logic App Standard access restrictions: whether the `AzureConnectors` service tag is needed, and which outbound endpoints.
@@ -1235,11 +1332,14 @@ Platform:
 - Device group scoping for app-only WindowsDefenderATP tokens under Unified RBAC.
 - Microsoft Graph Bicep extension support for app role assignments to managed identities.
 - RBAC Administrator condition syntax to restrict the deploy identity to specific roles.
-- Current LTS .NET and Durable Functions support on Flex Consumption.
+- Durable Functions (isolated, Azure Storage provider) on Flex Consumption with identity-based storage. The code targets .NET 10 and Durable worker extension 1.22.
+- Least-privilege Graph permission for the approver check's `checkMemberGroups` call (`GroupMember.Read.All` expected).
+- Whether `riskyUsers/confirmCompromised` accepts the responder's app-only token with `IdentityRiskyUser.ReadWrite.All` alone.
 - Logic Apps standard connector price per call.
 
 Testing:
 
+- Replace the sanitised fixtures in `tests/fixtures/incidents` with real captured trigger payloads from the dev tenant (sanitised), and check entity property names (`MdatpDeviceId`, `networkMessageId`, `p2Sender`, `threats`) against them.
 - Whether the MSP qualifies for the Microsoft 365 E5 developer sandbox (partner tier or Visual Studio subscription).
 - Current Microsoft 365 E5 trial length in Australia, and Sentinel free trial terms.
 - Whether the MDE evaluation lab is really gone, and current Microsoft guidance for generating test MDE alerts.

@@ -1,0 +1,216 @@
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'Mock state must be global; see TestHelpers.ps1.')]
+param()
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
+    $script:Script = Join-Path $script:ScriptsRoot 'Set-KillSwitch.ps1'
+    $global:SoarTestSub = '44444444-4444-4444-4444-444444444444'
+
+    # Returns the az calls that write, as one list (each item is that call's argument array).
+    function Get-AzWrite {
+        $writes = [System.Collections.Generic.List[object]]::new()
+        foreach ($call in $global:SoarTestAzCalls) {
+            if (($call[0] -eq 'functionapp' -and $call -contains 'set') -or
+                ($call[0] -eq 'rest' -and $call -contains 'put') -or
+                ($call[0] -eq 'logicapp' -and ($call[1] -in 'start', 'stop'))) { $writes.Add($call) }
+        }
+        return , $writes
+    }
+}
+
+Describe 'Set-KillSwitch' {
+    BeforeEach {
+        $global:SoarTestAzCalls = [System.Collections.Generic.List[object]]::new()
+        $global:SoarTestCurrentSetting = 'Enforce'
+        $global:SoarTestSettingNames = @('Soar__mode', 'Soar__tenantId', 'Soar__actions__IsolateDevice__enabled', 'AzureWebJobsStorage__accountName')
+        $global:SoarTestLogicAppState = 'Running'
+        $global:SoarTestRules = @(
+            @{ name = 'r1'; etag = '"e1"'; properties = @{ displayName = 'SOAR respond-user'; order = 1
+                    triggeringLogic = @{ isEnabled = $true; triggersOn = 'Incidents'; triggersWhen = 'Created' }
+                    actions = @(@{ order = 1; actionType = 'RunPlaybook'; actionConfiguration = @{ tenantId = $script:TenantId
+                                logicAppResourceId = "/subscriptions/$global:SoarTestSub/resourceGroups/rg-soar-prod/providers/Microsoft.Web/sites/la-soar-contoso/workflows/respond-user" } }) } }
+            @{ name = 'r2'; etag = '"e2"'; properties = @{ displayName = 'Other team rule'; order = 2
+                    triggeringLogic = @{ isEnabled = $true; triggersOn = 'Incidents'; triggersWhen = 'Created' }
+                    actions = @(@{ order = 1; actionType = 'RunPlaybook'; actionConfiguration = @{ tenantId = $script:TenantId
+                                logicAppResourceId = "/subscriptions/$global:SoarTestSub/resourceGroups/rg-other/providers/Microsoft.Logic/workflows/other" } }) } }
+            @{ name = 'r3'; etag = '"e3"'; properties = @{ displayName = 'SOAR notify (already off)'; order = 3
+                    triggeringLogic = @{ isEnabled = $false; triggersOn = 'Incidents'; triggersWhen = 'Created' }
+                    actions = @(@{ order = 1; actionType = 'RunPlaybook'; actionConfiguration = @{ tenantId = $script:TenantId
+                                logicAppResourceId = "/subscriptions/$global:SoarTestSub/resourceGroups/rg-soar-prod/providers/Microsoft.Web/sites/la-soar-contoso/workflows/notify" } }) } }
+        )
+
+        Mock Write-Host {}
+        Mock Invoke-SoarAzCli {
+            $global:SoarTestAzCalls.Add(@($Arguments))
+            switch ($Arguments[0]) {
+                'account' { return $global:SoarTestSub }
+                'functionapp' {
+                    if ($Arguments -contains '[].name') { return $global:SoarTestSettingNames }
+                    if ($Arguments -contains 'list') { return $global:SoarTestCurrentSetting }
+                    return $null
+                }
+                'logicapp' {
+                    if ($Arguments[1] -eq 'show') { return $global:SoarTestLogicAppState }
+                    return $null
+                }
+                'rest' {
+                    if ($Arguments -contains 'get') { return @{ value = (Copy-Plain $global:SoarTestRules) } }
+                    return $null
+                }
+            }
+        }
+        $script:Fn = @{ Client = 'contoso'; ResourceGroup = 'rg-soar-prod'; FunctionAppName = 'func-soar-contoso'; Confirm = $false }
+    }
+
+    Context 'AppSetting level' {
+        It 'sets the mode, matching the casing of the deployed setting' {
+            $result = & $script:Script @script:Fn -Mode Off
+            $set = Get-AzWrite
+            $set.Count | Should -Be 1
+            $set[0] | Should -Contain 'Soar__mode=Off'
+            $set[0] | Should -Contain 'func-soar-contoso'
+            $result.Changed | Should -Be @('Soar__mode')
+        }
+
+        It 'uses the existing setting name when its casing differs' {
+            $global:SoarTestSettingNames = @('Soar__Mode')
+            $null = & $script:Script @script:Fn -Mode Off
+            (Get-AzWrite)[0] | Should -Contain 'Soar__Mode=Off'
+        }
+
+        It 'creates the setting with the config casing when it is missing' {
+            $global:SoarTestSettingNames = @()
+            $null = & $script:Script @script:Fn -Action DisableUser -Enabled $false
+            (Get-AzWrite)[0] | Should -Contain 'Soar__actions__DisableUser__enabled=false'
+        }
+
+        It 'refuses when two settings differ only by case' {
+            $global:SoarTestSettingNames = @('Soar__mode', 'Soar__Mode')
+            { & $script:Script @script:Fn -Mode Off } | Should -Throw '*several settings*'
+            (Get-AzWrite).Count | Should -Be 0
+        }
+
+        It 'sets a per-action switch' {
+            $null = & $script:Script @script:Fn -Action IsolateDevice -Enabled $false
+            (Get-AzWrite)[0] | Should -Contain 'Soar__actions__IsolateDevice__enabled=false'
+        }
+
+        It 'does nothing when the value is already set' {
+            $global:SoarTestCurrentSetting = 'Off'
+            $result = & $script:Script @script:Fn -Mode Off
+            (Get-AzWrite).Count | Should -Be 0
+            $result.Unchanged | Should -Be @('Soar__mode')
+        }
+
+        It 'with -WhatIf reads but writes nothing' {
+            $null = & $script:Script -Client contoso -ResourceGroup rg-soar-prod -FunctionAppName func-soar-contoso -Mode Off -WhatIf
+            (Get-AzWrite).Count | Should -Be 0
+            @($global:SoarTestAzCalls | Where-Object { $_ -contains 'list' }).Count | Should -Be 2
+        }
+
+        It 'reads setting names and only the one value it changes, never all values' {
+            $null = & $script:Script @script:Fn -Mode DryRun
+            $queries = @($global:SoarTestAzCalls | Where-Object { $_ -contains 'list' } | ForEach-Object { $_[([array]::IndexOf($_, '--query') + 1)] })
+            $queries | Should -Be @('[].name', "[?name=='Soar__mode'].value | [0]")
+        }
+
+        It 'passes -Subscription through to az' {
+            $null = & $script:Script @script:Fn -Mode Off -Subscription $global:SoarTestSub
+            foreach ($call in $global:SoarTestAzCalls) { $call | Should -Contain $global:SoarTestSub }
+        }
+
+        It 'requires -FunctionAppName' {
+            { & $script:Script -Client contoso -ResourceGroup rg-soar-prod -Mode Off -Confirm:$false } | Should -Throw '*-FunctionAppName*'
+        }
+
+        It 'rejects an action key that is not a simple name' {
+            { & $script:Script @script:Fn -Action 'Isolate=true;x' -Enabled $false } | Should -Throw
+        }
+    }
+
+    Context 'AutomationRules level' {
+        BeforeEach {
+            $script:RuleParams = @{ Client = 'contoso'; ResourceGroup = 'rg-soar-prod'; Level = 'AutomationRules'; LogicAppName = 'la-soar-contoso'
+                WorkspaceResourceGroup = 'rg-sentinel'; WorkspaceName = 'law-sentinel'; Confirm = $false }
+        }
+
+        It 'disables only enabled rules that run this client''s SOAR playbooks' {
+            $result = & $script:Script @script:RuleParams -Mode Off
+            $puts = Get-AzWrite
+            $puts.Count | Should -Be 1
+            ($puts[0] | Where-Object { $_ -like 'https://*' }) | Should -Match '/automationRules/r1\?api-version='
+            $result.Changed | Should -Be @('SOAR respond-user')
+            $result.Unchanged | Should -Be @('SOAR notify (already off)')
+
+            $bodyArg = $puts[0][([array]::IndexOf($puts[0], '--body') + 1)]
+            $bodyArg | Should -BeLike '@*'
+        }
+
+        It 'sends the rule back with isEnabled false and its etag' {
+            Mock Set-Content { $global:SoarTestBody = $Value }
+            $null = & $script:Script @script:RuleParams -Mode Off
+            $body = $global:SoarTestBody | ConvertFrom-Json -AsHashtable
+            $body.properties.triggeringLogic.isEnabled | Should -BeFalse
+            $body.etag | Should -Be '"e1"'
+            $body.properties.actions[0].actionType | Should -Be 'RunPlaybook'
+        }
+
+        It 'enables the disabled SOAR rule for any mode other than Off' {
+            $result = & $script:Script @script:RuleParams -Mode DryRun
+            $result.Changed | Should -Be @('SOAR notify (already off)')
+        }
+
+        It 'with -WhatIf writes nothing' {
+            $p = $script:RuleParams.Clone(); $p.Remove('Confirm')
+            $null = & $script:Script @p -Mode Off -WhatIf
+            (Get-AzWrite).Count | Should -Be 0
+        }
+
+        It 'refuses -Action at this level' {
+            { & $script:Script @script:RuleParams -Action IsolateDevice -Enabled $false } | Should -Throw '*AppSetting level only*'
+        }
+    }
+
+    Context 'LogicApps level' {
+        BeforeEach {
+            $script:La = @{ Client = 'contoso'; ResourceGroup = 'rg-soar-prod'; Level = 'LogicApps'; LogicAppName = 'la-soar-contoso'; Confirm = $false }
+        }
+
+        It 'stops a running Logic App for -Mode Off' {
+            $null = & $script:Script @script:La -Mode Off
+            (Get-AzWrite)[0][0..1] | Should -Be @('logicapp', 'stop')
+        }
+
+        It 'starts a stopped Logic App for other modes' {
+            $global:SoarTestLogicAppState = 'Stopped'
+            $null = & $script:Script @script:La -Mode ApprovalOnly
+            (Get-AzWrite)[0][0..1] | Should -Be @('logicapp', 'start')
+        }
+
+        It 'does nothing when already in the requested state' {
+            $global:SoarTestLogicAppState = 'Stopped'
+            $null = & $script:Script @script:La -Mode Off
+            (Get-AzWrite).Count | Should -Be 0
+        }
+
+        It 'with -WhatIf writes nothing' {
+            $p = $script:La.Clone(); $p.Remove('Confirm')
+            $null = & $script:Script @p -Mode Off -WhatIf
+            (Get-AzWrite).Count | Should -Be 0
+        }
+    }
+}
+
+Describe 'Invoke-SoarAzCli' {
+    It 'throws with the az error when az exits non-zero' {
+        function az { Write-Error 'ERROR: boom'; $global:LASTEXITCODE = 3 }
+        { Invoke-SoarAzCli -Arguments @('group', 'show', '-n', 'x') } | Should -Throw '*failed (3)*boom*'
+    }
+
+    It 'parses JSON output' {
+        function az { '{"a":1}'; $global:LASTEXITCODE = 0 }
+        (Invoke-SoarAzCli -Arguments @('x'))['a'] | Should -Be 1
+    }
+}
+
+AfterAll { Remove-SoarTestGlobal }

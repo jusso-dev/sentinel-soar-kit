@@ -1,0 +1,160 @@
+using Soar.Core.Model;
+
+namespace Soar.Core.Queries;
+
+/// <summary>Advanced Hunting queries (Graph runHuntingQuery). Every value goes through <see cref="Kql.Let"/>.</summary>
+public static class HuntingQueries
+{
+    /// <summary>
+    /// Sign-in summary per user over the look-back (DESIGN.md 5.4). The table name is configurable because
+    /// the Advanced Hunting table is being renamed (DESIGN.md 19).
+    /// </summary>
+    public static string SignIns(string table, IReadOnlyCollection<string> upns, TimeSpan lookback)
+    {
+        if (!Kql.IsIdentifier(table))
+        {
+            throw new ArgumentException($"'{table}' is not a valid table name.", nameof(table));
+        }
+
+        return $"""
+            {Kql.Let("upns", upns.Select(u => u.ToLowerInvariant()).ToArray())}
+            {table}
+            | where Timestamp > ago({Kql.Minutes(lookback)})
+            | extend upn = tolower(AccountUpn)
+            | where upn in (upns)
+            | summarize SignIns = count(), Failures = countif(ErrorCode != 0),
+                Countries = make_set(Country, 10), IpAddresses = make_set(IPAddress, 10),
+                Applications = make_set(Application, 10), LastSignIn = max(Timestamp) by upn
+            """;
+    }
+
+    /// <summary>
+    /// Copies of the reported messages and near copies (DESIGN.md 7.1 step 3): the same NetworkMessageId,
+    /// or the same sender and subject, or a shared URL domain or attachment hash, within the window.
+    /// Anything already removed (EmailPostDeliveryEvents) is excluded.
+    /// </summary>
+    public static string EmailCopies(
+        IReadOnlyCollection<string> networkMessageIds,
+        IReadOnlyCollection<(string Sender, string Subject)> senderSubjects,
+        IReadOnlyCollection<string> urlDomains,
+        IReadOnlyCollection<string> fileHashes,
+        TimeSpan window,
+        int maxRows) =>
+        $"""
+        {Kql.Let("ids", networkMessageIds.Select(i => i.ToLowerInvariant()).ToArray())}
+        {Kql.Let("pairs", senderSubjects.Select(p => p.Sender.ToLowerInvariant() + "\n" + p.Subject).ToArray())}
+        {Kql.Let("domains", urlDomains.Select(d => d.ToLowerInvariant()).ToArray())}
+        {Kql.Let("hashes", fileHashes.Select(h => h.ToLowerInvariant()).ToArray())}
+        let since = ago({Kql.Minutes(window)});
+        let byUrl = EmailUrlInfo | where Timestamp > since | where tolower(UrlDomain) in (domains) | distinct NetworkMessageId;
+        let byFile = EmailAttachmentInfo | where Timestamp > since | where tolower(SHA256) in (hashes) | distinct NetworkMessageId;
+        let removed = EmailPostDeliveryEvents | where Timestamp > since
+            | where ActionResult == "Success" and ActionType in ("Phish ZAP", "Malware ZAP", "Manual Remediation", "Moved to deleted items", "Soft delete", "Hard delete")
+            | distinct NetworkMessageId, RecipientEmailAddress;
+        EmailEvents
+        | where Timestamp > since
+        | extend pair = strcat(tolower(SenderFromAddress), "\n", Subject)
+        | where tolower(NetworkMessageId) in (ids) or pair in (pairs)
+            or NetworkMessageId in (byUrl) or NetworkMessageId in (byFile)
+        | where DeliveryAction == "Delivered"
+        | join kind=leftanti removed on NetworkMessageId, RecipientEmailAddress
+        | extend auth = parse_json(AuthenticationDetails)
+        | project Timestamp, NetworkMessageId, RecipientEmailAddress, SenderFromAddress, Subject, ThreatTypes,
+            LatestDeliveryLocation, Spf = tostring(auth.SPF), Dkim = tostring(auth.DKIM),
+            Dmarc = tostring(auth.DMARC), CompAuth = tostring(auth.CompAuth),
+            IsNearCopy = tolower(NetworkMessageId) !in (ids)
+        | take {maxRows}
+        """;
+
+    /// <summary>URL domains and attachment hashes of the reported messages, used to find near copies.</summary>
+    public static string MessageArtefacts(IReadOnlyCollection<string> networkMessageIds, TimeSpan window) =>
+        $"""
+        {Kql.Let("ids", networkMessageIds.Select(i => i.ToLowerInvariant()).ToArray())}
+        let since = ago({Kql.Minutes(window)});
+        union
+            (EmailUrlInfo | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | project Kind = "domain", Value = tolower(UrlDomain)),
+            (EmailAttachmentInfo | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | project Kind = "sha256", Value = tolower(SHA256))
+        | where isnotempty(Value)
+        | distinct Kind, Value
+        | take 50
+        """;
+
+    /// <summary>Who clicked URLs from these messages since delivery (DESIGN.md 7.1 step 5).</summary>
+    public static string UrlClicks(IReadOnlyCollection<string> networkMessageIds, TimeSpan window) =>
+        $"""
+        {Kql.Let("ids", networkMessageIds.Select(i => i.ToLowerInvariant()).ToArray())}
+        UrlClickEvents
+        | where Timestamp > ago({Kql.Minutes(window)})
+        | where tolower(NetworkMessageId) in (ids)
+        | project Timestamp, AccountUpn, Url, ActionType, ThreatTypes, NetworkMessageId
+        | take 500
+        """;
+}
+
+/// <summary>Log Analytics queries against the client's Sentinel workspace.</summary>
+public static class SentinelQueries
+{
+    /// <summary>
+    /// Other incidents in the look-back that share an account, host or indicator value with this one, or
+    /// have the same title (DESIGN.md 5.4 related incidents, and 7.10 duplicates).
+    /// </summary>
+    public static string RelatedIncidents(string incidentName, string title, IReadOnlyCollection<string> entityValues, TimeSpan lookback) =>
+        $"""
+        {Kql.Let("self", incidentName)}
+        {Kql.Let("title", title)}
+        {Kql.Let("entities", entityValues.Select(v => v.ToLowerInvariant()).Distinct().Take(50).ToArray())}
+        let since = ago({Kql.Minutes(lookback)});
+        let alerts = SecurityAlert | where TimeGenerated > since
+            | mv-expand entity = parse_json(Entities)
+            | extend v = tolower(coalesce(tostring(entity.AadUserId), tostring(entity.Upn), tostring(entity.MdatpDeviceId),
+                tostring(entity.Address), tostring(entity.Url), tostring(entity.Value), tostring(entity.DomainName)))
+            | where isnotempty(v) and v in (entities)
+            | distinct SystemAlertId, v;
+        SecurityIncident
+        | where TimeGenerated > since
+        | summarize arg_max(TimeGenerated, *) by IncidentName
+        | where IncidentName != tostring(self)
+        | mv-expand AlertId = AlertIds to typeof(string)
+        | join kind=leftouter alerts on $left.AlertId == $right.SystemAlertId
+        | summarize SharedEntities = make_set(v, 20), Title = any(Title), Severity = any(Severity), Status = any(Status),
+            IncidentNumber = any(IncidentNumber), CreatedTime = any(CreatedTime), IncidentUrl = any(IncidentUrl) by IncidentName
+        | extend SameTitle = Title == tostring(title)
+        | where array_length(SharedEntities) > 0 or SameTitle
+        | order by CreatedTime desc
+        | take 20
+        """;
+
+    /// <summary>Audit rows for the weekly report (DESIGN.md 7.11). Columns as in DESIGN.md 9.5.</summary>
+    public static string AuditSummary(TimeSpan window) =>
+        $"""
+        SoarAudit_CL
+        | where TimeGenerated > ago({Kql.Minutes(window)})
+        | where Action != "notify-teams"
+        | summarize Actions = countif(Result == "Succeeded"),
+            Approved = countif(Result == "Succeeded" and isnotempty(ApprovedBy)),
+            TimedOut = countif(ErrorCode == "timed-out"),
+            Denied = countif(ErrorCode in ("denied", "not-approver", "self-approval")),
+            Failures = countif(Result == "Failed"),
+            SkippedProtected = countif(ErrorCode == "protected"),
+            DryRun = countif(Result == "DryRun"),
+            DryRunActions = make_set_if(Action, Result == "DryRun", 20)
+        """;
+
+    /// <summary>Incidents by severity, and mean minutes from creation to the kit's first successful action.</summary>
+    public static string IncidentSummary(TimeSpan window) =>
+        $"""
+        let since = ago({Kql.Minutes(window)});
+        // SoarAudit_CL.IncidentId is the incident ARM ID; its last segment is SecurityIncident.IncidentName.
+        let firstAction = SoarAudit_CL | where TimeGenerated > since and Result == "Succeeded" and Action != "notify-teams"
+            | extend IncidentName = tolower(tostring(split(IncidentId, "/")[-1]))
+            | summarize FirstAction = min(TimeGenerated) by IncidentName;
+        SecurityIncident
+        | where CreatedTime > since
+        | summarize arg_max(TimeGenerated, *) by IncidentName
+        | extend IncidentName = tolower(IncidentName)
+        | join kind=leftouter firstAction on IncidentName
+        | summarize Incidents = count(), High = countif(Severity == "High"), Medium = countif(Severity == "Medium"),
+            Low = countif(Severity == "Low"), Informational = countif(Severity == "Informational"),
+            MeanMinutesToContain = avgif(datetime_diff("minute", FirstAction, CreatedTime), isnotnull(FirstAction))
+        """;
+}

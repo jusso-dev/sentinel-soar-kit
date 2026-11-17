@@ -1,0 +1,150 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Soar.Clients;
+using Soar.Core.Abstractions;
+using Soar.Core.Approvals;
+using Soar.Core.Options;
+
+namespace Soar.Responder.Local;
+
+/// <summary>
+/// Stand-in API clients for running the Function host with no tenant (<c>Soar__Clients__Offline=true</c>).
+/// Only registered when the host environment is Development. Every call is logged; nothing leaves the machine.
+/// Users whose ID or UPN starts with "protected" are in the protected group, and those starting with
+/// "approver" are in the approver group, so the guard and approval paths can be exercised.
+/// </summary>
+internal sealed class OfflineClients(ILogger<OfflineClients> logger, IOptionsMonitor<SoarOptions> options)
+    : IUserDirectory, IIdentityResponseClient, IDefenderClient, IEmailRemediationClient, IIncidentWriter, IThreatIntelLookup, IApprovalRequester,
+      IUserProfileClient, IMailboxRuleClient, IOAuthGrantClient, IHuntingClient, ISentinelLogsClient, INotificationClient
+{
+    private int _next;
+
+    public Task<DirectoryUser?> GetUserAsync(string idOrUpn, CancellationToken ct) =>
+        Task.FromResult<DirectoryUser?>(new DirectoryUser(idOrUpn, idOrUpn.Contains('@', StringComparison.Ordinal) ? idOrUpn : $"{idOrUpn}@offline.local", true));
+
+    public Task<bool> IsMemberOfGroupAsync(string userId, string groupId, CancellationToken ct)
+    {
+        var config = options.CurrentValue;
+        var prefix = string.Equals(groupId, config.Approvals.ApproverGroupId, StringComparison.OrdinalIgnoreCase) ? "approver"
+            : string.Equals(groupId, config.ProtectedIdentities.GroupId, StringComparison.OrdinalIgnoreCase) ? "protected"
+            : null;
+        return Task.FromResult(prefix is not null && userId.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public Task<IReadOnlyCollection<string>> GetDirectoryRoleTemplateIdsAsync(string userId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyCollection<string>>([]);
+
+    public Task RevokeSignInSessionsAsync(string userId, CancellationToken ct) => Log("revokeSignInSessions", userId);
+    public Task SetAccountEnabledAsync(string userId, bool enabled, CancellationToken ct) => Log($"accountEnabled={enabled}", userId);
+    public Task ConfirmCompromisedAsync(string userId, CancellationToken ct) => Log("confirmCompromised", userId);
+    public Task DismissRiskAsync(string userId, CancellationToken ct) => Log("dismissRisk", userId);
+    public Task SetForceChangePasswordAsync(string userId, bool force, CancellationToken ct) => Log($"forceChangePasswordNextSignIn={force}", userId);
+
+    public Task<UserProfile?> GetProfileAsync(string idOrUpn, CancellationToken ct) =>
+        Task.FromResult<UserProfile?>(new UserProfile(idOrUpn, idOrUpn.Contains('@', StringComparison.Ordinal) ? idOrUpn : $"{idOrUpn}@offline.local",
+            "Offline User", "Finance", "Accounts Payable", true));
+
+    public Task<string?> GetRiskLevelAsync(string userId, CancellationToken ct) => Task.FromResult<string?>("medium");
+
+    // One suspicious and one ordinary rule for every user.
+    public Task<IReadOnlyList<InboxRule>> ListInboxRulesAsync(string userId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<InboxRule>>(
+        [
+            new("AQAAAJ5dZp8=", "..", true, ["collector@evil.example"], [], [], false, false, true, null, ["invoice", "payment"], [], [], [], []),
+            new("AQAAAJ5dZqA=", "Newsletters", true, [], [], [], false, false, false, "folder-1", [], [], [], ["news@contoso.com"], []),
+        ]);
+
+    public Task<string?> GetFolderNameAsync(string userId, string folderId, CancellationToken ct) => Task.FromResult<string?>("Newsletters");
+    public Task DeleteInboxRuleAsync(string userId, string ruleId, CancellationToken ct) => Log($"deleteInboxRule {ruleId}", userId);
+
+    public Task<ServicePrincipalInfo?> GetServicePrincipalByAppIdAsync(string appId, CancellationToken ct) =>
+        Task.FromResult<ServicePrincipalInfo?>(new ServicePrincipalInfo("5p5p5p5p-1111-2222-3333-444444444444", appId, "Offline Mail Helper", "Unverified Ltd", false));
+
+    public Task<IReadOnlyList<OAuthGrant>> ListGrantsForClientAsync(string clientServicePrincipalId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<OAuthGrant>>(
+            [.. ConsentingUsers.Select((u, i) => new OAuthGrant($"offlineGrant{i}AbCdEfGhIj", clientServicePrincipalId, "Principal", u,
+                "graph-sp-0000-0000-0000-000000000000", "User.Read Mail.ReadWrite offline_access"))]);
+
+    public Task DeleteGrantAsync(string grantId, CancellationToken ct) => Log("deleteOAuthGrant", grantId);
+    public Task<string> CreateGrantAsync(OAuthGrant grant, CancellationToken ct) => Task.FromResult("offline-recreated");
+
+    /// <summary>Offline, GetUserAsync echoes the ID, so the grants belong to whichever users the incident names.</summary>
+    private static readonly string[] ConsentingUsers = ["aaaaaaaa-1111-2222-3333-444444444444", "dddddddd-1111-2222-3333-444444444444"];
+
+    public Task<IReadOnlyList<System.Text.Json.Nodes.JsonObject>> QueryAsync(string query, TimeSpan timespan, CancellationToken ct)
+    {
+        logger.LogWarning("OFFLINE KQL ({Chars} chars): {FirstLine}", query.Length, query.Split('\n').Skip(4).FirstOrDefault()?.Trim());
+        return Task.FromResult<IReadOnlyList<System.Text.Json.Nodes.JsonObject>>([]);
+    }
+
+    public Task PostCardAsync(System.Text.Json.Nodes.JsonObject card, bool priority, CardEmail? email, CancellationToken ct) =>
+        Log($"post card{(priority ? " (priority)" : "")}{(email is null ? "" : $" and email {email.To.Count}")}: {card.ToJsonString().Length} chars, "
+            + $"heading \"{card["body"]?[0]?["text"]}\"", "teams");
+
+    public Task CloseAsync(string incidentArmId, Soar.Core.Model.IncidentClassification classification, string comment, CancellationToken ct) =>
+        Log($"close as {classification}: {comment}", incidentArmId);
+
+    public Task<DefenderMachine?> GetMachineAsync(string machineId, CancellationToken ct) =>
+        Task.FromResult<DefenderMachine?>(new DefenderMachine(machineId, "offline-device", [], null, "Active", "Medium", "10.0.0.10", "Windows11", "Medium"));
+
+    public Task<bool> HasPendingMachineActionAsync(string machineId, string actionType, CancellationToken ct) => Task.FromResult(false);
+    public Task<MachineActionResult> IsolateAsync(string machineId, IsolationType type, string comment, CancellationToken ct) => Machine("isolate", machineId);
+    public Task<MachineActionResult> UnisolateAsync(string machineId, string comment, CancellationToken ct) => Machine("unisolate", machineId);
+    public Task<MachineActionResult> RunAntiVirusScanAsync(string machineId, string comment, CancellationToken ct) => Machine("runAntiVirusScan", machineId);
+    public Task<MachineActionResult> CollectInvestigationPackageAsync(string machineId, string comment, CancellationToken ct) => Machine("collectInvestigationPackage", machineId);
+
+    public async Task<string> SubmitIndicatorAsync(IndicatorSubmission indicator, CancellationToken ct)
+    {
+        await Log("submitIndicator", indicator.Value).ConfigureAwait(false);
+        return $"offline-{Interlocked.Increment(ref _next)}";
+    }
+
+    public Task DeleteIndicatorAsync(string indicatorId, CancellationToken ct) => Log("deleteIndicator", indicatorId);
+
+    public async Task<string?> RemediateAsync(string networkMessageId, IReadOnlyList<string> recipients, EmailRemediationAction action, string displayName, string description, CancellationToken ct)
+    {
+        await Log($"email {action} for {recipients.Count} recipient(s)", networkMessageId).ConfigureAwait(false);
+        return null;
+    }
+
+    public Task AddCommentAsync(string incidentArmId, string message, CancellationToken ct) => Log($"comment ({message.Length} chars): {message}", incidentArmId);
+    public Task AddLabelsAsync(string incidentArmId, IReadOnlyCollection<string> labels, CancellationToken ct) => Log($"labels {string.Join(',', labels)}", incidentArmId);
+
+    public Task<IReadOnlySet<string>> FindMatchesAsync(IReadOnlyCollection<string> values, CancellationToken ct) =>
+        Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(values.Where(v => v.Contains("evil", StringComparison.OrdinalIgnoreCase) || v.StartsWith("198.51.100.", StringComparison.Ordinal))));
+
+    public Task RequestAsync(ApprovalRequest request, System.Text.Json.Nodes.JsonObject card, CancellationToken ct) =>
+        Log($"approval card ({card.ToJsonString().Length} chars): {request.Steps.Count} step(s), timeout {request.Timeout}, POST /api/approvals/{request.InstanceId}", request.IncidentArmId);
+
+    private async Task<MachineActionResult> Machine(string verb, string machineId)
+    {
+        await Log(verb, machineId).ConfigureAwait(false);
+        return new MachineActionResult($"offline-{Interlocked.Increment(ref _next)}", "Pending");
+    }
+
+    private Task Log(string what, string target)
+    {
+        logger.LogWarning("OFFLINE {What} -> {Target}", what, target);
+        return Task.CompletedTask;
+    }
+
+    public static void Register(IServiceCollection services)
+    {
+        services.AddSingleton<OfflineClients>();
+        services.Replace(ServiceDescriptor.Singleton<IUserDirectory>(sp => sp.GetRequiredService<OfflineClients>()));
+        services.Replace(ServiceDescriptor.Singleton<IIdentityResponseClient>(sp => sp.GetRequiredService<OfflineClients>()));
+        services.Replace(ServiceDescriptor.Singleton<IDefenderClient>(sp => sp.GetRequiredService<OfflineClients>()));
+        services.Replace(ServiceDescriptor.Singleton<IEmailRemediationClient>(sp => sp.GetRequiredService<OfflineClients>()));
+        services.Replace(ServiceDescriptor.Singleton<IIncidentWriter>(sp => sp.GetRequiredService<OfflineClients>()));
+        services.Replace(ServiceDescriptor.Singleton<IThreatIntelLookup>(sp => sp.GetRequiredService<OfflineClients>()));
+        services.Replace(ServiceDescriptor.Singleton<IApprovalRequester>(sp => sp.GetRequiredService<OfflineClients>()));
+        services.Replace(ServiceDescriptor.Singleton<IUserProfileClient>(sp => sp.GetRequiredService<OfflineClients>()));
+        services.Replace(ServiceDescriptor.Singleton<IMailboxRuleClient>(sp => sp.GetRequiredService<OfflineClients>()));
+        services.Replace(ServiceDescriptor.Singleton<IOAuthGrantClient>(sp => sp.GetRequiredService<OfflineClients>()));
+        services.Replace(ServiceDescriptor.Singleton<IHuntingClient>(sp => sp.GetRequiredService<OfflineClients>()));
+        services.Replace(ServiceDescriptor.Singleton<ISentinelLogsClient>(sp => sp.GetRequiredService<OfflineClients>()));
+        services.Replace(ServiceDescriptor.Singleton<INotificationClient>(sp => sp.GetRequiredService<OfflineClients>()));
+    }
+}

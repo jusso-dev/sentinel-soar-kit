@@ -1,0 +1,42 @@
+{
+  "eventUniqueId": "a1b2c3d4-0008-4000-8000-000000000008",
+  "objectSchemaType": "Incident",
+  "objectEventType": "Create",
+  "workspaceInfo": {
+    "SubscriptionId": "11111111-2222-3333-4444-555555555555",
+    "ResourceGroupName": "rg-sentinel",
+    "WorkspaceName": "law-sentinel"
+  },
+  "workspaceId": "99999999-8888-7777-6666-555555555555",
+  "object": {
+    "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/a1b2c3d4-0008-4000-8000-000000000008",
+    "name": "a1b2c3d4-0008-4000-8000-000000000008",
+    "type": "Microsoft.SecurityInsights/Incidents",
+    "etag": "\"0300a1b2-0000-0000-0000-000000000000\"",
+    "properties": {
+      "title": "Atypical travel",
+      "severity": "High",
+      "status": "New",
+      "incidentNumber": 108,
+      "createdTimeUtc": "2026-11-17T01:00:00Z",
+      "labels": [],
+      "additionalData": {
+        "alertsCount": 1,
+        "alertProductNames": [
+          "Microsoft Entra ID Protection"
+        ]
+      },
+      "relatedEntities": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Account-1",
+          "kind": "Account",
+          "properties": {
+            "accountName": "breakglass01",
+            "upnSuffix": "contoso.com",
+            "aadUserId": "bbbbbbbb-1111-2222-3333-444444444444"
+          }
+        }
+      ]
+    }
+  }
+}

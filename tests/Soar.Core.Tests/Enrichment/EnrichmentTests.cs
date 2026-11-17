@@ -1,0 +1,252 @@
+using System.Text.Json.Nodes;
+using Soar.Core.Abstractions;
+using Soar.Core.Enrichment;
+using Soar.Core.Model;
+using Soar.Testing;
+
+namespace Soar.Core.Tests.Enrichment;
+
+public class EnrichmentServiceTests
+{
+    private readonly Kit _kit = new();
+
+    private Task<IncidentContext> Enrich(string fixture, string playbook) =>
+        _kit.Enrichment.EnrichAsync(Fixtures.Incident(fixture), playbook, default);
+
+    [Fact]
+    public async Task Users_devices_and_ti_are_enriched_for_notify()
+    {
+        _kit.Directory.AddRole(Kit.AliceId, Options.DefaultProtectedRoles.UserAdministrator);
+        _kit.Profiles.Risk[Kit.AliceId] = "high";
+        _kit.ThreatIntel.Known.Add("203.0.113.50");
+
+        var incident = await Enrich("identity-high", PlaybookTypes.Notify);
+
+        var user = Assert.Single(incident.Enrichment!.Users);
+        Assert.Equal(("high", "Finance"), (user.RiskLevel, user.Department));
+        Assert.Equal(["User Administrator"], user.DirectoryRoles);
+        Assert.True(Assert.Single(incident.Indicators).ThreatIntelMatch);
+        Assert.Equal(_kit.Time.GetUtcNow(), incident.Enrichment.EnrichedAt);
+        Assert.Contains("users", incident.Enrichment.Sources);
+    }
+
+    [Fact]
+    public async Task A_failing_source_adds_a_note_and_never_blocks()
+    {
+        _kit.Profiles.ThrowOnRisk = new HttpRequestException("Graph down");
+        _kit.SentinelLogs.Throw = new InvalidOperationException("LA down");
+
+        var incident = await Enrich("identity-high", PlaybookTypes.Notify);
+
+        Assert.Contains(incident.Enrichment!.Notes, n => n.Contains("users unavailable", StringComparison.Ordinal));
+        Assert.Contains(incident.Enrichment.Notes, n => n.Contains("related incidents unavailable", StringComparison.Ordinal));
+        Assert.Contains("threat intel", incident.Enrichment.Sources);
+    }
+
+    [Fact]
+    public async Task Cancellation_is_not_swallowed()
+    {
+        _kit.Profiles.ThrowOnRisk = new OperationCanceledException();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => Enrich("identity-high", PlaybookTypes.Notify));
+    }
+
+    [Fact]
+    public async Task Enrichment_comment_toggle_turns_off_optional_sources()
+    {
+        _kit.Config.QuickWins[QuickWins.EnrichmentComment] = false;
+        _kit.Config.QuickWins[QuickWins.NoiseReduction] = false;
+
+        var incident = await Enrich("device-malware", PlaybookTypes.Notify);
+
+        Assert.Empty(incident.Enrichment!.Devices);
+        Assert.Empty(_kit.Hunting.Queries);
+        Assert.Empty(_kit.SentinelLogs.Queries);
+    }
+
+    [Fact]
+    public async Task Sign_ins_use_the_configured_table_and_map_rows()
+    {
+        _kit.Config.Enrichment.SignInTable = "AADSignInEventsBeta";
+        _kit.Hunting.Respond = q => q.Contains("AADSignInEventsBeta", StringComparison.Ordinal)
+            ? [new JsonObject { ["upn"] = Kit.AliceUpn, ["SignIns"] = 12, ["Failures"] = 3, ["Countries"] = "[\"AU\",\"NG\"]", ["IpAddresses"] = new JsonArray("203.0.113.50"), ["Applications"] = "[]", ["LastSignIn"] = "2026-11-17T00:30:00Z" }]
+            : [];
+
+        var incident = await Enrich("identity-high", PlaybookTypes.Notify);
+
+        var s = Assert.Single(incident.Enrichment!.SignIns);
+        Assert.Equal((12, 3), (s.SignIns, s.Failures));
+        Assert.Equal(["AU", "NG"], s.Countries);
+        Assert.Equal(["203.0.113.50"], s.IpAddresses);
+    }
+
+    [Fact]
+    public async Task Risk_level_is_skipped_without_entra_p2()
+    {
+        _kit.Config.Licences.EntraIdP2 = false;
+        var incident = await Enrich("identity-high", PlaybookTypes.Notify);
+        Assert.Null(Assert.Single(incident.Enrichment!.Users).RiskLevel);
+        Assert.Contains(incident.Enrichment.Notes, n => n.Contains("Entra ID P2", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Related_incidents_are_mapped()
+    {
+        _kit.SentinelLogs.Respond = _ =>
+        [
+            new JsonObject
+            {
+                ["IncidentName"] = "abc", ["IncidentNumber"] = 99, ["Title"] = "Impossible travel activity", ["Severity"] = "High",
+                ["Status"] = "Closed", ["CreatedTime"] = "2026-11-16T22:00:00Z", ["SameTitle"] = true, ["SharedEntities"] = "[\"alice@contoso.com\"]",
+            },
+        ];
+
+        var incident = await Enrich("identity-high", PlaybookTypes.Notify);
+
+        var r = Assert.Single(incident.Enrichment!.RelatedIncidents);
+        Assert.Equal((99, true), (r.IncidentNumber, r.SameTitle));
+        Assert.Equal(["alice@contoso.com"], r.SharedEntities);
+    }
+
+    [Fact]
+    public async Task Protected_accounts_are_recorded_for_notify()
+    {
+        var incident = await Enrich("breakglass", PlaybookTypes.Notify);
+        Assert.Contains(incident.Enrichment!.ProtectedAccounts, a => a.Contains("protected", StringComparison.Ordinal));
+    }
+}
+
+public class EmailEnrichmentTests
+{
+    private readonly Kit _kit = new();
+    private const string Reported = "73ca4154-58d8-43d0-a890-08dc18c52e6d";
+    private const string NearCopy = "11112222-58d8-43d0-a890-08dc18c52e6d";
+
+    private void Script(bool passAuth = true, bool clicks = true)
+    {
+        _kit.Hunting.Respond = q =>
+        {
+            if (q.Contains("union", StringComparison.Ordinal))
+            {
+                return [new JsonObject { ["Kind"] = "domain", ["Value"] = "evil-invoices.example" }, new JsonObject { ["Kind"] = "sha256", ["Value"] = "zz" }];
+            }
+
+            if (q.Contains("EmailEvents", StringComparison.Ordinal))
+            {
+                return
+                [
+                    Copy(Reported, "hannah.jarvis@contoso.com", false, passAuth),
+                    Copy(NearCopy, "carol@contoso.com", true, passAuth),
+                    Copy("not-a-guid", "x@contoso.com", true, passAuth),
+                ];
+            }
+
+            return clicks && q.Contains("UrlClickEvents", StringComparison.Ordinal)
+                ? [new JsonObject { ["AccountUpn"] = "carol@contoso.com", ["Url"] = "https://evil-invoices.example/pay", ["ActionType"] = "ClickAllowed", ["ThreatTypes"] = "Phish", ["Timestamp"] = "2026-11-17T00:10:00Z", ["NetworkMessageId"] = NearCopy }]
+                : [];
+        };
+    }
+
+    private static JsonObject Copy(string id, string recipient, bool near, bool pass) => new()
+    {
+        ["NetworkMessageId"] = id, ["RecipientEmailAddress"] = recipient, ["SenderFromAddress"] = "billing@evil-invoices.example",
+        ["Subject"] = "Overdue invoice", ["ThreatTypes"] = "", ["LatestDeliveryLocation"] = "Inbox/folder",
+        ["Spf"] = pass ? "pass" : "fail", ["Dkim"] = "pass", ["Dmarc"] = pass ? "pass" : "fail", ["CompAuth"] = pass ? "pass" : "fail",
+        ["IsNearCopy"] = near ? "true" : "false",
+    };
+
+    [Fact]
+    public async Task Copies_and_clicks_are_found_and_invalid_rows_dropped()
+    {
+        Script();
+        var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
+
+        var email = incident.Enrichment!.Email!;
+        Assert.Equal([Reported, NearCopy], email.Copies.Select(c => c.NetworkMessageId));
+        Assert.True(email.Copies[1].IsNearCopy);
+        Assert.True(email.ClicksChecked);
+        Assert.True(Assert.Single(email.Clicks).Reached);
+
+        var copyQuery = _kit.Hunting.Queries.Single(q => q.Query.Contains("EmailEvents\n", StringComparison.Ordinal) || q.Query.Contains("\nEmailEvents", StringComparison.Ordinal)).Query;
+        Assert.Contains("EmailPostDeliveryEvents", copyQuery, StringComparison.Ordinal);
+        Assert.DoesNotContain("evil-invoices", copyQuery, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Click_follow_up_is_skipped_without_mdo_plan_2()
+    {
+        Script();
+        _kit.Config.Licences.DefenderForOffice365Plan = 1;
+
+        var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
+
+        Assert.False(incident.Enrichment!.Email!.ClicksChecked);
+        Assert.DoesNotContain(_kit.Hunting.Queries, q => q.Query.Contains("UrlClickEvents", StringComparison.Ordinal));
+        Assert.Contains(incident.Enrichment.Notes, n => n.Contains("Plan 2", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("pass", "pass", "pass", "pass", true)]
+    [InlineData("pass", "none", "pass", null, true)]
+    [InlineData("pass", "pass", "fail", "pass", false)]
+    [InlineData("softfail", "pass", "pass", "pass", false)]
+    [InlineData("pass", "pass", "pass", "fail", false)]
+    [InlineData(null, null, null, null, false)]
+    public void Authentication_passed(string? spf, string? dkim, string? dmarc, string? comp, bool expected) =>
+        Assert.Equal(expected, new EmailAuthResult(spf, dkim, dmarc, comp).Passed);
+}
+
+public class InboxRuleAssessmentTests
+{
+    private static InboxRuleFinding Assess(InboxRule rule, string? folder = null) =>
+        InboxRuleEnrichmentSource.Assess(Kit.AliceId, rule, folder, "contoso.com", ["partner.example"]);
+
+    [Fact]
+    public void External_forward_is_suspicious() =>
+        Assert.True(Assess(FakeMailboxRules.Rule("1", "x", forwardTo: ["collector@evil.example"])).Suspicious);
+
+    [Theory]
+    [InlineData("colleague@contoso.com")]
+    [InlineData("ops@partner.example")]
+    [InlineData("ops@eu.partner.example")]
+    public void Internal_or_allowlisted_forward_is_fine(string address) =>
+        Assert.False(Assess(FakeMailboxRules.Rule("1", "x", forwardTo: [address])).Suspicious);
+
+    [Fact]
+    public void Redirect_to_external_is_suspicious() =>
+        Assert.True(Assess(FakeMailboxRules.Rule("1", "x", redirectTo: ["a@evil.example"])).Suspicious);
+
+    [Fact]
+    public void Delete_with_bec_keywords_is_suspicious()
+    {
+        var finding = Assess(FakeMailboxRules.Rule("1", ".", delete: true, subjectContains: ["Invoice"]));
+        Assert.True(finding.Suspicious);
+        Assert.Contains("invoice", string.Join(" ", finding.Reasons), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Move_to_rss_with_keywords_is_suspicious() =>
+        Assert.True(Assess(FakeMailboxRules.Rule("1", ".", moveTo: "f1", subjectContains: ["hacked"]), "RSS Feeds").Suspicious);
+
+    [Fact]
+    public void Move_everything_to_archive_and_mark_read_is_suspicious() =>
+        Assert.True(Assess(FakeMailboxRules.Rule("1", ".", moveTo: "f1", markAsRead: true), "Archive").Suspicious);
+
+    [Fact]
+    public void Ordinary_filing_rule_is_fine() =>
+        Assert.False(Assess(FakeMailboxRules.Rule("1", "Newsletters", moveTo: "f1", subjectContains: ["newsletter"]), "Newsletters").Suspicious);
+}
+
+public class OAuthScopeTests
+{
+    [Theory]
+    [InlineData("Mail.Read", true)]
+    [InlineData("Mail.ReadWrite", true)]
+    [InlineData("Files.ReadWrite.All", true)]
+    [InlineData("offline_access", true)]
+    [InlineData("full_access_as_user", true)]
+    [InlineData("User.Read", false)]
+    [InlineData("openid", false)]
+    [InlineData("profile", false)]
+    [InlineData("MailboxSettings.ReadWrite", true)]
+    public void High_risk_scopes(string scope, bool expected) => Assert.Equal(expected, OAuthGrantEnrichmentSource.IsHighRisk(scope));
+}

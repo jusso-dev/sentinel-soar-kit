@@ -1,0 +1,242 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Soar.Core.Abstractions;
+using Soar.Core.Model;
+using Soar.Core.Options;
+using Soar.Core.Queries;
+using Soar.Core.Validation;
+
+namespace Soar.Core.Enrichment;
+
+internal static class Enrich
+{
+    public static IncidentContext With(this IncidentContext incident, Func<IncidentEnrichment, IncidentEnrichment> change) =>
+        EnrichmentService.Update(incident, change);
+
+    public static bool EnrichmentCommentOn(this SoarOptions o) => o.IsQuickWinEnabled(QuickWins.EnrichmentComment);
+
+    /// <summary>A column as text. Numbers and booleans (KQL long, real, bool) come back as their JSON text.</summary>
+    public static string? Str(this JsonObject row, string name)
+    {
+        if (!row.TryGetPropertyValue(name, out var v) || v is not JsonValue value)
+        {
+            return null;
+        }
+
+        return value.TryGetValue<string>(out var s) ? s
+            : value.GetValueKind() is System.Text.Json.JsonValueKind.Number or System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False
+                ? value.ToJsonString()
+                : null;
+    }
+
+    public static int Int(this JsonObject row, string name) =>
+        int.TryParse(row.Str(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var i) ? i : 0;
+
+    public static DateTimeOffset? Date(this JsonObject row, string name) =>
+        DateTimeOffset.TryParse(row.Str(name), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var d) ? d : null;
+
+    /// <summary>A KQL dynamic array column, which may arrive as a JSON array or as a JSON string.</summary>
+    public static List<string> Strings(this JsonObject row, string name, int max = 20)
+    {
+        if (!row.TryGetPropertyValue(name, out var node) || node is null)
+        {
+            return [];
+        }
+
+        if (node is JsonValue v && v.TryGetValue<string>(out var text))
+        {
+            try
+            {
+                node = JsonNode.Parse(text);
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                return string.IsNullOrWhiteSpace(text) ? [] : [text];
+            }
+        }
+
+        return node is JsonArray arr
+            ? [.. arr.Select(x => x is JsonValue jv && jv.TryGetValue<string>(out var s) ? s : x?.ToJsonString()).OfType<string>().Where(s => s.Length > 0).Take(max)]
+            : [];
+    }
+}
+
+/// <summary>Built-in role names for the comment. Unknown template IDs are shown as IDs.</summary>
+internal static class RoleNames
+{
+    private static readonly Dictionary<string, string> Names = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [DefaultProtectedRoles.GlobalAdministrator] = "Global Administrator",
+        [DefaultProtectedRoles.PrivilegedRoleAdministrator] = "Privileged Role Administrator",
+        [DefaultProtectedRoles.PrivilegedAuthenticationAdministrator] = "Privileged Authentication Administrator",
+        [DefaultProtectedRoles.SecurityAdministrator] = "Security Administrator",
+        [DefaultProtectedRoles.ExchangeAdministrator] = "Exchange Administrator",
+        [DefaultProtectedRoles.SharePointAdministrator] = "SharePoint Administrator",
+        [DefaultProtectedRoles.UserAdministrator] = "User Administrator",
+        [DefaultProtectedRoles.ApplicationAdministrator] = "Application Administrator",
+        [DefaultProtectedRoles.CloudApplicationAdministrator] = "Cloud Application Administrator",
+        [DefaultProtectedRoles.ConditionalAccessAdministrator] = "Conditional Access Administrator",
+        [DefaultProtectedRoles.AuthenticationAdministrator] = "Authentication Administrator",
+        [DefaultProtectedRoles.IntuneAdministrator] = "Intune Administrator",
+    };
+
+    public static string For(string id) => Names.GetValueOrDefault(id, id);
+}
+
+/// <summary>User details, roles and ID Protection risk (Graph User.Read.All, RoleManagement.Read.Directory, IdentityRiskyUser.Read.All).</summary>
+public sealed class UserEnrichmentSource(IUserProfileClient profiles, IUserDirectory directory, Microsoft.Extensions.Options.IOptionsMonitor<SoarOptions> options) : IEnrichmentSource
+{
+    public string Name => "users";
+    public int Order => 10;
+
+    public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
+        incident.Accounts.Count > 0 && (config.EnrichmentCommentOn() || playbook == PlaybookTypes.RespondUser);
+
+    public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
+    {
+        var config = options.CurrentValue;
+        var users = new List<UserEnrichment>();
+        var notes = new List<string>();
+        foreach (var account in incident.Accounts.Take(config.Enrichment.MaxEntities))
+        {
+            var profile = await profiles.GetProfileAsync(account.TargetId, ct).ConfigureAwait(false);
+            if (profile is null)
+            {
+                notes.Add($"User {account.TargetId} not found in Entra ID.");
+                continue;
+            }
+
+            var roles = await directory.GetDirectoryRoleTemplateIdsAsync(profile.Id, ct).ConfigureAwait(false);
+            string? risk = null;
+            if (config.Licences.EntraIdP2)
+            {
+                risk = await profiles.GetRiskLevelAsync(profile.Id, ct).ConfigureAwait(false);
+            }
+
+            users.Add(new UserEnrichment(account.TargetId, profile.UserPrincipalName, profile.DisplayName, profile.Department,
+                profile.JobTitle, profile.AccountEnabled, risk, [.. roles.Select(RoleNames.For).Order(StringComparer.Ordinal)]));
+        }
+
+        if (!config.Licences.EntraIdP2)
+        {
+            notes.Add("User risk not checked: needs Entra ID P2.");
+        }
+
+        return incident.With(e => e with { Users = users, Notes = [.. e.Notes, .. notes] });
+    }
+}
+
+/// <summary>Recent sign-ins from Advanced Hunting (Graph ThreatHunting.Read.All).</summary>
+public sealed class SignInEnrichmentSource(IHuntingClient hunting, Microsoft.Extensions.Options.IOptionsMonitor<SoarOptions> options) : IEnrichmentSource
+{
+    public string Name => "sign-ins";
+    public int Order => 20;
+
+    public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
+        config.EnrichmentCommentOn() && Upns(incident).Count > 0;
+
+    public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
+    {
+        var config = options.CurrentValue.Enrichment;
+        var query = HuntingQueries.SignIns(config.SignInTable, Upns(incident), config.SignInLookback);
+        var rows = await hunting.QueryAsync(query, config.SignInLookback, ct).ConfigureAwait(false);
+        var summaries = rows.Select(r => new SignInSummary(
+            r.Str("upn") ?? "", r.Int("SignIns"), r.Int("Failures"),
+            r.Strings("Countries"), r.Strings("IpAddresses"), r.Strings("Applications"), r.Date("LastSignIn")))
+            .Where(s => EntityValidator.IsUpn(s.UserPrincipalName))
+            .ToList();
+        return incident.With(e => e with { SignIns = summaries });
+    }
+
+    private static List<string> Upns(IncidentContext incident) =>
+        [.. incident.Accounts.Select(a => a.Upn)
+            .Concat(incident.Enrichment?.Users.Select(u => u.UserPrincipalName) ?? [])
+            .OfType<string>().Where(EntityValidator.IsUpn).Distinct(StringComparer.OrdinalIgnoreCase).Take(10)];
+}
+
+/// <summary>Device details from Defender for Endpoint (Machine.Read.All).</summary>
+public sealed class DeviceEnrichmentSource(IDefenderClient defender, Microsoft.Extensions.Options.IOptionsMonitor<SoarOptions> options) : IEnrichmentSource
+{
+    public string Name => "devices";
+    public int Order => 30;
+
+    public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
+        config.EnrichmentCommentOn() && incident.Hosts.Any(h => h.MachineId is not null);
+
+    public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
+    {
+        var devices = new List<DeviceEnrichment>();
+        foreach (var host in incident.Hosts.Where(h => h.MachineId is not null).Take(options.CurrentValue.Enrichment.MaxEntities))
+        {
+            var m = await defender.GetMachineAsync(host.MachineId!, ct).ConfigureAwait(false);
+            if (m is not null)
+            {
+                devices.Add(new DeviceEnrichment(m.Id, m.ComputerDnsName, m.OsPlatform, m.RiskScore, m.ExposureLevel, m.HealthStatus, m.RbacGroupName, m.MachineTags));
+            }
+        }
+
+        return incident.With(e => e with { Devices = devices });
+    }
+}
+
+/// <summary>
+/// Marks indicators that match <c>ThreatIntelIndicators</c>, and checks phishing sender addresses and
+/// domains too. Runs for every playbook: the decisions depend on it.
+/// </summary>
+public sealed class ThreatIntelEnrichmentSource(IThreatIntelLookup threatIntel) : IEnrichmentSource
+{
+    public string Name => "threat intel";
+    public int Order => 5;
+
+    public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
+        incident.Indicators.Count > 0 || incident.MailMessages.Any(m => m.Sender is not null);
+
+    public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
+    {
+        var senders = incident.MailMessages.Select(m => m.Sender).OfType<string>()
+            .SelectMany(s => new[] { s, s[(s.IndexOf('@', StringComparison.Ordinal) + 1)..] })
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var values = incident.Indicators.Select(i => i.Value).Concat(senders).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var matches = await threatIntel.FindMatchesAsync(values, ct).ConfigureAwait(false);
+
+        return incident.With(e => e with { ThreatIntelMatches = [.. senders.Where(matches.Contains)] }) with
+        {
+            Indicators = [.. incident.Indicators.Select(i => i with { ThreatIntelMatch = matches.Contains(i.Value) })],
+        };
+    }
+}
+
+/// <summary>Other incidents in the last 7 days sharing an entity or the title (Log Analytics Reader on the workspace).</summary>
+public sealed class RelatedIncidentSource(ISentinelLogsClient logs, Microsoft.Extensions.Options.IOptionsMonitor<SoarOptions> options) : IEnrichmentSource
+{
+    public string Name => "related incidents";
+    public int Order => 40;
+
+    public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
+        playbook == PlaybookTypes.Notify && (config.EnrichmentCommentOn() || config.IsQuickWinEnabled(QuickWins.NoiseReduction));
+
+    public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
+    {
+        var lookback = options.CurrentValue.Enrichment.RelatedIncidentLookback;
+        var name = incident.IncidentArmId[(incident.IncidentArmId.LastIndexOf('/') + 1)..];
+        var values = incident.Accounts.SelectMany(a => new[] { a.ObjectId, a.Upn })
+            .Concat(incident.Hosts.Select(h => h.MachineId))
+            .Concat(incident.Indicators.Select(i => i.Value))
+            .OfType<string>().ToList();
+        var rows = await logs.QueryAsync(SentinelQueries.RelatedIncidents(name, incident.Title, values, lookback), lookback, ct).ConfigureAwait(false);
+
+        var related = rows.Select(r => new RelatedIncident(
+                r.Str("IncidentName") ?? "",
+                r.Int("IncidentNumber") is var n && n > 0 ? n : null,
+                r.Str("Title") ?? "",
+                r.Str("Severity"),
+                r.Str("Status"),
+                r.Date("CreatedTime") ?? DateTimeOffset.MinValue,
+                r.Str("IncidentUrl"),
+                string.Equals(r.Str("SameTitle"), "true", StringComparison.OrdinalIgnoreCase),
+                r.Strings("SharedEntities")))
+            .Where(r => r.IncidentName.Length > 0)
+            .ToList();
+        return incident.With(e => e with { RelatedIncidents = related });
+    }
+}

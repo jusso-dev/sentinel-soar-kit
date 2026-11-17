@@ -1,0 +1,77 @@
+#cloud-config
+# Self-hosted GitHub Actions runner for one client (DESIGN.md 10.7). Placeholders in double underscores are
+# replaced by runner.bicep. The registration token is short-lived (one hour) and only valid for registering:
+# it's passed in at deploy time, used once, and deleted from disk. It's never stored in the repo or in a
+# Bicep output. Copies of custom data also stay on the VM (cloud-init's user-data cache and the Azure agent's
+# ovf-env.xml), readable by root only, which is why it must be a fresh one-hour registration token and never
+# a PAT.
+#
+# Installs the runner plus the tools DESIGN.md 13.2 lists for a client deploy runner: Azure CLI with Bicep,
+# PowerShell 7, the .NET SDK and Azure Functions Core Tools. Jobs must not cache Azure credentials (13.2), so
+# the runner runs as an unprivileged user and each workflow signs in with OIDC.
+
+package_update: true
+package_upgrade: true
+packages:
+  - ca-certificates
+  - curl
+  - jq
+  - unzip
+  - git
+  - apt-transport-https
+  - gnupg
+
+users:
+  - default
+  - name: runner
+    gecos: GitHub Actions runner
+    shell: /bin/bash
+    lock_passwd: true
+
+write_files:
+  - path: /opt/soar-runner/register.sh
+    permissions: "0700"
+    owner: root:root
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      RUNNER_VERSION="__RUNNER_VERSION__"
+      RUNNER_SHA256="__RUNNER_SHA256__"
+      REPO_URL="__REPO_URL__"
+      RUNNER_NAME="__RUNNER_NAME__"
+      RUNNER_LABELS="__RUNNER_LABELS__"
+      TOKEN_FILE=/opt/soar-runner/registration-token
+
+      # Microsoft package feed: Azure CLI, PowerShell, .NET SDK, Functions Core Tools.
+      . /etc/os-release
+      curl -fsSL "https://packages.microsoft.com/config/ubuntu/${VERSION_ID}/packages-microsoft-prod.deb" -o /tmp/packages-microsoft-prod.deb
+      dpkg -i /tmp/packages-microsoft-prod.deb
+      curl -fsSL https://aka.ms/InstallAzureCLIDeb | bash
+      apt-get update
+      apt-get install -y powershell dotnet-sdk-10.0 azure-functions-core-tools-4
+      su - runner -c "az bicep install"
+
+      install -d -o runner -g runner /opt/actions-runner
+      cd /opt/actions-runner
+      curl -fsSLo runner.tar.gz "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz"
+      echo "${RUNNER_SHA256}  runner.tar.gz" | sha256sum -c -
+      tar xzf runner.tar.gz && rm runner.tar.gz
+      chown -R runner:runner /opt/actions-runner
+      ./bin/installdependencies.sh
+
+      if [ -s "$TOKEN_FILE" ]; then
+        TOKEN="$(cat "$TOKEN_FILE")"
+        su runner -c "./config.sh --unattended --url '$REPO_URL' --token '$TOKEN' --name '$RUNNER_NAME' --labels '$RUNNER_LABELS' --work _work --replace"
+        ./svc.sh install runner
+        ./svc.sh start
+      else
+        echo "No registration token supplied; runner installed but not registered. Register with Run Command." >&2
+      fi
+      shred -u "$TOKEN_FILE" 2>/dev/null || rm -f "$TOKEN_FILE"
+  - path: /opt/soar-runner/registration-token
+    permissions: "0600"
+    owner: root:root
+    content: "__REGISTRATION_TOKEN__"
+
+runcmd:
+  - [ bash, /opt/soar-runner/register.sh ]

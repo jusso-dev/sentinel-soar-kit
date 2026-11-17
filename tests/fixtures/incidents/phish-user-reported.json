@@ -1,0 +1,45 @@
+{
+  "eventUniqueId": "a1b2c3d4-0006-4000-8000-000000000006",
+  "objectSchemaType": "Incident",
+  "objectEventType": "Create",
+  "workspaceInfo": {
+    "SubscriptionId": "11111111-2222-3333-4444-555555555555",
+    "ResourceGroupName": "rg-sentinel",
+    "WorkspaceName": "law-sentinel"
+  },
+  "workspaceId": "99999999-8888-7777-6666-555555555555",
+  "object": {
+    "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/a1b2c3d4-0006-4000-8000-000000000006",
+    "name": "a1b2c3d4-0006-4000-8000-000000000006",
+    "type": "Microsoft.SecurityInsights/Incidents",
+    "etag": "\"0300a1b2-0000-0000-0000-000000000000\"",
+    "properties": {
+      "title": "Email reported by user as malware or phish",
+      "severity": "Low",
+      "status": "New",
+      "incidentNumber": 106,
+      "createdTimeUtc": "2026-11-17T01:00:00Z",
+      "labels": [],
+      "additionalData": {
+        "alertsCount": 1,
+        "alertProductNames": [
+          "Microsoft Defender for Office 365"
+        ]
+      },
+      "relatedEntities": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/MailMessage-1",
+          "kind": "MailMessage",
+          "properties": {
+            "networkMessageId": "5f1c0e2a-7b3d-4c8e-9a10-2b3c4d5e6f70",
+            "recipient": "carol@contoso.com",
+            "p2Sender": "newsletter@marketing.example",
+            "subject": "Your account",
+            "threats": [],
+            "deliveryAction": "Delivered"
+          }
+        }
+      ]
+    }
+  }
+}
