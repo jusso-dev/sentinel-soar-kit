@@ -2,7 +2,7 @@
 
 **Owner:** Justin Middler
 **Clients:** the MSP's Microsoft-only clients. A reusable kit, deployed once per client tenant.
-**Status:** Draft v0.3, 17 Nov 2026
+**Status:** Draft v0.4, 17 Nov 2026
 **Repo:** `jusso-dev/sentinel-soar-kit` (private)
 
 **Changelog**
@@ -10,6 +10,7 @@
 - v0.1, 17 Nov 2026: first draft.
 - v0.2, 17 Nov 2026: Justin's decisions D1 to D7, default quick wins, Microsoft-only threat intel, multi-client kit structure.
 - v0.3, 17 Nov 2026: made provider-neutral (no MSP branding), repo moved to `jusso-dev/sentinel-soar-kit`.
+- v0.4, 17 Nov 2026: network isolation and hardening (section 10), Logic App Standard instead of Consumption, standard and strict network tiers, private deployment path, updated costs.
 
 ---
 
@@ -21,15 +22,16 @@ Justin answered the provider-side open questions from v0.1. These are now settle
 |---|---|---|
 | D1 | Teams approvals: Logic App connector or C# Teams bot? | **Logic App Teams connector.** It's the design. A C# Teams bot is a possible later option only (section 5.5). |
 | D2 | Sender blocking: automate or manual? | **Manual in v1.** The Teams card gives the approver a clear one-step instruction and a direct link to the Tenant Allow/Block List. A PowerShell function for Exchange is an optional later phase (section 6.5). |
-| D3 | Is there an existing test tenant? | **No.** Testing uses a Microsoft 365 developer sandbox or E5 trial tenant where eligible, plus a DryRun pilot in each client tenant with a scoped pilot group (sections 12.1 and 13). |
+| D3 | Is there an existing test tenant? | **No.** Testing uses a Microsoft 365 developer sandbox or E5 trial tenant where eligible, plus a DryRun pilot in each client tenant with a scoped pilot group (sections 13.1 and 14). |
 | D4 | Can the self-hosted runners deploy to Azure? | **Yes, confirmed.** Removed as a risk. |
-| D5 | One client or reusable? | **Reusable kit for Microsoft clients.** One codebase, versioned releases, per-client parameter and config files, one deployment per client tenant, no shared runtime across clients (sections 11, 12 and 16). |
+| D5 | One client or reusable? | **Reusable kit for Microsoft clients.** One codebase, versioned releases, per-client parameter and config files, one deployment per client tenant, no shared runtime across clients (sections 12, 13 and 17). |
 
 Also decided on 17 Nov 2026:
 
 - **D6 Threat intel sources.** Enrichment uses only threat intelligence already inside Defender and Sentinel: Sentinel threat intelligence (the `ThreatIntelIndicators` table and its connectors, including the Microsoft Defender Threat Intelligence connector), Defender XDR custom indicators, Defender verdicts, Advanced Hunting, and MDTI features where the client is licensed. No third-party or free external feeds (section 5.4).
 - **D7 Default quick wins.** The kit ships a default set of low-risk automations enabled for every client, phishing first (section 7). All start in DryRun.
 - **D8 Provider-neutral (17 Nov 2026).** The design carries no MSP branding and lives in its own private repo, `jusso-dev/sentinel-soar-kit`.
+- **D9 Locked-down networking (17 Nov 2026).** Managed identity is the start, not the whole answer. Every client deployment is network-isolated: Function app private-only, Logic App Standard calling it over the VNet, private endpoints for storage, Key Vault and telemetry, restricted egress, and deployment from a runner inside the client's VNet. Two tiers per client: standard and strict (section 10).
 
 ## 1. Purpose and scope
 
@@ -44,6 +46,7 @@ In scope:
 - A C# Azure Functions app (the **responder**) holding all response logic.
 - Thin Logic Apps that exist only because Sentinel needs a playbook to start automation.
 - Human approval in Teams for disruptive actions.
+- Network isolation and platform hardening for every deployment (section 10).
 - Infrastructure as code, CI/CD, testing and operations.
 - Tuning Defender XDR's built-in automation (AIR and attack disruption) so it and our toolkit don't fight each other.
 
@@ -178,15 +181,15 @@ The conditions are deliberately loose. The responder makes the real decision in 
 
 ### 5.2 Thin Logic App triggers
 
-One Consumption Logic App per playbook type, all from the same Bicep template. Each one has exactly:
+One **Logic App Standard** per client, holding one stateful workflow per playbook type, all from the same Bicep template. Standard rather than Consumption because it's the only Logic App type that can call the Function app's private endpoint (section 10.3). Each workflow has exactly:
 
 1. Trigger: **Microsoft Sentinel incident** (connector authenticated with the Logic App's system-assigned managed identity).
-2. Action: **HTTP POST** to `https://<func>.azurewebsites.net/api/incidents/{playbookType}`, authentication *Managed identity*, audience = the Function app's Entra app ID URI. Body is the trigger payload unchanged.
-3. Response handling: fail the run if the Function doesn't return 202, so failed runs show in Sentinel and raise an alert (section 14).
+2. Action: **HTTP POST** to `https://<func>.azurewebsites.net/api/incidents/{playbookType}` (resolved to the private endpoint through private DNS), authentication *Managed identity*, audience = the Function app's Entra app ID URI. Body is the trigger payload unchanged.
+3. Response handling: fail the run if the Function doesn't return 202, so failed runs show in Sentinel and raise an alert (section 15).
 
 No conditions, loops or variables. If someone wants to add logic to a Logic App, it goes in C# instead.
 
-Why one per type rather than one generic Logic App: automation rules pick a playbook by name, and separate apps give per-type run history and let us disable one type without touching the rest.
+Why one workflow per type rather than one generic workflow: automation rules pick a playbook by name, and separate workflows give per-type run history and let us disable one type without touching the rest.
 
 When the client's incidents fully move to the "case" model, we may need to switch the trigger to the Defender SOC case trigger. The Function contract stays the same; only the Logic App template changes. **To verify** timing against the [run playbooks page](https://learn.microsoft.com/en-us/azure/sentinel/automation/run-playbooks).
 
@@ -194,9 +197,10 @@ When the client's incidents fully move to the "case" model, we may need to switc
 
 - C# on the .NET isolated worker model, Azure Functions **Flex Consumption** plan.
 - **Durable Functions** for anything that waits (approvals, polling a machine action until it completes).
+- No public inbound access: reachable only through its private endpoint (section 10.4).
 - HTTP triggers protected by App Service Authentication (Entra). Only the Logic App managed identities and the approval callback are allowed callers, enforced by an app role check in code as well as Easy Auth.
 - One user-assigned managed identity for outbound calls (see section 8).
-- Action library: each response is a class implementing `IResponseAction` (section 10).
+- Action library: each response is a class implementing `IResponseAction` (section 11).
 
 ### 5.4 Enrichment
 
@@ -324,7 +328,7 @@ Microsoft's own emergency revocation guidance also covers disabling devices and 
 
 These ship **enabled in every client deployment**, ordered by value. "Enabled" means the automation rules and Logic Apps are deployed and switched on, with the responder in `DryRun` for at least the first week (section 9.3). After that each client moves to `ApprovalOnly`, and the actions marked Auto below move to `Enforce` once the pilot review signs them off.
 
-Each quick win can be turned off per client in `clients/<name>/soar.config.json` (section 11).
+Each quick win can be turned off per client in `clients/<name>/soar.config.json` (section 12).
 
 ### 7.0 Where the kit sits next to Defender AIR
 
@@ -495,13 +499,13 @@ Principle: separate identities by blast radius. A bug in the notifier can't disa
 
 | Identity | Type | Where | Permissions | Why |
 |---|---|---|---|---|
-| `la-*` Logic Apps | System-assigned MI (one per app) | Client sub | **Microsoft Sentinel Responder** on the workspace ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/sentinel/automation/authenticate-playbooks-to-sentinel)); Entra app role `Responder.Invoke` on the Function app registration | Read incident from trigger, call the Function |
+| `la-soar` Logic App Standard | System-assigned MI | Client sub | **Microsoft Sentinel Responder** on the workspace ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/sentinel/automation/authenticate-playbooks-to-sentinel)); Entra app role `Responder.Invoke` on the Function app registration | Read incident from trigger, call the Function |
 | Sentinel service | Microsoft-managed | Client tenant | **Microsoft Sentinel Automation Contributor** on `rg-soar-prod` | Lets automation rules run the playbooks ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/sentinel/create-manage-use-automation-rules)) |
 | `id-soar-responder` | User-assigned MI | Client sub | Graph: `User.Read.All`, `GroupMember.Read.All`, `RoleManagement.Read.Directory`, `ThreatHunting.Read.All` (Advanced Hunting, including email and click tables), `User.RevokeSessions.All`, `User.EnableDisableAccount.All`, `IdentityRiskyUser.ReadWrite.All`, `SecurityAnalyzedMessage.ReadWrite.All`, `MailboxSettings.ReadWrite` (quick win 7.6, scoped with RBAC for Applications where possible), `DelegatedPermissionGrant.ReadWrite.All` (quick win 7.9). Each Graph role is only granted if the client's config enables the quick win that needs it. WindowsDefenderATP: `Machine.Read.All`, `Machine.Scan`, `Machine.CollectForensics`, `Machine.Isolate`, `Machine.RestrictExecution`, `Ti.ReadWrite.All`. Azure: Microsoft Sentinel Responder on workspace, Log Analytics Reader on workspace (KQL on `ThreatIntelIndicators`, `ThreatIntelObjects`, `SigninLogs` and audit tables), Monitoring Metrics Publisher on the audit DCR, Key Vault Secrets User on the vault, Storage Table Data Contributor on the state account | All response actions |
 | `id-soar-exo` (optional, later phase, D2) | User-assigned MI | Client sub | `Exchange.ManageAsApp` plus the narrowest Exchange role that allows TABL changes (**to verify**) | Sender block only |
 | `la-approval` Teams connection | Licensed service account `svc-soar-teams` | Client tenant | Member of the SOC Teams channel only. No admin roles. Excluded from automation (section 9). | Post approval cards |
 | `gh-deploy-<client>` | App registration with GitHub OIDC federated credential, one per client | That client's tenant | Contributor on `rg-soar-prod`; Microsoft Sentinel Contributor on the workspace; Role Based Access Control Administrator on `rg-soar-prod` with a condition limiting it to the roles above (**to verify** condition syntax for these roles) | CI/CD deploy, no secrets |
-| MSP engineers | Azure Lighthouse delegation | MSP tenant | See section 12.3 | Operate and support |
+| MSP engineers | Azure Lighthouse delegation | MSP tenant | See section 13.3 | Operate and support |
 
 Notes:
 
@@ -515,9 +519,9 @@ Notes:
 
 - Managed identities everywhere. No client secrets, certificates or passwords in code, config or pipelines.
 - Key Vault (RBAC mode, purge protection on) holds only what can't be a managed identity: for example, an optional TI provider API key. The Function reads it through Key Vault references in app settings.
-- Function app: HTTPS only, TLS 1.2 minimum, FTP and basic publishing credentials disabled, Easy Auth required on all HTTP triggers.
+- Function app: HTTPS only, TLS 1.2 minimum, FTP and basic publishing credentials disabled, Easy Auth required on all HTTP triggers, with the caller checked again in code (section 10.4).
 - Storage: shared key access disabled, Function uses identity-based connections.
-- Public network access left on in v1 for cost and simplicity (Flex Consumption VNet integration is available if the client wants private endpoints later).
+- Public network access is off for the Function app, storage, Key Vault and telemetry. Network design, egress control and platform controls are in section 10.
 
 ### 9.2 Protected identities and devices (break-glass rules)
 
@@ -568,9 +572,231 @@ A Sentinel analytics rule on `SoarAudit_CL` alerts on: any action against a prot
 - Never build KQL by string concatenation with entity values. Use parameterised queries or strict validation.
 - Cap fan-out: a single incident can act on at most 5 users, 10 devices and 20 indicators. Beyond that, require approval regardless of type.
 
-## 10. C# code design
+## 10. Network isolation and hardening
 
-### 10.1 Stack
+Managed identities remove secrets, but on their own they don't stop the responder being reached from the internet, or stop it talking to anything it likes. This section locks the network down. It applies to every client deployment. Each client picks one of two tiers in `clients/<name>/soar.config.json` (`network.tier`):
+
+- **standard**: VNet integration, private endpoints for everything that supports them, NSGs and a NAT gateway for egress.
+- **strict**: everything in standard, plus Azure Firewall with an FQDN allowlist so the responder can only reach the Microsoft APIs it needs.
+
+### 10.1 What changes from the earlier design
+
+| Area | Before (v0.3) | Now (v0.4) |
+|---|---|---|
+| Function app inbound | Public endpoint, Easy Auth | **Public network access disabled.** Inbound only through a private endpoint. |
+| Thin Logic Apps | Consumption | **Logic App Standard** (one app, one workflow per playbook type), because Consumption can't reach a private endpoint (10.3) |
+| Function outbound | Default Azure outbound | VNet integration, all traffic routed through the VNet, out via NAT gateway (standard) or Azure Firewall (strict) |
+| Storage, Key Vault | Public endpoint, RBAC | Private endpoints, public access off |
+| Telemetry | App Insights into the client's Sentinel workspace | App Insights into a small dedicated workspace reached through Azure Monitor Private Link (10.6) |
+| Deployment | Self-hosted runner anywhere | Self-hosted runner **inside the client's SOAR VNet** (10.7) |
+
+### 10.2 Network layout
+
+One VNet per client, in the client's subscription, in the same region as the Sentinel workspace. Nothing is peered to other clients.
+
+| Subnet | Size | Holds |
+|---|---|---|
+| `snet-func-integration` | /26 (minimum /27) | Function app VNet integration. Delegated to `Microsoft.App/environments`; can't hold private endpoints or be shared ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-how-to)) |
+| `snet-logic-integration` | /26 | Logic App Standard VNet integration, delegated to `Microsoft.Web/serverFarms`. Microsoft suggests /26 ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/logic-apps/secure-single-tenant-workflow-virtual-network-private-endpoint)) |
+| `snet-private-endpoints` | /27 | Private endpoints for the Function app, Logic App, storage, Key Vault and AMPLS |
+| `snet-runner` | /28 | Self-hosted runner for deployments |
+| `AzureFirewallSubnet` and `AzureFirewallManagementSubnet` | /26 each | Strict tier only (Azure Firewall Basic needs both) |
+
+```mermaid
+flowchart TB
+    subgraph MS["Microsoft services (public, Microsoft-operated)"]
+        SENT[Sentinel / Defender portal<br/>automation rules]
+        CONN[Managed connectors<br/>Sentinel, Teams]
+        APIS[graph.microsoft.com<br/>api.security.microsoft.com<br/>login.microsoftonline.com<br/>management.azure.com]
+    end
+
+    subgraph VNET["Client SOAR VNet (one per client, not peered to other clients)"]
+        subgraph SLI["snet-logic-integration"]
+            LAOUT[Logic App Standard<br/>outbound]
+        end
+        subgraph SFI["snet-func-integration"]
+            FNOUT[Function app outbound<br/>route all]
+        end
+        subgraph SPE["snet-private-endpoints"]
+            PEFN[PE: Function app]
+            PELA[PE: Logic App]
+            PEST[PE: Storage blob/queue/table/file]
+            PEKV[PE: Key Vault]
+            PEAM[PE: AMPLS]
+        end
+        subgraph SRUN["snet-runner"]
+            RUN[Self-hosted runner]
+        end
+        subgraph SFW["AzureFirewallSubnet (strict only)"]
+            FW[Azure Firewall Basic<br/>FQDN allowlist]
+        end
+        NAT[NAT gateway<br/>standard tier]
+        DNS[(Private DNS zones)]
+    end
+
+    SENT -->|"HTTPS to Logic App public endpoint,<br/>access restriction: AzureSentinel tag"| LAIN[Logic App Standard inbound]
+    CONN <-->|"connector traffic,<br/>to verify"| LAIN
+    LAIN --- LAOUT
+    LAOUT -->|private, Entra token| PEFN
+    PEFN --> FNOUT
+    FNOUT --> PEST
+    FNOUT --> PEKV
+    FNOUT --> PEAM
+    FNOUT -->|standard| NAT --> APIS
+    FNOUT -->|strict, UDR 0.0.0.0/0| FW --> APIS
+    RUN -->|deploy| PEFN
+    RUN -->|deploy| PELA
+    RUN --> PEST
+    PEFN -.-> DNS
+```
+
+### 10.3 How Sentinel reaches the Function privately
+
+**Consumption Logic Apps can't do it.** They run in shared multi-tenant infrastructure, don't support VNet integration, and can't reach a private endpoint ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/logic-apps/enterprise-integration/create-integration-account)). With the Function app private-only, a Consumption Logic App has no path to it.
+
+**Logic App Standard can.** It supports VNet integration for outbound traffic and private endpoints for inbound ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/logic-apps/secure-single-tenant-workflow-virtual-network-private-endpoint)), and Microsoft recommends Standard for playbooks that need to reach resources in a VNet ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/sentinel/automation/create-playbooks)). Sentinel supports Standard playbooks with three differences: no playbook templates, stateful workflows only, and, with private endpoints, an access restriction rule allowing the `AzureSentinel` service tag, without which runs fail ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/sentinel/automation/logic-apps-playbooks), [Microsoft Learn](https://learn.microsoft.com/en-us/azure/sentinel/automation/define-playbook-access-restrictions)). None of those hurt us: our workflows are templated in Bicep anyway, and they're tiny and stateful.
+
+**Design:**
+
+- One Logic App Standard (WS1, Workflow Service Plan) per client, holding all the thin workflows (`respond-user`, `respond-device`, `respond-email`, `respond-ioc`, `notify`, `approval`) as separate stateful workflows. Automation rules still pick a workflow by name.
+- **Outbound:** VNet integration with all outbound traffic routed through the VNet. The HTTP action calls the Function app's private endpoint, using the Logic App's managed identity for the Entra token.
+- **Inbound:** a private endpoint for anything inside the VNet, plus the public endpoint restricted by access restriction rules to the `AzureSentinel` service tag. This is the one place the design can't be fully private: Sentinel calls the trigger from Microsoft's own service, not from the client's VNet.
+- **Teams approval workflow:** the Teams connector is an Azure-hosted managed connector, and "post adaptive card and wait for a response" calls back into the workflow. The access restriction rules will probably also need the `AzureConnectors` service tag for the callback, and outbound access to the managed API endpoints. **To verify** in the dev tenant before release.
+- The Logic App's own storage account also gets private endpoints (blob, queue, table, file) and public access off, following Microsoft's private storage guide ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/logic-apps/deploy-single-tenant-logic-apps-private-storage-account)). Ports 443 and 445 to storage, and 20000 to 30000 between nodes, must stay open inside the subnet.
+
+**Trade-offs:**
+
+| | Logic App Standard (chosen) | Consumption + public Function locked to `LogicApps` service tag |
+|---|---|---|
+| Function inbound | Private endpoint only | Public, IP-restricted to a shared Microsoft service tag that every Azure customer's Logic Apps also use |
+| Real control | Network plus Entra token | Entra token only (the service tag adds little) |
+| Cost | WS1 is roughly US$175 a month at Microsoft's example rates ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/logic-apps/logic-apps-pricing)) | Cents a month |
+| Ops | One more resource to run, and more networking to get right | Simple |
+
+The Consumption option stays in the kit as `network.tier: none` for test and demo use only. It isn't offered to clients.
+
+### 10.4 Function app
+
+Flex Consumption supports VNet integration, inbound private endpoints and secured storage with managed identity connections, and Microsoft recommends it over the legacy Consumption plan for exactly this reason ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/azure-functions/functions-networking-options), [Microsoft Learn](https://learn.microsoft.com/en-us/azure/azure-functions/configure-networking-how-to?tabs=portal)).
+
+Inbound:
+
+- `publicNetworkAccess: Disabled`. Inbound only through the private endpoint in `snet-private-endpoints`. Microsoft's description: denying public network access "blocks all incoming traffic except that comes from private endpoints" ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/azure-functions/functions-create-vnet)).
+- The SCM (deployment) endpoint is not public either. **To verify** how Flex Consumption handles SCM access restrictions; the runner in 10.7 deploys over the private path regardless.
+- HTTPS only, minimum TLS 1.2 (1.3 where the platform setting allows), FTP disabled, basic authentication publishing credentials disabled for both FTP and SCM.
+
+Authentication on every HTTP trigger:
+
+1. **Easy Auth (App Service Authentication) with Entra ID**, unauthenticated requests rejected with 401. Configured with:
+   - the Function's own app registration as the audience;
+   - **allowed client applications** set to the Logic App's managed identity application ID only;
+   - **allowed identities** set to the Logic App managed identity's object ID;
+   - tenant restricted to the client's tenant.
+2. **Check again in code.** A middleware reads the validated claims Easy Auth passes through and rejects anything where `tid` isn't the client tenant, `azp` or `appid` isn't on the allowed list, or the `roles` claim lacks `Responder.Invoke`. Belt and braces, in case Easy Auth is ever misconfigured.
+3. **No function keys as the only control.** Triggers use `AuthorizationLevel.Anonymous` at the Functions layer because Easy Auth and the code check do the work; keys aren't distributed. **To verify** whether also requiring a function key adds anything once the endpoint is private, or just adds a secret to manage.
+4. The approval callback endpoint uses the same rules. The Durable Functions built-in HTTP management APIs are not exposed; the orchestration is started and signalled only through our own authenticated triggers.
+
+Outbound:
+
+- VNet integration on `snet-func-integration`. With Flex Consumption, VNet integration routes all outbound traffic through the VNet ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/azure-functions/functions-create-vnet)).
+- Storage uses identity-based connections (`AzureWebJobsStorage__accountName`), shared key access disabled.
+- Community write-ups report deployment gotchas with Flex Consumption and fully locked storage, for example the deployment package path not egressing through VNet integration ([GenioCT](https://genioct.be/en/blog/azure-functions-flex-consumption-locked-storage-gotchas/)). **To verify** in the dev tenant; the fallback is a storage service endpoint on the integration subnet with `defaultAction: Deny`, which still keeps the account off the public internet.
+
+### 10.5 Egress control
+
+The responder needs only a handful of Microsoft endpoints:
+
+| FQDN | Why |
+|---|---|
+| `login.microsoftonline.com` | Entra tokens (managed identity token requests themselves go through the platform's local endpoint, but SDKs may still call discovery endpoints) |
+| `graph.microsoft.com` | Users, risky users, email remediation, Advanced Hunting |
+| `api.security.microsoft.com` (and any regional variant the client's tenant uses; **to verify**) | Defender for Endpoint machine actions and indicators |
+| `management.azure.com` | Sentinel incidents, comments, tags |
+| `<dce>.<region>.ingest.monitor.azure.com` | Audit rows through the data collection endpoint, via AMPLS private endpoint where possible |
+
+Everything else (storage, Key Vault, telemetry) goes over private endpoints and never leaves the VNet.
+
+**Standard tier:** NAT gateway on the integration subnets for a fixed outbound IP, and NSGs:
+
+- Outbound allow 443 to service tags where one covers the target: `AzureActiveDirectory` (documented as including sign-in and Microsoft Graph), `AzureResourceManager` and `AzureMonitor` ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/virtual-network/service-tags-overview)).
+- Outbound allow 443 to `Internet` for the rest, mainly the Defender for Endpoint API. NSGs work on IPs and tags, not FQDNs, so this is the honest limit of the standard tier.
+- Outbound deny all other ports. Inbound deny all except from within the VNet.
+- **To verify:** whether any service tag covers `api.security.microsoft.com`. The `MicrosoftDefenderForEndpoint` tag is documented as "Defender for Endpoint core services" for devices onboarded with streamlined connectivity, which may not include the API.
+
+**Strict tier:** adds Azure Firewall Basic. A route table on both integration subnets sends `0.0.0.0/0` to the firewall. Application rules allow only the FQDNs above on 443; network rules allow nothing else; everything is logged to the Sentinel workspace. Firewall Basic supports FQDN application rules but not TLS inspection or IDPS, which this traffic doesn't need. **To verify** Firewall Basic throughput and feature limits for the region.
+
+New VNets increasingly have no default outbound internet access, so the NAT gateway (or firewall) is also what makes egress work at all. **To verify** current default outbound access behaviour when building.
+
+### 10.6 Storage, Key Vault and telemetry
+
+- **Storage** (Function and Logic App accounts): private endpoints for blob, queue, table and file, `publicNetworkAccess: Disabled`, shared key access off, minimum TLS 1.2, soft delete on.
+- **Key Vault:** private endpoint, public access off, RBAC authorisation mode, soft delete and **purge protection on**. Only the responder identity has Key Vault Secrets User; humans get access through PIM (10.9).
+- **Private DNS zones** linked to the SOAR VNet: `privatelink.azurewebsites.net` (Function and Logic App), `privatelink.blob.core.windows.net`, `privatelink.queue.core.windows.net`, `privatelink.table.core.windows.net`, `privatelink.file.core.windows.net`, `privatelink.vaultcore.azure.net`, and the Azure Monitor zones (`privatelink.monitor.azure.com`, `privatelink.oms.opinsights.azure.com`, `privatelink.ods.opinsights.azure.com`, `privatelink.agentsvc.azure-automation.net`). Zones live in the client's SOAR resource group. If the client already runs central private DNS, link to theirs instead (onboarding question).
+- **Application Insights and Log Analytics through AMPLS.** An Azure Monitor Private Link Scope with a private endpoint in the SOAR VNet. App Insights sends to a small dedicated Log Analytics workspace (`law-soar-telemetry`) with public ingestion and query turned off. Ingestion and query access modes are set to `PrivateOnly` so the VNet can only reach resources in the scope ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/private-link-configure)).
+- **The client's Sentinel workspace is not made private.** Its public access settings serve every other connector and the analysts' browsers; changing them is out of scope and would break things. The audit DCE and the Sentinel workspace are added to the AMPLS so the responder reaches them privately, but their own public access settings stay as the client has them. Microsoft notes that Log Analytics ingestion uses resource-specific endpoints that don't follow AMPLS access modes, so the firewall or NSG blocks public ingestion endpoints from the VNet ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/private-link-design)). **To verify** that adding the client's Sentinel workspace to our AMPLS has no side effects for other VNets, since AMPLS changes DNS for the whole VNet it's linked to.
+
+### 10.7 Deployment over the private path
+
+With public access off, a runner on the internet can't deploy. Each client gets its own runner inside that client's SOAR VNet (`snet-runner`):
+
+- A small Linux VM or a Container Apps job registered to this repo as a self-hosted runner, with labels `self-hosted` and `<client>`. Jobs target it with `runs-on: [self-hosted, <client>]`, so a job for one client can only run on that client's runner, inside that client's network.
+- The runner VM has no public IP, egresses through the same NAT gateway or firewall (add `github.com`, `*.actions.githubusercontent.com` and the GitHub release asset hosts to the strict allowlist), and is reached for maintenance with Azure Bastion on demand or Run Command, never SSH from the internet.
+- The runner signs in with the client's `gh-deploy-<client>` identity through GitHub OIDC. It holds no credentials at rest.
+- Not chosen: temporarily enabling public access during deployment. It's simpler but opens exactly the window this section exists to close.
+
+### 10.8 Platform controls
+
+**Defender for Cloud.** Enable on the SOAR subscription or resource group scope, as the client's licensing allows: Defender for App Service (covers the Function and Logic App; **to verify** coverage of Flex Consumption and Logic App Standard), Defender for Storage, Defender for Key Vault and Defender for Resource Manager. Alerts flow to Defender XDR, and so to Sentinel. **To verify** current per-resource pricing.
+
+**Azure Policy**, assigned at the SOAR resource group, deny effect unless noted:
+
+- Function apps, Logic Apps, storage and Key Vault must have public network access disabled (the Logic App is exempted for the Sentinel access restriction pattern).
+- HTTPS only, minimum TLS 1.2, FTP disabled, basic auth publishing disabled.
+- Key Vault must use RBAC and have purge protection.
+- Storage must disallow shared key access and public blob access.
+- Diagnostic settings to the Sentinel workspace (deployIfNotExists).
+- Allowed locations limited to the client's region.
+- Use built-in definitions where they exist; **to verify** current built-in names and which support deny for Flex Consumption.
+
+**Resource locks.** `CanNotDelete` on the SOAR resource group and the VNet. The deploy pipeline doesn't remove locks; deleting resources is a manual, PIM-gated job.
+
+**Diagnostic settings to Sentinel** for: the Function app, Logic App (workflow runtime logs), Key Vault (audit events), storage (read, write, delete), NSGs and VNet flow logs, Azure Firewall (strict tier), and Azure activity log for the subscription. Analytics rules alert on: Key Vault access by anything other than the responder identity, changes to network settings or Easy Auth config outside a deployment, lock removal, and role assignments on the SOAR resource group.
+
+### 10.9 Identities and human access
+
+**Separate deploy and runtime identities.**
+
+| Identity | Can | Can't |
+|---|---|---|
+| `id-soar-responder` (runtime, managed identity) | Call Graph, Defender and Sentinel per section 8; read Key Vault; write state and audit | Any Azure control-plane write outside Sentinel incidents; change its own permissions |
+| `gh-deploy-<client>` (deploy, app registration with GitHub OIDC) | Deploy resources in the SOAR resource group, assign the listed Azure roles | Any Graph or Defender API role; read Key Vault secrets |
+| Client admin, through PIM | Grant Graph and Defender app roles (`Grant-AppRoles.ps1`) | Standing access |
+
+Change from the earlier design: the pipeline no longer grants Graph app roles itself, because that needs `AppRoleAssignment.ReadWrite.All`, one of the most powerful permissions in Entra. A client admin runs `Grant-AppRoles.ps1` through PIM at onboarding and whenever permissions change. The pipeline only reads the current grants and fails if they drift from what the release expects.
+
+**PIM for humans.** No standing access for anyone to the SOAR resource group, Key Vault or the client's Entra roles. Provider engineers use Azure Lighthouse eligible authorisations, which use PIM and need a Microsoft Entra ID Governance licence in the managing (provider) tenant ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/lighthouse/how-to/create-eligible-authorizations)); client admins use Entra PIM. Activation needs MFA and a justification, both logged.
+
+**Conditional Access for workload identities.** CA can target single-tenant service principals registered in the client's tenant, so it covers `gh-deploy-<client>`. Policy: block the deploy service principal from anywhere except the runner's fixed egress IP (the NAT gateway or firewall public IP, defined as a named location), and block on service principal risk. This needs Microsoft Entra Workload ID Premium, a standalone licence at US$3 per workload identity per month; one licence in the tenant unlocks the features ([Microsoft Learn](https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-faqs), [Microsoft Learn](https://learn.microsoft.com/en-us/entra/identity/conditional-access/workload-identity)). The service principal must be assigned to the policy directly; group membership doesn't apply.
+
+**Managed identities can't be targeted by Conditional Access.** Microsoft is explicit: "Managed identities aren't covered by policy" ([Microsoft Learn](https://learn.microsoft.com/en-us/entra/identity/conditional-access/workload-identity)), and ID Protection doesn't score them either. For `id-soar-responder` the controls are the ones in this section and section 9: no inbound internet path, restricted egress, least-privilege app roles, the protected-identity guard, the kill switch and audit. Managed identities can be included in access reviews (Workload ID Premium plus Entra ID P2 for reviewers), which the kit recommends quarterly.
+
+### 10.10 Tier summary
+
+| Control | standard | strict |
+|---|---|---|
+| Function: public access off, private endpoint, Easy Auth plus code claim check | Yes | Yes |
+| Logic App Standard with VNet integration, `AzureSentinel` access restriction | Yes | Yes |
+| Storage, Key Vault, AMPLS private endpoints, public access off | Yes | Yes |
+| NSGs (port and service tag restrictions) | Yes | Yes |
+| NAT gateway egress | Yes | Not needed (firewall provides egress) |
+| Azure Firewall FQDN allowlist | No | Yes |
+| Runner inside VNet | Yes | Yes |
+| Policy, locks, diagnostics, Defender for Cloud, PIM | Yes | Yes |
+| CA for workload identities on deploy SP | Recommended (licence) | Required |
+
+## 11. C# code design
+
+### 11.1 Stack
 
 - .NET isolated worker on Azure Functions Flex Consumption. Target the current LTS .NET supported by Flex Consumption at build time (**to verify**, likely .NET 10).
 - Durable Functions (isolated) for orchestrations. **To verify** Durable Functions storage provider support on Flex Consumption before committing.
@@ -579,7 +805,7 @@ A Sentinel analytics rule on `SoarAudit_CL` alerts on: any action against a prot
 - `Azure.Identity`: `DefaultAzureCredential` for local dev; in Azure, configure it to use the user-assigned MI (`ManagedIdentityCredential` with the client ID) so it can't silently fall back to another credential.
 - `Azure.Monitor.Query` for KQL, `Azure.Monitor.Ingestion` for audit rows, `Azure.Data.Tables` for idempotency.
 
-### 10.2 Project structure
+### 11.2 Project structure
 
 ```
 src/
@@ -612,7 +838,7 @@ tests/
   fixtures/incidents/*.json       Real (sanitised) trigger payloads
 ```
 
-### 10.3 Core interfaces
+### 11.3 Core interfaces
 
 ```csharp
 public enum ActionMode { Auto, RequiresApproval }
@@ -651,19 +877,19 @@ public abstract class ResponseActionBase : IResponseAction
 }
 ```
 
-### 10.4 Testing in code
+### 11.4 Testing in code
 
 - Unit tests for every action against fake clients, including: protected target is refused, DryRun calls nothing, a repeat call is a no-op, 429 is retried, and approval by the subject is rejected.
 - `DecisionEngine` tests driven by fixture incidents, so a rule change shows exactly which incidents change outcome.
 - Contract tests for the Logic App payload shape, using captured trigger payloads.
 
-### 10.5 Local development
+### 11.5 Local development
 
-- `func start` with Azurite for storage, `DefaultAzureCredential` signed in as a developer in the dev tenant (section 12.1).
+- `func start` with Azurite for storage, `DefaultAzureCredential` signed in as a developer in the dev tenant (section 13.1).
 - `Soar__Mode=DryRun` by default in `local.settings.json` (git-ignored; a `local.settings.sample.json` is committed).
 - A `tools/replay` console app that posts a fixture incident to the local Function, so the whole flow runs without Sentinel.
 
-## 11. Infrastructure as code and repo layout
+## 12. Infrastructure as code and repo layout
 
 Per decision D5, the repo is a **kit**: one codebase, released in versions, deployed separately into each client's own tenant and subscription. Nothing runs across clients. No shared Function app, no shared identity, no shared storage, no data from one client in another's tenant. Adding a client means adding a folder, not changing code.
 
@@ -677,14 +903,27 @@ sentinel-soar/
   infra/
     main.bicep                    Entry point, one deployment per client environment
     modules/
-      functionApp.bicep           Flex Consumption plan, app, Easy Auth, settings
+      functionApp.bicep           Flex Consumption plan, app, Easy Auth, settings,
+                                  public access off, VNet integration
+      logicAppStandard.bicep      WS1 plan, app, workflows, access restrictions,
+                                  VNet integration
+      network.bicep               VNet, subnets, NSGs, route tables
+      natGateway.bicep            Standard tier egress
+      firewall.bicep              Strict tier: Azure Firewall Basic, FQDN rules
+      privateEndpoints.bicep      Function, Logic App, storage, Key Vault, AMPLS
+      privateDns.bicep            privatelink zones and VNet links
+      ampls.bicep                 Azure Monitor Private Link Scope
+      runner.bicep                Per-client self-hosted runner, no public IP
+      policy.bicep                Azure Policy assignments on the SOAR RG
+      locks.bicep                 CanNotDelete locks
+      defenderForCloud.bicep      Defender plans for the SOAR resources
+      diagnostics.bicep           Diagnostic settings to Sentinel
       identity.bicep              User-assigned MIs
       keyVault.bicep
       storage.bicep
       monitoring.bicep            App Insights (workspace-based), alerts
       auditTable.bicep            SoarAudit_CL table, DCE, DCR
-      logicAppTrigger.bicep       Reused for each la-respond-* app
-      logicAppApproval.bicep
+      workflows/                  Workflow definitions (respond-*, notify, approval)
       sentinelAutomationRules.bicep
       sentinelAnalyticsRules.bicep  Quick wins 7.7, 7.8, 7.9 and audit alerts
       rbac.bicep                  Azure role assignments
@@ -697,17 +936,22 @@ sentinel-soar/
       soar.config.json            Protected accounts and groups, protected devices,
                                   approver group, Teams team and channel IDs,
                                   allowlists, known-benign rules, quick-win toggles,
-                                  business hours and time zone, licence flags
-      ONBOARDING.md               Filled-in questionnaire and checklist (section 17)
+                                  business hours and time zone, licence flags,
+                                  network settings: tier (standard | strict),
+                                  address space, existing central DNS (optional),
+                                  egress allowlist additions
+      ONBOARDING.md               Filled-in questionnaire and checklist (section 18)
     <client-short-name>/          One folder per client, same shape
   scripts/
     Grant-AppRoles.ps1            Graph + WindowsDefenderATP app roles on the MI
+                                  (run by a client admin via PIM, not the pipeline)
+    Test-AppRoles.ps1             Read-only drift check used by the pipeline
     New-ProtectedGroups.ps1       SOAR-Protected-Identities, SOAR-Approvers
     Set-KillSwitch.ps1
     Test-ClientConfig.ps1         Validates soar.config.json against the schema
   schemas/
     soar.config.schema.json
-  src/                            (section 10.2)
+  src/                            (section 11.2)
   tests/
   tools/replay/
   docs/
@@ -727,9 +971,9 @@ Rules:
 - **Client config holds IDs, not secrets.** Group object IDs, channel IDs and subscription IDs are not sensitive enough to need Key Vault, but the repo stays private.
 - **Licence flags** in config (for example `defenderForOffice365Plan: 2`, `entraIdP2: true`) switch quick wins and enrichment fields on or off, so one release works for clients on different licences.
 
-## 12. CI/CD and environments
+## 13. CI/CD and environments
 
-### 12.1 Environments
+### 13.1 Environments
 
 There is no existing test tenant (decision D3). Environments:
 
@@ -753,9 +997,9 @@ Sentinel runs in an Azure subscription, so any of these also needs an Azure subs
 2. Then `ApprovalOnly`, with `pilot.scope` in config limiting actions to a pilot group of named test users (an Entra group) and test devices (an MDE tag). Anything outside the pilot scope stays DryRun.
 3. Then pilot scope removed and the agreed Auto actions moved to `Enforce`.
 
-### 12.2 GitHub Actions
+### 13.2 GitHub Actions
 
-The repo is private, and all jobs use self-hosted runners registered to this repo: `runs-on: [self-hosted]`. The runners are confirmed able to deploy to Azure (decision D4). GitHub-hosted runners are not used.
+The repo is private, and all jobs use self-hosted runners registered to this repo: `runs-on: [self-hosted]`. Build and release jobs use a general runner; client deployments use that client's own runner inside its VNet, `runs-on: [self-hosted, <client>]` (section 10.7). The runners are confirmed able to deploy to Azure (decision D4). GitHub-hosted runners are not used.
 
 **`ci.yml`** (pull requests):
 
@@ -768,22 +1012,22 @@ The repo is private, and all jobs use self-hosted runners registered to this rep
 **`release.yml`** (tag `vX.Y.Z` on `main`):
 
 1. Build and test.
-2. Deploy to `dev` and run the end-to-end suite (section 13).
+2. Deploy to `dev` and run the end-to-end suite (section 14).
 3. Publish the Function zip, compiled Bicep (ARM JSON) and Logic App templates as release assets. Each client deploys a specific release, never `main`.
 
 **`deploy-client.yml`** (manual dispatch with inputs `client` and `version`, or a push that changes `clients/<name>/`):
 
 1. Uses a GitHub environment per client: `<client>-pilot` and `<client>-prod`. Each environment holds that client's tenant ID, subscription ID and deploy identity client ID as environment variables, and has required reviewers. No secrets are stored.
-2. Sign in with `azure/login` using GitHub OIDC and the federated credential on that client's `gh-deploy-<client>` app registration, which lives in the client's tenant and only has rights on that client's resource group. A job for client A physically can't touch client B.
+2. Runs on the client's runner inside its VNet, then signs in with `azure/login` using GitHub OIDC and the federated credential on that client's `gh-deploy-<client>` app registration, which lives in the client's tenant and only has rights on that client's resource group. A job for client A physically can't touch client B.
 3. Download the requested release assets, deploy Bicep with `clients/<client>/params.<env>.bicepparam`, publish the Function package, push config to app settings.
-4. Run `scripts/Grant-AppRoles.ps1` idempotently. The first run at each client needs a client admin to grant consent (section 12.3).
+4. Run `scripts/Test-AppRoles.ps1` (read-only) and fail if the Graph and Defender grants don't match the release. Granting is done by a client admin through PIM with `Grant-AppRoles.ps1`, never by the pipeline (section 10.9).
 5. Smoke test: post a fixture incident with DryRun forced and check the audit row arrives in that client's workspace.
 
 A matrix job can roll a release out to several clients, but each client is a separate job with its own environment approval. Clients can sit on different versions; `clients/<name>/VERSION` records which release each one runs.
 
-Self-hosted runners need the .NET SDK, Azure CLI with Bicep, PowerShell 7 and the Functions Core Tools. They must not keep cached Azure credentials between jobs, because one runner serves several clients.
+Self-hosted runners need the .NET SDK, Azure CLI with Bicep, PowerShell 7 and the Functions Core Tools. They must not keep cached Azure credentials between jobs. The general runner never deploys to a client; only the client's own runner does.
 
-### 12.3 Access to client tenants: Azure Lighthouse
+### 13.3 Access to client tenants: Azure Lighthouse
 
 Azure Lighthouse fits the Azure side (Sentinel workspace, resource group, Logic Apps, Function app), and it suits a multi-client kit well: MSP engineers see every client's delegated subscriptions from the MSP tenant.
 
@@ -796,7 +1040,7 @@ Lighthouse does **not** cover Entra ID, Graph consent or the Defender portal. Fo
 - Graph and WindowsDefenderATP app role grants need a client Privileged Role Administrator or Global Administrator once, at onboarding (scripted for them to run, or run with them).
 - For Defender portal access, use GDAP through Partner Center, or a small number of client-tenant accounts for MSP staff with PIM. Record which per client in `ONBOARDING.md`.
 
-## 13. Testing approach
+## 14. Testing approach
 
 | Layer | How |
 |---|---|
@@ -806,12 +1050,12 @@ Lighthouse does **not** cover Entra ID, Graph consent or the Defender portal. Fo
 | Integration (`dev`) | `tools/replay` posts fixture incidents to the deployed dev app; assert audit rows and incident comments |
 | End to end (`dev`) | Raise real alerts on test devices with the MDE detection test command, plus Defender for Office 365 Attack simulation training for phishing ([Microsoft Learn](https://learn.microsoft.com/en-us/defender-office-365/attack-simulation-training-get-started)). Confirm automation rules fire, Logic Apps run and actions land. Run before every release. |
 | Safety (`dev`) | Tests that try to act on a break-glass account, a Global Administrator and a protected device; all must be refused. Run before every release. |
-| Client pilot | DryRun week, then ApprovalOnly against the pilot group, then full scope (section 12.1). A short attack simulation phishing campaign to the pilot group exercises quick win 7.1 for real. |
+| Client pilot | DryRun week, then ApprovalOnly against the pilot group, then full scope (section 13.1). A short attack simulation phishing campaign to the pilot group exercises quick win 7.1 for real. |
 | Production | Review the audit table weekly in the first month at each client, then via the weekly report (7.11). |
 
 We believe the old Defender for Endpoint "evaluation lab" is no longer offered, so we plan on our own test VMs in the dev tenant. **To verify** both points, and current Microsoft guidance for simulated MDE alerts, before building the test plan.
 
-## 14. Operations
+## 15. Operations
 
 ### Monitoring and alerts
 
@@ -832,22 +1076,48 @@ We believe the old Defender for Endpoint "evaluation lab" is no longer offered, 
 
 All changes go through pull requests. Production deploys need an approval in the GitHub `prod` environment. Changes to guards, the protected roles list or `DecisionEngine` need a second reviewer.
 
-## 15. Cost estimate
+## 16. Cost estimate
 
-Rough, per client deployment, for a small client handling up to a few hundred incidents a month. Excludes Sentinel ingestion and licences, which the client already pays. All figures are estimates in USD and need checking against the [Azure pricing calculator](https://azure.microsoft.com/en-us/pricing/calculator/) for the client's region before quoting.
+Rough, per client deployment, for a small client handling up to a few hundred incidents a month. Excludes Sentinel ingestion and licences, which the client already pays. All figures are **estimates in USD at Microsoft's published or example rates** and need checking against the [Azure pricing calculator](https://azure.microsoft.com/en-us/pricing/calculator/) for the client's region (likely Australia East) before quoting.
+
+### 16.1 Application layer (both tiers)
 
 | Item | Basis | Estimate per month |
 |---|---|---|
-| Function app (Flex Consumption) | Free grant of 250,000 executions and 100,000 GB-s per subscription per month on on-demand meters ([Azure pricing](https://azure.microsoft.com/en-us/pricing/details/functions/)) | Likely $0 to $5 |
-| Logic Apps (Consumption) | First 4,000 built-in actions free, then $0.000025 per action ([Azure pricing](https://azure.microsoft.com/en-us/pricing/details/logic-apps/)). Sentinel and Teams connector calls are billed at the standard connector rate, which is higher (**to verify** current rate). | Under $5 |
-| Storage account | Durable state, idempotency table | Under $2 |
+| Function app (Flex Consumption) | Free grant of 250,000 executions and 100,000 GB-s per subscription per month on on-demand meters ([Azure pricing](https://azure.microsoft.com/en-us/pricing/details/functions/)) | $0 to $5 |
+| Logic App Standard, WS1 | 1 vCPU, 3.5 GB; Microsoft's example rate is $175.16 a month ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/logic-apps/logic-apps-pricing)). Managed connector calls (Sentinel, Teams) are billed on top at the standard connector rate (**to verify**) | About $175 to $180 |
+| Storage accounts (Function, Logic App) | State, idempotency, workflow storage | Under $5 |
 | Key Vault | A few thousand operations | Under $1 |
-| Application Insights and `SoarAudit_CL` | Ingested into the Sentinel workspace; small volume, but billed at the client's Sentinel rate | $5 to $20, depending on retention and tier |
-| **Total (estimate)** | | **Roughly $10 to $35** |
+| Telemetry workspace and `SoarAudit_CL` | Small volume; audit rows billed at the client's Sentinel rate | $5 to $20 |
+| **Subtotal** | | **About $185 to $210** |
 
-The biggest cost lever is log volume. Set App Insights sampling and keep audit rows small.
+The move from Consumption to Logic App Standard is the single biggest cost change in this version. It's the price of a private-only Function app.
 
-## 16. Phased rollout
+### 16.2 Network and hardening
+
+| Item | standard | strict | Basis |
+|---|---|---|---|
+| Private endpoints (about 12: Function, Logic App, 2 storage accounts x 4 services, Key Vault, AMPLS) | About $90 | About $90 | Per-endpoint hourly charge plus data processed ([Azure pricing](https://azure.microsoft.com/en-us/pricing/details/private-link/)). Sharing one storage account between Function and Logic App would save 4 endpoints (**to verify** supportability) |
+| Private DNS zones (about 10) | About $5 | About $5 | Per-zone monthly charge plus queries |
+| NAT gateway plus public IP | About $35 | n/a | Hourly plus per-GB; traffic here is tiny |
+| Azure Firewall Basic plus public IPs | n/a | About $295 plus data | About $0.395 an hour deployment charge plus about $0.065 per GB processed at US example rates ([Azure pricing](https://azure.microsoft.com/en-us/pricing/details/azure-firewall/)) |
+| Runner (small Linux VM, no public IP) | About $15 to $40 | About $15 to $40 | Depends on size; a Container Apps job runner may be cheaper (**to verify**) |
+| Defender for Cloud plans (App Service, Storage, Key Vault, Resource Manager) | About $20 to $45 | About $20 to $45 | Per resource or per transaction (**to verify** current rates) |
+| Workload ID Premium (deploy SP) | $3 (recommended) | $3 | US$3 per workload identity per month ([Microsoft Learn](https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-faqs)) |
+| **Subtotal** | **About $170 to $220** | **About $430 to $480** | |
+
+### 16.3 Totals per client per month (estimate)
+
+| Tier | Estimate |
+|---|---|
+| standard | **About US$355 to $430** |
+| strict | **About US$615 to $690** |
+
+For comparison, v0.3's public-endpoint design was about $10 to $35. The difference is almost entirely Logic App Standard, private endpoints and, for strict, the firewall. Ways to bring it down, each with a trade-off: share one storage account, use a Container Apps job runner that only runs during deployments, or share a firewall in a client's existing hub VNet if they already run one (then egress rules sit with the client).
+
+The biggest variable cost lever is still log volume. Set App Insights sampling and keep audit rows small.
+
+## 17. Phased rollout
 
 Two tracks: building the kit once, then onboarding each client.
 
@@ -855,7 +1125,7 @@ Two tracks: building the kit once, then onboarding each client.
 
 | Phase | Scope | Exit criteria |
 |---|---|---|
-| K0. Dev environment (1 week) | Dev tenant (section 12.1), Azure subscription, Sentinel workspace, a few test VMs and mailboxes | Defender alerts and Sentinel incidents flowing in dev |
+| K0. Dev environment (1 to 2 weeks) | Dev tenant (section 13.1), Azure subscription, Sentinel workspace, a few test VMs and mailboxes, full section 10 network build in strict tier so both tiers get tested | Defender alerts and Sentinel incidents flowing in dev |
 | K1. Foundation, release 0.1 (1 to 2 weeks) | Repo, CI/CD on self-hosted runners, Bicep, client config schema, responder with enrichment and write-back, quick wins 7.2, 7.3, 7.7, 7.8, 7.11 | Every dev incident gets an enrichment comment and correct tags; break-glass rule pages |
 | K2. Phishing, release 0.2 (2 weeks) | Quick win 7.1 end to end, Teams approval flow | Attack simulation campaign in dev handled correctly in DryRun and Enforce |
 | K3. Identity and device, release 0.3 (2 weeks) | Quick wins 7.4, 7.5, 7.6 and playbooks 6.2 to 6.4 | End-to-end and safety tests pass |
@@ -866,13 +1136,13 @@ Two tracks: building the kit once, then onboarding each client.
 
 | Step | Scope | Exit criteria |
 |---|---|---|
-| C0. Questionnaire and access (week 1) | Section 17 questionnaire, Lighthouse offer accepted, GDAP or accounts for Defender, admin consent for app roles, protected and approver groups, attack disruption exclusions for break-glass, `clients/<name>/` created | Checklist complete |
+| C0. Questionnaire and access (week 1) | Section 18 questionnaire, Lighthouse offer accepted, GDAP or accounts for Defender, admin consent for app roles, protected and approver groups, attack disruption exclusions for break-glass, `clients/<name>/` created | Checklist complete |
 | C1. Deploy in DryRun (week 1 to 2) | Deploy the current release, all quick wins enabled in DryRun | A week of real incidents with correct enrichment and "would have done" audit rows, reviewed with the client |
 | C2. Pilot (week 2 to 3) | `ApprovalOnly` against the pilot group; a short phishing simulation to pilot users | Approvers have used the Teams cards; no guard failures |
 | C3. Full scope (week 3 to 4) | Remove pilot scope; move agreed Auto actions (phishing soft delete on malicious verdict, scan and collect, clean close) to `Enforce` | Client sign-off |
 | C4. Tune (ongoing) | Monthly audit review, move more actions to Auto based on data, upgrade to new kit releases | Agreed quarterly |
 
-## 17. Per-client onboarding questionnaire and checklist
+## 18. Per-client onboarding questionnaire and checklist
 
 The provider-side questions from v0.1 are answered (see Decisions). What's left is per client. These go in `clients/<name>/ONBOARDING.md`.
 
@@ -891,6 +1161,10 @@ The provider-side questions from v0.1 are answered (see Decisions). What's left 
 11. **Change control.** Any CAB approval or notice period for new automation?
 12. **Reporter notifications.** Does the client want users told the outcome of their phishing reports, and is Defender's own feedback email already on?
 13. **Business hours and time zone** for notification rules and the weekly report.
+14. **Network tier.** standard or strict (section 10)? Does the client already run a hub VNet, Azure Firewall or central private DNS we should use instead of our own?
+15. **Address space.** A free /24 for the SOAR VNet that won't clash with the client's networks.
+16. **Workload ID Premium.** Will the client license it so Conditional Access can lock the deploy identity to the runner's egress IP?
+17. **Policy and Defender for Cloud.** Any existing policy assignments or Defender for Cloud plans at subscription level that our resource group inherits or conflicts with?
 
 ### Checklist
 
@@ -903,11 +1177,34 @@ The provider-side questions from v0.1 are answered (see Decisions). What's left 
 - [ ] `SOAR-Protected-Identities` and `SOAR-Approvers` groups created and populated
 - [ ] Break-glass accounts also excluded in Defender XDR attack disruption
 - [ ] Teams service account created, licensed, added to the SOC channel, excluded from automation
-- [ ] Release deployed in DryRun, admin consent granted for app roles
+- [ ] Network tier and address space set in `soar.config.json`
+- [ ] Network, private endpoints, DNS zones and runner deployed; runner registered to the repo with the `<client>` label
+- [ ] Function app, storage, Key Vault and telemetry confirmed unreachable from the internet (test from outside)
+- [ ] Logic App access restriction allows only the `AzureSentinel` (and if needed `AzureConnectors`) service tags
+- [ ] Policy assignments, locks, diagnostic settings and Defender for Cloud plans in place
+- [ ] Conditional Access for workload identities on `gh-deploy-<client>` (if licensed)
+- [ ] Release deployed in DryRun; client admin ran `Grant-AppRoles.ps1` through PIM
 - [ ] Smoke test passed, first audit row seen
 - [ ] DryRun review done, pilot started, full scope signed off
 
-## 18. Items to verify before build
+## 19. Items to verify before build
+
+Network and hardening (section 10):
+
+- Teams "wait for a response" callback and managed connector traffic with Logic App Standard access restrictions: whether the `AzureConnectors` service tag is needed, and which outbound endpoints.
+- SCM access restrictions on Flex Consumption with public access disabled.
+- Flex Consumption deployment with fully locked storage, and whether the service endpoint fallback is needed.
+- Whether requiring a function key in addition to Easy Auth adds value on a private endpoint.
+- Any service tag covering `api.security.microsoft.com`, and the regional Defender API host for Australian tenants.
+- Azure Firewall Basic throughput and feature limits in the client's region.
+- Default outbound access behaviour for new VNets and subnets.
+- Side effects of adding the client's Sentinel workspace and DCE to our AMPLS (AMPLS changes DNS VNet-wide).
+- Defender for App Service coverage of Flex Consumption and Logic App Standard, and current Defender for Cloud prices.
+- Built-in Azure Policy definitions that support deny for Flex Consumption and Logic App Standard settings.
+- Whether one storage account can safely serve both the Function app and the Logic App.
+- Container Apps job as a cheaper ephemeral runner.
+- Private endpoint and NAT gateway prices in Australia East.
+
 
 Threat intel and data:
 
