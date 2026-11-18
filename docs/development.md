@@ -136,7 +136,6 @@ All settings are app settings with `__` as the separator. Client values come fro
 | `Soar__Clients__AuditEndpoint`, `AuditRuleId` | none | DCE and DCR for `SoarAudit_CL`. Unset: in memory, with a warning. |
 | `Soar__Clients__StateTableEndpoint` | none | Idempotency table. Unset: in memory, with a warning. |
 | `Soar__Clients__ApprovalWorkflowUrl` | none | Approval workflow trigger URL. Has a SAS signature: use a Key Vault reference. |
-| `Soar__Clients__ResponderBaseUrl` | none | Base URL for the approval callback |
 | `Soar__Clients__DefenderBaseUrl` | `https://api.security.microsoft.com/api/` | Regional host if the tenant needs one |
 | `Soar__Clients__PostCardWorkflowUrl` | none | Post-card workflow trigger URL (notify and report cards, email). SAS: Key Vault reference only. |
 | `Soar__QuickWins__<key>` | `true` | Quick-win toggles: phishing, enrichmentComment, severityNotify, deviceMalware, riskySignIn, inboxRules, breakGlassPage, privilegedRoleOutsidePim, riskyOAuthConsent, noiseReduction, weeklyReport |
@@ -145,7 +144,7 @@ All settings are app settings with `__` as the separator. Client values come fro
 | `Soar__NoiseReduction__DuplicateWindow` / `DefaultDryRunPeriod` | 1 day / 14 days | 7.10 |
 | `Soar__Phishing__CopySearchWindow`, `MaxCopies`, `ForcePasswordChangeWithoutRiskPolicy`, `CloseClean` | 7 days, ..., `false`, ... | 7.1. The password change is off by default; it needs `User-PasswordProfile.ReadWrite.All`. |
 | `Soar__Enrichment__SignInTable`, `SignInLookback`, `RelatedIncidentLookback`, `MaxEntities` | `EntraIdSignInEvents`, ... | 7.2 |
-| `Soar__Licences__*` | see schema | Licence flags switch quick wins and enrichment fields |
+| `Soar__Licences__*` | see schema | `EntraIdP2` gates confirm compromised and user risk; `DefenderForOffice365Plan` 2 gates click follow-up; `DefenderForEndpointPlan` 0 skips device actions and enrichment. `DefenderForCloudApps` and `WorkloadIdPremium` are reserved. |
 | `Soar__Report__Schedule` | `0 0 22 * * 0` | Weekly report NCRONTAB, **UTC** (Flex Consumption has no `WEBSITE_TIME_ZONE`). Must exist or the host won't start; Bicep always sets it. |
 | `Soar__Report__EmailTo__n` | none | Also email the weekly report |
 | `Soar__Clients__Offline` | `false` | Stand-in clients. Development only. |

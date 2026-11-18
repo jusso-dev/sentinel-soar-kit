@@ -3,6 +3,8 @@ using Microsoft.Extensions.Options;
 using Soar.Core.Abstractions;
 using Soar.Core.Actions;
 using Soar.Core.Approvals;
+using Soar.Core.Audit;
+using Soar.Core.State;
 using Soar.Core.Cards;
 using Soar.Core.Decisions;
 using Soar.Core.Enrichment;
@@ -23,6 +25,9 @@ public sealed class WorkflowServices(
     IIncidentWriter incidents,
     IApprovalRequester approvals,
     IOptionsMonitor<SoarOptions> options,
+    IAuditSink audit,
+    TimeProvider time,
+    BuildInfo build,
     ILogger<WorkflowServices> logger)
 {
     /// <summary>Enriches (threat intel, users, devices, sign-ins, related incidents, playbook data), then plans.</summary>
@@ -65,6 +70,7 @@ public sealed class WorkflowServices(
     {
         ArgumentNullException.ThrowIfNull(input);
         var armId = input.Workflow.Incident.IncidentArmId;
+        await AuditNotRunAsync(input, ct).ConfigureAwait(false);
         var comment = IncidentCommentBuilder.Build(input.Workflow.Incident, input.Plan, input.Mode, input.Outcomes, input.Workflow.CorrelationId);
         await incidents.AddCommentAsync(armId, comment, ct).ConfigureAwait(false);
 
@@ -79,6 +85,40 @@ public sealed class WorkflowServices(
             {
                 // The comment already carries the outcome; a lost label isn't worth failing the run over.
                 logger.LogWarning(ex, "Adding labels failed for {Incident}", armId);
+            }
+        }
+    }
+
+    /// <summary>
+    /// One audit row per step the approval stopped (timed out, denied, refused), so SoarAudit_CL and the weekly
+    /// report see them. Steps that ran wrote their own row.
+    /// </summary>
+    private async Task AuditNotRunAsync(WriteBackInput input, CancellationToken ct)
+    {
+        foreach (var o in input.Outcomes.Where(o => o.NotRun))
+        {
+            var record = new AuditRecord(
+                TimeGenerated: time.GetUtcNow(),
+                IncidentId: input.Workflow.Incident.IncidentArmId,
+                Playbook: input.Workflow.Playbook,
+                Action: o.Step.ActionName,
+                Target: o.Step.TargetId,
+                Mode: input.Mode.ToString(),
+                Decision: $"skip:{o.Result.ErrorCode}",
+                ApprovedBy: o.ApprovedBy,
+                Result: o.Result.Status.ToString(),
+                ErrorCode: o.Result.ErrorCode,
+                CorrelationId: input.Workflow.CorrelationId,
+                IdempotencyKey: IdempotencyKey.Compute(input.Workflow.Incident.IncidentArmId, o.Step.ActionName, o.Step.TargetId),
+                DurationMs: 0,
+                GitSha: build.GitSha);
+            try
+            {
+                await audit.WriteAsync(record, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogError(ex, "Audit write failed for {Action} on {Target} ({CorrelationId})", o.Step.ActionName, o.Step.TargetId, input.Workflow.CorrelationId);
             }
         }
     }

@@ -87,22 +87,4 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
     internal static bool IsPremiumLicenceRequired(ApiException ex) =>
         ex.StatusCode == System.Net.HttpStatusCode.BadRequest
         && ex.Message.Contains("\"AadPremiumLicenseRequired\"", StringComparison.Ordinal);
-
-    // nextLink is absolute; HttpClient accepts it as long as it stays on the Graph host.
-    private string? NextLink(JsonNode? page)
-    {
-        var link = (string?)page?["@odata.nextLink"];
-        if (link is null)
-        {
-            return null;
-        }
-
-        var uri = new Uri(link);
-        if (Http.BaseAddress is null || !string.Equals(uri.Host, Http.BaseAddress.Host, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new ApiException("Graph nextLink points at an unexpected host.");
-        }
-
-        return Http.BaseAddress.MakeRelativeUri(uri).ToString();
-    }
 }

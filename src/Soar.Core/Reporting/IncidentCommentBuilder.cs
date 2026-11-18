@@ -7,7 +7,9 @@ using Soar.Core.Model;
 namespace Soar.Core.Reporting;
 
 /// <summary>Outcome of one planned step, for write-back.</summary>
-public sealed record StepOutcome(PlannedStep Step, ActionResult Result, string? ApprovedBy = null);
+/// <param name="NotRun">True when the workflow decided the outcome without running the action (approval timed
+/// out, denied or refused), so the action wrote no audit row and the write-back must.</param>
+public sealed record StepOutcome(PlannedStep Step, ActionResult Result, string? ApprovedBy = null, bool NotRun = false);
 
 /// <summary>
 /// Builds the single incident comment (HTML, which Sentinel renders) and the tags written at the end of

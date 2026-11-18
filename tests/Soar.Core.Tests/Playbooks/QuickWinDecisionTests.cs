@@ -202,6 +202,25 @@ public class NotifyDecisionTests
     }
 
     [Fact]
+    public void Incidents_in_a_burst_do_not_both_count_as_duplicates()
+    {
+        // The related incident was created after this one, so this one is the original and still gets its card.
+        var created = MondayMorningUtc - TimeSpan.FromMinutes(10);
+        var plan = Plan("identity-high", enrichment: Related(TimeSpan.FromMinutes(5)), change: i => i with { CreatedTime = created });
+        Assert.Equal("Severity", Kind(plan));
+        Assert.DoesNotContain(IncidentLabels.Duplicate, plan.Labels);
+    }
+
+    [Fact]
+    public void Priority_label_in_another_case_is_never_closed_as_noise()
+    {
+        Nessus();
+        var plan = Plan("known-benign", change: i => i with { Labels = ["SOAR-BreakGlass"] });
+        Assert.DoesNotContain(plan.Steps, s => s.ActionName == ActionNames.CloseIncident);
+        Assert.Equal("BreakGlass", Kind(plan));
+    }
+
+    [Fact]
     public void Same_title_without_a_shared_entity_is_not_a_duplicate() =>
         Assert.Equal("Severity", Kind(Plan("identity-high", enrichment: Related(TimeSpan.FromHours(1), shared: []))));
 }
@@ -237,6 +256,15 @@ public class QuickWinToggleTests
     }
 
     [Fact]
+    public void No_defender_for_endpoint_skips_device_actions()
+    {
+        _kit.Config.Licences.DefenderForEndpointPlan = 0;
+        var plan = _kit.Decisions.Plan(Fixtures.Incident("device-malware"), PlaybookTypes.RespondDevice);
+        Assert.DoesNotContain(plan.Steps, s => s.TargetKind == TargetKind.Device);
+        Assert.Contains(plan.Notes, n => n.Contains("needs Defender for Endpoint", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void No_entra_p2_skips_confirm_compromised()
     {
         _kit.Config.Licences.EntraIdP2 = false;
@@ -252,10 +280,14 @@ public class PhishingDecisionTests
     private static readonly EmailAuthResult Pass = new("pass", "pass", "pass", "pass");
     private static readonly EmailAuthResult Fail = new("fail", "pass", "fail", "fail");
 
-    private Soar.Core.Decisions.ResponsePlan Plan(string fixture, EmailEnrichment email, IReadOnlyList<string>? tiSenders = null) =>
+    private Soar.Core.Decisions.ResponsePlan Plan(string fixture, EmailEnrichment email, IReadOnlyList<string>? tiSenders = null, bool tiRan = true) =>
         _kit.Decisions.Plan(Fixtures.Incident(fixture) with
         {
-            Enrichment = new IncidentEnrichment { EnrichedAt = DateTimeOffset.UnixEpoch, Email = email, ThreatIntelMatches = tiSenders ?? [] },
+            Enrichment = new IncidentEnrichment
+            {
+                EnrichedAt = DateTimeOffset.UnixEpoch, Email = email, ThreatIntelMatches = tiSenders ?? [],
+                Sources = tiRan ? ["threat intel", "email"] : ["email"],
+            },
         }, PlaybookTypes.RespondEmail);
 
     private static EmailCopy Copy(string id, string recipient, EmailAuthResult auth, bool near = false, params string[] threats) =>
@@ -278,6 +310,28 @@ public class PhishingDecisionTests
         var plan = Plan("phish-user-reported", new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true });
         Assert.Empty(plan.Steps);
         Assert.Contains(IncidentLabels.Clean, plan.Labels);
+    }
+
+    [Fact]
+    public void Not_clean_when_threat_intel_did_not_run()
+    {
+        var plan = Plan("phish-user-reported", new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true }, tiRan: false);
+
+        Assert.DoesNotContain(plan.Steps, s => s.ActionName == ActionNames.CloseIncident);
+        Assert.DoesNotContain(IncidentLabels.Clean, plan.Labels);
+        Assert.Contains(plan.Notes, n => n.Contains("Threat intel lookup didn't run", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Truncated_copy_search_needs_approval_even_under_the_cap()
+    {
+        var plan = Plan("phish-malicious", new EmailEnrichment
+        {
+            Copies = [Copy("73ca4154-58d8-43d0-a890-08dc18c52e6d", "a@contoso.com", Fail)],
+            ClicksChecked = true,
+            CopiesTruncated = true,
+        });
+        Assert.All(plan.Steps.Where(s => s.ActionName == ActionNames.SoftDeleteEmail), s => Assert.Equal(ActionMode.RequiresApproval, s.Mode));
     }
 
     [Theory]

@@ -31,14 +31,22 @@ public sealed class GraphOAuthGrantClient(HttpClient http) : JsonApiClient(http,
     public async Task<IReadOnlyList<OAuthGrant>> ListGrantsForClientAsync(string clientServicePrincipalId, CancellationToken ct)
     {
         var filter = Uri.EscapeDataString($"clientId eq {ODataString(clientServicePrincipalId)}");
-        var node = await GetAsync($"oauth2PermissionGrants?$filter={filter}", ct).ConfigureAwait(false);
-        return [.. (node?["value"]?.AsArray() ?? []).OfType<JsonObject>().Select(g => new OAuthGrant(
-            (string?)g["id"] ?? "",
-            (string?)g["clientId"] ?? "",
-            (string?)g["consentType"] ?? "",
-            (string?)g["principalId"],
-            (string?)g["resourceId"] ?? "",
-            (string?)g["scope"] ?? "")).Where(g => g.Id.Length > 0)];
+        var grants = new List<OAuthGrant>();
+        // Consent phishing apps can hold one grant per user, so follow every page.
+        for (string? next = $"oauth2PermissionGrants?$filter={filter}"; next is not null;)
+        {
+            var page = await GetAsync(next, ct).ConfigureAwait(false);
+            grants.AddRange((page?["value"]?.AsArray() ?? []).OfType<JsonObject>().Select(g => new OAuthGrant(
+                (string?)g["id"] ?? "",
+                (string?)g["clientId"] ?? "",
+                (string?)g["consentType"] ?? "",
+                (string?)g["principalId"],
+                (string?)g["resourceId"] ?? "",
+                (string?)g["scope"] ?? "")).Where(g => g.Id.Length > 0));
+            next = NextLink(page);
+        }
+
+        return grants;
     }
 
     public async Task DeleteGrantAsync(string grantId, CancellationToken ct)

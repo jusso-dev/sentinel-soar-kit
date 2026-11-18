@@ -281,10 +281,12 @@
           "type": "boolean"
         },
         "defenderForCloudApps": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Reserved: not read by the responder yet."
         },
         "workloadIdPremium": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Reserved: not read by the responder yet."
         }
       }
     },

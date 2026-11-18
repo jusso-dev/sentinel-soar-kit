@@ -76,7 +76,18 @@ public abstract class ResponseActionBase : IResponseAction
         var options = Options;
         var key = IdempotencyKey.Compute(request.IncidentArmId, Name, IdempotencyTarget(request));
 
-        var (decision, result) = await RunPipelineAsync(request, options, key, ct).ConfigureAwait(false);
+        string decision;
+        ActionResult result;
+        try
+        {
+            (decision, result) = await RunPipelineAsync(request, options, key, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A guard or lookup threw outside the action itself. Record it rather than lose the audit row.
+            Logger.LogError(ex, "{Action} pipeline failed on {Target}", Name, request.TargetId);
+            (decision, result) = ("error", ActionResult.Failed($"{Name} failed before running: {ex.Message}", ex.GetType().Name));
+        }
 
         await WriteAuditAsync(request.IncidentArmId, request.Playbook, Name, request.TargetId, options.Mode, decision,
             request.ApprovedBy, result, request.CorrelationId, key, started, ct).ConfigureAwait(false);
@@ -97,7 +108,18 @@ public abstract class ResponseActionBase : IResponseAction
             return ("disabled", ActionResult.Disabled($"Action {Name} is switched off."));
         }
 
-        var previous = await _services.Idempotency.GetAsync(key, ct).ConfigureAwait(false);
+        ActionResult? previous;
+        try
+        {
+            previous = await _services.Idempotency.GetAsync(key, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Without the record we can't tell whether this already ran, so don't run it again blind.
+            Logger.LogError(ex, "Idempotency lookup failed for {Action} on {Target}", Name, request.TargetId);
+            return ("error", ActionResult.Failed($"{Name} not run: the idempotency check failed ({ex.GetType().Name}).", "idempotency-error"));
+        }
+
         if (previous is not null)
         {
             return ("duplicate", previous with
@@ -135,12 +157,24 @@ public abstract class ResponseActionBase : IResponseAction
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Logger.LogError(ex, "{Action} failed on {Target}", Name, request.TargetId);
-            result = ActionResult.Failed($"{Name} failed: {ex.Message}", ex.GetType().Name);
+            // A client-side timeout doesn't mean the API did nothing: the request may have been processed.
+            var hint = ex.GetType().Name.Contains("Timeout", StringComparison.Ordinal)
+                ? " The request timed out and may still have been processed; check before retrying."
+                : "";
+            result = ActionResult.Failed($"{Name} failed: {ex.Message}{hint}", ex.GetType().Name);
         }
 
         if (result.Status == ActionStatus.Succeeded)
         {
-            await _services.Idempotency.SetAsync(key, result, ct).ConfigureAwait(false);
+            try
+            {
+                await _services.Idempotency.SetAsync(key, result, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The action has happened; losing the record only risks a harmless repeat, so keep the result.
+                Logger.LogError(ex, "Idempotency write failed for {Action} on {Target}", Name, request.TargetId);
+            }
         }
 
         return ("execute", result);

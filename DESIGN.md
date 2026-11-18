@@ -741,7 +741,7 @@ New VNets increasingly have no default outbound internet access, so the NAT gate
 
 With public access off, a runner on the internet can't deploy. Each client gets its own runner inside that client's SOAR VNet (`snet-runner`):
 
-- A small Linux VM or a Container Apps job registered to this repo as a self-hosted runner, with labels `self-hosted` and `<client>`. Jobs target it with `runs-on: [self-hosted, <client>]`, so a job for one client can only run on that client's runner, inside that client's network.
+- A small Linux VM or a Container Apps job registered to this repo as a self-hosted runner with `--no-default-labels` and only the labels `soar-deploy` and `<client>`. Jobs target it with `runs-on: [soar-deploy, <client>]`, so a job for one client can only run on that client's runner, inside that client's network, and no CI job (which never asks for those labels) can land on it.
 - The runner VM has no public IP, egresses through the same NAT gateway or firewall (add `github.com`, `*.actions.githubusercontent.com` and the GitHub release asset hosts to the strict allowlist), and is reached for maintenance with Azure Bastion on demand or Run Command, never SSH from the internet.
 - The runner signs in with the client's `gh-deploy-<client>` identity through GitHub OIDC. It holds no credentials at rest.
 - Not chosen: temporarily enabling public access during deployment. It's simpler but opens exactly the window this section exists to close.
@@ -832,9 +832,12 @@ src/
     Reporting/                    Incident comment and tags (5.6)
     State/, Audit/                Idempotency and audit abstractions
     Model/, Options/
-    Enrichment/                   planned: user, device and sign-in enrichment (5.4, 7.2)
-  Soar.Clients/                   Graph, Defender, Sentinel ARM, TI KQL, Logs Ingestion, Table Storage, approval workflow
-                                  planned: Teams adaptive card builder
+    Enrichment/                   Threat intel, users, sign-ins, devices, related incidents, email copies and clicks,
+                                  inbox rules, OAuth grants, protected identities (5.4, 7.x)
+    Cards/                        Adaptive Cards for approval, notify and the weekly report (untrusted text in TextRuns)
+    Queries/, Reports/            KQL builders and the weekly report (7.11)
+    Actions/{Users,Devices,Indicators,Email,Mailbox,Apps,Incidents}/
+  Soar.Clients/                   Graph, Defender, Sentinel ARM, TI KQL, Logs Ingestion, Table Storage, approval and post-card workflows
   Soar.Responder/                 Function app
     Triggers/IncidentHttpTrigger.cs
     Triggers/ApprovalCallbackTrigger.cs
@@ -916,16 +919,16 @@ As built, two steps moved: the fan-out cap is applied by the decision engine whe
 
 ### 11.6 Build status, decisions and deviations (v0.6)
 
-**Built and tested locally:** everything in sections 5 to 9 and 10 to 13, as listed in the README. That covers the responder (13 actions, guards, decision engine for all seven playbook types, enrichment, cards, weekly report), `infra/` (both network tiers, every module in section 12, Logic App workflows, automation and analytics rules, Lighthouse), `scripts/` (section 12 list plus `ConvertTo-AppSettings.ps1`, `New-ResponderAppRegistration.ps1` and a shared permission map), and `ci.yml`, `release.yml` and `deploy-client.yml`. Checks: 502 .NET tests, 133 Pester tests, zero build, Bicep, PSScriptAnalyzer or actionlint warnings, and a local Functions host run through every playbook including the approval round trip.
+**Built and tested locally:** everything in sections 5 to 9 and 10 to 13, as listed in the README. That covers the responder (13 actions, guards, decision engine for all seven playbook types, enrichment, cards, weekly report), `infra/` (both network tiers, every module in section 12, Logic App workflows, automation and analytics rules, Lighthouse), `scripts/` (section 12 list plus `ConvertTo-AppSettings.ps1`, `New-ResponderAppRegistration.ps1` and a shared permission map), and `ci.yml`, `release.yml` and `deploy-client.yml`. Checks: 536 .NET tests, 133 Pester tests, zero build, Bicep, PSScriptAnalyzer or actionlint warnings, and a local Functions host run through every playbook including the approval round trip.
 
-**Not built:** an operator trigger for rollback (each action has `RollbackAsync`, but nothing calls it yet); the optional later phases (PowerShell sender block, C# Teams bot, MFA fatigue template). **Not done:** any deployment. Section 19 lists what the dev tenant has to confirm.
+**Not built:** an operator trigger for rollback (each action has `RollbackAsync`, but nothing calls it yet); the connector and Logic App connection health section of the weekly report (7.11); the optional later phases (PowerShell sender block, C# Teams bot, MFA fatigue template). **Done:** a dev-tenant deployment without Defender licences, tested with Sentinel-made incidents (`docs/dev-testing.md`). Section 19 lists what still needs a tenant with Defender.
 
 **Decisions the code made.** These need Justin's confirmation; each is one place in `DecisionEngine` or `ModePolicy` to change.
 
 | # | Topic | What the code does | Why |
 |---|---|---|---|
 | C1 | Revoke sessions mode | **Auto** on every identity incident. | Section 6.2 says Auto; quick win 7.5 says approval. The two disagree. 6.2 is the more specific playbook, and revoking is low impact. Switch to approval per client with `ApprovalOnly`, or change one line. |
-| C2 | Confirm compromised | **Auto for High severity, approval otherwise.** | 6.2 says auto "when risk is High". The trigger payload has incident severity, not user risk level, so severity stands in until user-risk enrichment (5.4) is built. |
+| C2 | Confirm compromised | **Auto for High severity, approval otherwise.** | 6.2 says auto "when risk is High". User risk is now enriched (5.4) and shown on the card and comment, but it needs Entra ID P2 and can be missing or stale, so severity still decides. Switching the decision to risk level is a one-line change in `DecisionEngine.PlanUser` once a client confirms risk data is reliable. |
 | C3 | Disable account | Planned **only for High** incidents, always approval. | 7.5: "Disable account as an extra approval option for High". |
 | C4 | `ApprovalOnly` mode | Every step, including Auto ones, goes on one card. | 9.3 wording. One card per incident keeps Teams quiet. |
 | C5 | `Off` mode | No actions, no cards and **no incident comment**. | Off is the strongest kill switch. DryRun still comments. |
@@ -1080,9 +1083,9 @@ Sentinel runs in an Azure subscription, so any of these also needs an Azure subs
 
 ### 13.2 GitHub Actions
 
-The repo is private, and all jobs use self-hosted runners registered to this repo: `runs-on: [self-hosted]`. Build and release jobs use a general runner; client deployments use that client's own runner inside its VNet, `runs-on: [self-hosted, <client>]` (section 10.7). The runners are confirmed able to deploy to Azure (decision D4). GitHub-hosted runners are not used.
+The repo is private, and all jobs use self-hosted runners registered to this repo. Build and release jobs use a dedicated CI runner with the label `soar-ci`; client deployments use that client's own runner inside its VNet, `runs-on: [soar-deploy, <client>]` (section 10.7). Client runners carry no default labels, so `self-hosted` never matches one. The runners are confirmed able to deploy to Azure (decision D4). GitHub-hosted runners are not used.
 
-*As built (v0.5):* `ci.yml` exists and needs no Azure access. Its `runs-on` comes from the repository variable `CI_RUNNER` and falls back to `ubuntu-latest` until the general self-hosted runner is registered. Set `CI_RUNNER=self-hosted` to follow this section. `release.yml` and `deploy-client.yml` aren't built.
+*As built (v0.5):* `ci.yml` exists and needs no Azure access. Its `runs-on` comes from the repository variable `CI_RUNNER` and falls back to `ubuntu-latest` until the general self-hosted runner is registered. Set `CI_RUNNER=soar-ci` (the dedicated CI runner's label) to follow this section. Never set it to `self-hosted` or a client runner's label: CI runs pull request code. `release.yml` and `deploy-client.yml` aren't built.
 
 **`ci.yml`** (pull requests):
 

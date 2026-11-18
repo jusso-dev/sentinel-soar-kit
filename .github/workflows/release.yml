@@ -7,6 +7,8 @@ name: release
 #   3. If vars.DEV_ENABLED is 'true', deploy to dev with the same reusable deploy workflow and run its smoke test.
 #   4. Publish a GitHub release with those assets. Skipped if the dev deploy ran and failed.
 # Clients deploy a release with deploy-client.yml, never main.
+# package and publish run on CI_RUNNER, the dedicated CI runner (soar-ci, DESIGN.md 13.2), never self-hosted or a
+# client runner.
 
 on:
   push:
@@ -33,7 +35,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -53,7 +55,7 @@ jobs:
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
           echo "DIST=$RUNNER_TEMP/dist" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           global-json-file: global.json
 
@@ -75,7 +77,7 @@ jobs:
         run: |
           set -euo pipefail
           [ -f infra/main.bicep ] || { echo "::error::infra/main.bicep not found; can't release without infrastructure."; exit 1; }
-          az bicep install
+          az bicep install --version v0.45.15
           az bicep build --file infra/main.bicep --outfile "$DIST/main.json"
 
       - name: Package Logic App workflows
@@ -109,7 +111,7 @@ jobs:
           if command -v sha256sum >/dev/null; then sha256sum "${files[@]}" > SHA256SUMS; else shasum -a 256 "${files[@]}" > SHA256SUMS; fi
           cat SHA256SUMS
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-assets
           path: ${{ env.DIST }}
@@ -143,7 +145,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-assets
           path: ${{ runner.temp }}/dist

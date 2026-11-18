@@ -10,7 +10,7 @@ public sealed class DurableOrchestrationGateway(DurableTaskClient client) : IOrc
     public async Task<bool> StartIfNewAsync(string instanceId, WorkflowInput input, CancellationToken ct)
     {
         var existing = await client.GetInstanceAsync(instanceId, ct).ConfigureAwait(false);
-        if (existing is not null)
+        if (existing is not null && !CanRestart(existing.RuntimeStatus))
         {
             return false;
         }
@@ -27,6 +27,14 @@ public sealed class DurableOrchestrationGateway(DurableTaskClient client) : IOrc
             return false;
         }
     }
+
+    /// <summary>
+    /// A failed or terminated run can be started again (same instance ID) by a re-trigger, so one transient
+    /// failure doesn't block the incident for good. Idempotency keys stop finished actions running twice.
+    /// Completed runs stay done: re-running them would only repeat the comment.
+    /// </summary>
+    internal static bool CanRestart(OrchestrationRuntimeStatus status) =>
+        status is OrchestrationRuntimeStatus.Failed or OrchestrationRuntimeStatus.Terminated;
 
     public async Task<bool> IsRunningAsync(string instanceId, CancellationToken ct)
     {

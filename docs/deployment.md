@@ -8,7 +8,7 @@ How one client goes from nothing to a running kit. Follows DESIGN.md sections 13
 |---|---|---|
 | Client admin, through PIM | Their workstation | One-off scripts that need Entra or subscription admin rights |
 | `gh-deploy-<client>` | The client's self-hosted runner inside the SOAR VNet | Every deployment (`deploy-client.yml`) |
-| CI | `vars.CI_RUNNER`, default `ubuntu-latest` | Build, tests, lint. No Azure access. |
+| CI | `vars.CI_RUNNER`: the dedicated CI runner's label (`soar-ci`), default `ubuntu-latest`. Never `self-hosted` or a client label. | Build, tests, lint. No Azure access. |
 | Release | Same as CI, plus the `dev` runner when `DEV_ENABLED=true` | Builds release assets |
 
 No AWS CodeBuild or CodePipeline, anywhere.
@@ -36,6 +36,8 @@ az deployment sub create -l australiaeast -f infra/onboarding/secretWriterRole.b
 
 Also by hand (DESIGN.md 18 checklist): the Lighthouse offer (`infra/lighthouse/delegation.bicep`), the `gh-deploy-<client>` app registration with a GitHub OIDC federated credential, the resource group, the Teams service account, attack disruption exclusions for break-glass accounts, and GitHub environments `<client>-pilot` and `<client>-prod`, each with variables `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID` and `RESOURCE_GROUP` and required reviewers. No secrets.
 
+Give each environment a deployment branch rule that allows `main` only (Settings > Environments > Deployment branches and tags; the `dev` environment also needs the `v*.*.*` tag pattern for `release.yml`). `deploy-client.yml` takes `infra/`, `scripts/`, `schemas/` and `tests/fixtures/` from the release tag, but `clients/` and the workflow file itself come from the dispatched ref, so without the rule anyone who can push a branch could deploy their own client config or pipeline changes.
+
 ## 2. Client folder
 
 ```sh
@@ -60,7 +62,7 @@ az deployment group create -g rg-soar-prod -f infra/main.bicep \
   -p deployRunner=true runnerRegistrationToken=<token from GitHub> deployAutomationRules=false
 ```
 
-After that, every deployment runs on the runner with `runs-on: [self-hosted, <client>]`.
+The runner registers with `--no-default-labels` and the labels `soar-deploy,<client>`, so it never picks up CI jobs. After that, every deployment runs on it with `runs-on: [soar-deploy, <client>]`. A runner registered before this change still has `self-hosted` and no `soar-deploy`: re-register it through Run Command with the same `config.sh` options.
 
 ## 4. Deploy (`deploy-client.yml`)
 
@@ -69,14 +71,16 @@ Manual dispatch with `client`, `environment` and `version`. The job:
 1. Validates the config, downloads the release assets and checks their SHA256 sums.
 2. Signs in with GitHub OIDC.
 3. Flattens `soar.config.json` into `Soar__*` app settings (`scripts/ConvertTo-AppSettings.ps1`, which refuses anything that looks like a secret).
-4. **Pass 1:** deploys `main.json` with the compiled bicepparam, `soarAppSettings`, `gitSha` and `deployAutomationRules=false`.
-5. Zip-deploys the Function app and the Logic App workflows.
-6. **Pass 2:** the same deployment with `deployAutomationRules=true`. Sentinel checks that a rule's playbook exists, so rules go on only after the workflows are loaded.
-7. Reads the `approval` and `post-card` workflow callback URLs and writes them to Key Vault (`approval-workflow-url`, `post-card-workflow-url`), masked, then restarts the Function app. This must come after every Bicep pass, because each pass resets those secrets to a placeholder.
+4. **Pass 1:** deploys `main.json` with the compiled bicepparam, `soarAppSettings`, `gitSha` and `deployAutomationRules=false`. `seedWorkflowUrlSecrets` is `true` only when the Logic App has no `approval` workflow yet (a new environment), so a redeploy doesn't reset the real callback URLs to the placeholder. On a brand-new Logic App, pass 1 can fail with `ResourceNotFound` reading the app's system identity; the job retries once after 60 seconds.
+5. Publishes the Function package with the Flex Consumption publish API (`/api/publish?type=zip` on the SCM host) and zip-deploys the Logic App workflows.
+6. **Pass 2:** the same deployment with `deployAutomationRules=true` (and `seedWorkflowUrlSecrets=false`). Sentinel checks that a rule's playbook exists, so rules go on only after the workflows are loaded. The job warns if the `teams` or `office365` connection isn't authorised yet (see below).
+7. Reads the `approval` and `post-card` workflow callback URLs and writes them to Key Vault (`approval-workflow-url`, `post-card-workflow-url`), masked. Then it refreshes the Function app's Key Vault references (`config/configreferences/appsettings/refresh`), restarts the app and fails unless both references report `Resolved`. A restart alone left the reference on the old value in the dev tenant.
 8. Runs `Test-AppRoles.ps1` and fails on drift.
 9. Smoke test: posts a fixture to `/api/incidents/notify` from inside the VNet. It only runs while the client is in `DryRun` or `Off`.
 
 `az deployment group create` can't take a `.bicepparam` together with `main.json`, so the job compiles the bicepparam to JSON first (`az bicep build-params`) and adds the overrides after it.
+
+**Teams and Office 365 authorisation and the first deployment.** The `teams` and `office365` API connections are created unauthorised, and only a person can authorise them (section 5, after the first deployment). Pass 2 turns the automation rules on in the same run, so between the end of the first deployment and that authorisation, incidents still get enrichment, tags and audit rows but **no Teams cards, approval cards or emails**: the post-card and approval runs fail and the Logic App run-failure alert fires. The pipeline can't authorise the connections, so it warns instead. A new client is in `DryRun`, so nothing is missed that would have acted, but authorise the connections straight after the first deployment, before anyone relies on the cards.
 
 ## 5. Grant API permissions (client admin, through PIM)
 
@@ -92,7 +96,7 @@ Once the first deployment has created the identities:
 
 It grants only what the enabled quick wins need (`scripts/SoarPermissionMap.psd1`), plus `Responder.Invoke` for the Logic App identity. It never removes roles. `-DeployPrincipalId` gives the deploy identity Graph `Application.Read.All` so the pipeline's drift check can run. `-DeploySmokeTest` also gives it `Responder.Invoke` for the smoke test; its app ID then has to be in `callers.allowedAppIds`.
 
-Then authorise the `teams` and `office365` API connections once, in the portal, as the Teams service account.
+Then authorise the `teams` and `office365` API connections once, in the portal, as the Teams service account (API connection > Edit API connection > Authorize). Do it straight after the first deployment: the automation rules are already on, and until then no cards or emails go out (see section 4). Re-run `deploy-client.yml`, or check each connection's status shows `Connected`, to confirm.
 
 ### Permission map
 
@@ -125,7 +129,7 @@ From the build (details in DESIGN.md 19):
 
 - Teams connector "Post adaptive card and wait for a response": the response shape (`responder.userPrincipalName`, `submitActionId`, `data.*`), whether the timeout accepts an expression, and the post-card path.
 - Whether the Logic App needs the `AzureConnectors` service tag (`allowAzureConnectorsTag`).
-- Flex Consumption: Easy Auth with public access off, Durable on identity-based storage, `config-zip` over the private endpoint, and `FunctionAppLogs` for the zero-invocations alert.
+- Flex Consumption: Easy Auth with public access off, Durable on identity-based storage, the publish API over the private endpoint, and `FunctionAppLogs` for the zero-invocations alert.
 - Logic App Standard on private storage (content share settings).
 - Built-in Azure Policy IDs, and the automation rule product-name values.
 - `listCallbackUrl` through `hostruntime` at api-version 2024-04-01.

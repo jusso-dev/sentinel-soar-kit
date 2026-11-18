@@ -59,5 +59,9 @@ param alertEmailAddresses = []
 // Second pass only, after the workflows are zip deployed (see main.bicep header).
 param deployAutomationRules = true
 
+// Placeholder workflow URL secrets for a new environment. The deploy job overrides this with false once the
+// workflows exist, so a redeploy keeps the real URLs.
+param seedWorkflowUrlSecrets = true
+
 // REPLACE: output of infra/onboarding/secretWriterRole.bicep (set-only Key Vault role for the deploy identity).
 param deployVaultWriterRoleId = ''

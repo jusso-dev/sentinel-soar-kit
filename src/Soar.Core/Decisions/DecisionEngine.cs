@@ -137,6 +137,12 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
             return [];
         }
 
+        if (ctx.Config.Licences.DefenderForEndpointPlan < 1)
+        {
+            ctx.Notes.Add("Device actions skipped: needs Defender for Endpoint.");
+            return PlanIndicators(ctx, onlyFileHashes: true);
+        }
+
         var steps = new List<PlannedStep>();
         foreach (var host in incident.Hosts)
         {
@@ -208,6 +214,12 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         var authPassed = reportedCopies.Count > 0 && reportedCopies.All(c => c.Authentication.Passed);
         var flaggedClicks = email?.Clicks.Where(c => c.Threats.Count > 0 || malicious).ToList() ?? [];
         var clicksKnownClean = email is { ClicksChecked: true } && flaggedClicks.Count == 0;
+        // "Clean" must be evidence, not missing data (C19): no TI match only counts if the lookup ran.
+        var tiChecked = incident.Enrichment?.Sources.Contains("threat intel") == true;
+        if (!tiChecked)
+        {
+            ctx.Notes.Add("Threat intel lookup didn't run, so the report can't be called clean.");
+        }
 
         if (email is null)
         {
@@ -215,7 +227,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         }
 
         // Clean: no malicious verdict, no TI match, authentication passed, no flagged clicks.
-        if (!malicious && !tiMatch && authPassed && clicksKnownClean)
+        if (!malicious && !tiMatch && tiChecked && authPassed && clicksKnownClean)
         {
             ctx.Labels.Add(IncidentLabels.Clean);
             ctx.Notes.Add("Clean: no malicious Defender verdict, no threat intel match, authentication passed, no flagged clicks.");
@@ -232,10 +244,12 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
             .GroupBy(x => x.NetworkMessageId, StringComparer.OrdinalIgnoreCase)
             .ToList();
         var totalRecipients = byMessage.Sum(g => g.Select(x => x.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Count());
-        var overCap = totalRecipients > ctx.Config.Phishing.MaxCopies;
+        var overCap = totalRecipients > ctx.Config.Phishing.MaxCopies || email is { CopiesTruncated: true };
         if (overCap)
         {
-            ctx.Notes.Add($"{totalRecipients} mailboxes is over the cap of {ctx.Config.Phishing.MaxCopies}, so the soft delete needs approval.");
+            ctx.Notes.Add(email is { CopiesTruncated: true }
+                ? $"More than {ctx.Config.Phishing.MaxCopies} copies, so the soft delete needs approval."
+                : $"{totalRecipients} mailboxes is over the cap of {ctx.Config.Phishing.MaxCopies}, so the soft delete needs approval.");
         }
 
         foreach (var group in byMessage)
@@ -382,7 +396,8 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         var incident = ctx.Incident;
         var config = ctx.Config;
         var steps = new List<PlannedStep>();
-        var priorityLabel = incident.Labels.Any(l => l is IncidentLabels.BreakGlass or IncidentLabels.PrivilegedRole);
+        var priorityLabel = incident.Labels.Contains(IncidentLabels.BreakGlass, StringComparer.OrdinalIgnoreCase)
+            || incident.Labels.Contains(IncidentLabels.PrivilegedRole, StringComparer.OrdinalIgnoreCase);
 
         var duplicate = false;
         if (config.IsQuickWinEnabled(QuickWins.NoiseReduction) && !priorityLabel)
@@ -479,8 +494,13 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
     private static bool MarkDuplicate(PlanContext ctx)
     {
         var window = ctx.Config.NoiseReduction.DuplicateWindow;
+        // Compare with this incident's own creation time, so two incidents in a burst can't each call the other
+        // the original. Equal times fall back to the lower incident number.
+        var self = ctx.Incident.CreatedTime ?? ctx.Now;
+        var selfNumber = ctx.Incident.IncidentNumber ?? int.MaxValue;
         var original = (ctx.Incident.Enrichment?.RelatedIncidents ?? [])
-            .Where(r => r.SameTitle && (r.SharedEntities?.Count ?? 0) > 0 && r.CreatedTime >= ctx.Now - window && r.CreatedTime <= ctx.Now)
+            .Where(r => r.SameTitle && (r.SharedEntities?.Count ?? 0) > 0 && r.CreatedTime >= self - window
+                && (r.CreatedTime < self || (r.CreatedTime == self && (r.IncidentNumber ?? int.MaxValue) < selfNumber)))
             .OrderBy(r => r.CreatedTime)
             .FirstOrDefault();
         if (original is null)

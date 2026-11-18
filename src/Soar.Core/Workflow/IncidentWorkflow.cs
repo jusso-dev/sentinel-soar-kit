@@ -36,6 +36,9 @@ public interface IWorkflowOperations
 
     Task<ApprovalCheck> ValidateApprovalAsync(ValidateApprovalInput input);
     Task WriteBackAsync(WriteBackInput input);
+
+    /// <summary>Replay-safe current time (Durable: <c>CurrentUtcDateTime</c>).</summary>
+    DateTimeOffset UtcNow { get; }
 }
 
 /// <summary>
@@ -69,7 +72,7 @@ public static class IncidentWorkflow
                 {
                     case StepExecution.Execute:
                     case StepExecution.DryRun:
-                        outcomes.Add(new(step, await ops.RunStepAsync(new(input, step, null)).ConfigureAwait(true)));
+                        outcomes.Add(new(step, await RunStepSafelyAsync(ops, new(input, step, null)).ConfigureAwait(true)));
                         break;
                     case StepExecution.AwaitApproval:
                         toApprove.Add(step);
@@ -87,33 +90,66 @@ public static class IncidentWorkflow
         return outcomes;
     }
 
+    /// <summary>Cards posted at most this many times when people outside SOAR-Approvers answer.</summary>
+    public const int MaxApprovalRounds = 3;
+
     private static async Task<List<StepOutcome>> ApproveAndRunAsync(
         WorkflowInput input, string instanceId, ResponsePlan plan, List<PlannedStep> steps, TimeSpan timeout, IWorkflowOperations ops)
     {
-        await ops.RequestApprovalAsync(new ApprovalRequest(
-            instanceId, input.Incident.IncidentArmId, input.Incident.Title, input.Incident.Severity,
-            steps, plan.Notes, timeout, input.CorrelationId)
+        var deadline = ops.UtcNow + timeout;
+        var notes = plan.Notes.ToList();
+        ApprovalDecision? decision = null;
+        for (var round = 1; ; round++)
         {
-            Playbook = input.Playbook,
-            Incident = input.Incident,
-        }).ConfigureAwait(true);
+            var remaining = deadline - ops.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+            {
+                return Skip(steps, GuardCodes.TimedOut, $"No valid approval within {timeout}. No action taken.");
+            }
 
-        var decision = await ops.WaitForApprovalAsync(timeout).ConfigureAwait(true);
-        if (decision is null)
-        {
-            return Skip(steps, GuardCodes.TimedOut, $"No approval within {timeout}. No action taken.");
-        }
+            try
+            {
+                await ops.RequestApprovalAsync(new ApprovalRequest(
+                    instanceId, input.Incident.IncidentArmId, input.Incident.Title, input.Incident.Severity,
+                    steps, [.. notes], remaining, input.CorrelationId)
+                {
+                    Playbook = input.Playbook,
+                    Incident = input.Incident,
+                }).ConfigureAwait(true);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Still write the comment, so the auto steps that already ran are on the incident.
+                return Fail(steps, "approval-request-failed", $"The approval card couldn't be posted ({ex.GetType().Name}). No action taken.");
+            }
 
-        var check = await ops.ValidateApprovalAsync(new(decision, steps)).ConfigureAwait(true);
-        if (!check.Valid)
-        {
-            return Skip(steps, check.Code ?? GuardCodes.Denied, check.Reason ?? "Approval refused.");
+            decision = await ops.WaitForApprovalAsync(remaining).ConfigureAwait(true);
+            if (decision is null)
+            {
+                return Skip(steps, GuardCodes.TimedOut, $"No approval within {timeout}. No action taken.");
+            }
+
+            var check = await ops.ValidateApprovalAsync(new(decision, steps)).ConfigureAwait(true);
+            if (check.Valid)
+            {
+                break;
+            }
+
+            // A Teams card takes one answer. If someone who can't decide answered it (approve or deny), post a new
+            // card for the time left, so they can neither approve nor cancel containment.
+            var retry = check.Code is GuardCodes.NotApprover or GuardCodes.SelfApproval && round < MaxApprovalRounds;
+            if (!retry)
+            {
+                return Skip(steps, check.Code ?? GuardCodes.Denied, check.Reason ?? "Approval refused.");
+            }
+
+            notes.Add($"Response from {decision.ResponderUpn} not accepted: {check.Reason} Card posted again.");
         }
 
         var outcomes = new List<StepOutcome>();
         foreach (var step in steps)
         {
-            var result = await ops.RunStepAsync(new(input, step, decision.ResponderUpn)).ConfigureAwait(true);
+            var result = await RunStepSafelyAsync(ops, new(input, step, decision.ResponderUpn)).ConfigureAwait(true);
             outcomes.Add(new(step, result, decision.ResponderUpn));
         }
 
@@ -121,7 +157,26 @@ public static class IncidentWorkflow
     }
 
     private static List<StepOutcome> Skip(List<PlannedStep> steps, string code, string message) =>
-        [.. steps.Select(s => new StepOutcome(s, ActionResult.Skipped(message, code)))];
+        [.. steps.Select(s => new StepOutcome(s, ActionResult.Skipped(message, code), NotRun: true))];
+
+    private static List<StepOutcome> Fail(List<PlannedStep> steps, string code, string message) =>
+        [.. steps.Select(s => new StepOutcome(s, ActionResult.Failed(message, code), NotRun: true))];
+
+    /// <summary>
+    /// The action writes its own audit row; this only keeps one failed activity (host crash, timeout) from
+    /// skipping the remaining steps and the incident write-back.
+    /// </summary>
+    private static async Task<ActionResult> RunStepSafelyAsync(IWorkflowOperations ops, RunStepInput input)
+    {
+        try
+        {
+            return await ops.RunStepAsync(input).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return ActionResult.Failed($"{input.Step.ActionName} didn't complete ({ex.GetType().Name}). Check the audit table before retrying.", "activity-failed");
+        }
+    }
 
     /// <summary>One orchestration per incident and playbook (DESIGN.md 9.4). Durable instance IDs can't contain '/'.</summary>
     public static string InstanceIdFor(string incidentArmId, string playbook)

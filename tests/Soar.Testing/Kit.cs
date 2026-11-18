@@ -128,17 +128,17 @@ public sealed class Kit
         Approvals = new ApprovalValidator(Directory, Options, NullLogger<ApprovalValidator>.Instance);
         Enrichment = new EnrichmentService(
         [
-            new ProtectedAccountSource(IdentityGuard),
+            new ProtectedAccountSource(IdentityGuard, Options),
             new ThreatIntelEnrichmentSource(ThreatIntel),
             new UserEnrichmentSource(Profiles, Directory, Options),
             new SignInEnrichmentSource(Hunting, Options),
             new DeviceEnrichmentSource(Defender, Options),
             new RelatedIncidentSource(SentinelLogs, Options),
-            new EmailEnrichmentSource(Hunting, Options),
+            new EmailEnrichmentSource(Hunting, ThreatIntel, Options),
             new InboxRuleEnrichmentSource(MailboxRules, Options),
             new OAuthGrantEnrichmentSource(OAuthGrants, Directory, Options),
         ], Options, Time, NullLogger<EnrichmentService>.Instance);
-        Workflow = new WorkflowServices(Decisions, Actions, Enrichment, Incidents, ApprovalRequester, Options, NullLogger<WorkflowServices>.Instance);
+        Workflow = new WorkflowServices(Decisions, Actions, Enrichment, Incidents, ApprovalRequester, Options, Audit, Time, Services.Build, NullLogger<WorkflowServices>.Instance);
         Reports = new WeeklyReportService(SentinelLogs, Notifications, Options, Time, NullLogger<WeeklyReportService>.Instance);
     }
 

@@ -172,7 +172,7 @@ public sealed class DeviceEnrichmentSource(IDefenderClient defender, Microsoft.E
     public int Order => 30;
 
     public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
-        config.EnrichmentCommentOn() && incident.Hosts.Any(h => h.MachineId is not null);
+        config.EnrichmentCommentOn() && config.Licences.DefenderForEndpointPlan >= 1 && incident.Hosts.Any(h => h.MachineId is not null);
 
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {

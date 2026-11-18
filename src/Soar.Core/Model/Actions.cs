@@ -54,5 +54,4 @@ public static class GuardCodes
     public const string NotApprover = "not-approver";
     public const string Misconfigured = "misconfigured";
     public const string TimedOut = "timed-out";
-    public const string Expired = "expired";
 }

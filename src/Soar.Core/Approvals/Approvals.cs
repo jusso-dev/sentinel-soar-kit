@@ -41,8 +41,9 @@ public sealed record ApprovalCheck(bool Valid, string? Code = null, string? Reas
 }
 
 /// <summary>
-/// The responder doesn't trust the Teams card alone. An approval only counts if the approver is in
-/// <c>SOAR-Approvers</c> and isn't the subject of any user action being approved.
+/// The responder doesn't trust the Teams card alone. A decision, approve or deny, only counts if the person is in
+/// <c>SOAR-Approvers</c> and isn't the subject of any user action on the card. Otherwise anyone in the channel,
+/// including a compromised target, could cancel containment with Deny.
 /// </summary>
 public sealed class ApprovalValidator(
     IUserDirectory directory,
@@ -53,11 +54,6 @@ public sealed class ApprovalValidator(
     {
         ArgumentNullException.ThrowIfNull(decision);
         ArgumentNullException.ThrowIfNull(steps);
-
-        if (!decision.Approved)
-        {
-            return ApprovalCheck.Reject(GuardCodes.Denied, $"Denied by {decision.ResponderUpn}.");
-        }
 
         if (!EntityValidator.IsUpn(decision.ResponderUpn))
         {
@@ -92,7 +88,9 @@ public sealed class ApprovalValidator(
                 return ApprovalCheck.Reject(GuardCodes.NotApprover, $"{decision.ResponderUpn} is not in the approver group.");
             }
 
-            return ApprovalCheck.Ok();
+            return decision.Approved
+                ? ApprovalCheck.Ok()
+                : ApprovalCheck.Reject(GuardCodes.Denied, $"Denied by {decision.ResponderUpn}.");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

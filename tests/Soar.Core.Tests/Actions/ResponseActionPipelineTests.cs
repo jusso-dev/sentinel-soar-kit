@@ -168,6 +168,33 @@ public class ResponseActionPipelineTests
     }
 
     [Fact]
+    public async Task Idempotency_lookup_failure_runs_nothing_and_is_audited()
+    {
+        var store = Substitute.For<IIdempotencyStore>();
+        store.GetAsync(default!, default).ReturnsForAnyArgs(Task.FromException<ActionResult?>(new InvalidOperationException("table down")));
+        var action = new RevokeSessionsAction(_kit.Services with { Idempotency = store }, _kit.IdentityGuard, _kit.Identity);
+
+        var result = await action.ExecuteAsync(Kit.Request(Kit.AliceId), default);
+
+        Assert.Equal((ActionStatus.Failed, "idempotency-error"), (result.Status, result.ErrorCode));
+        Assert.Equal(0, _kit.ResponseCalls);
+        Assert.Equal("error", Assert.Single(_kit.Audit.Records).Decision);
+    }
+
+    [Fact]
+    public async Task Idempotency_write_failure_keeps_the_success_and_audits_it()
+    {
+        var store = Substitute.For<IIdempotencyStore>();
+        store.SetAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromException(new InvalidOperationException("table down")));
+        var action = new RevokeSessionsAction(_kit.Services with { Idempotency = store }, _kit.IdentityGuard, _kit.Identity);
+
+        var result = await action.ExecuteAsync(Kit.Request(Kit.AliceId), default);
+
+        Assert.Equal(ActionStatus.Succeeded, result.Status);
+        Assert.Equal("Succeeded", Assert.Single(_kit.Audit.Records).Result);
+    }
+
+    [Fact]
     public async Task Mode_is_read_per_call_so_the_kill_switch_takes_effect_immediately()
     {
         await Revoke.ExecuteAsync(Kit.Request(Kit.AliceId), default);

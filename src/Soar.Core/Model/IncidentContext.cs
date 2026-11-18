@@ -8,6 +8,9 @@ public sealed record IncidentContext
 {
     public required string IncidentArmId { get; init; }
     public int? IncidentNumber { get; init; }
+
+    /// <summary>When Sentinel created the incident (<c>createdTimeUtc</c>), if the payload has it.</summary>
+    public DateTimeOffset? CreatedTime { get; init; }
     public string Title { get; init; } = "";
     public IncidentSeverity Severity { get; init; }
     public IReadOnlyList<string> ProductNames { get; init; } = [];

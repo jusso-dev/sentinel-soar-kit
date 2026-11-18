@@ -93,14 +93,14 @@ public static class ServiceCollectionExtensions
         services.AddTransient<IApprovalRequester>(sp =>
         {
             var o = Options(sp);
-            if (o.ApprovalWorkflowUrl is null || o.ResponderBaseUrl is null)
+            if (o.ApprovalWorkflowUrl is null)
             {
-                Warn(sp, "Soar:Clients:ApprovalWorkflowUrl or ResponderBaseUrl not set; approval cards won't be posted.");
+                Warn(sp, "Soar:Clients:ApprovalWorkflowUrl not set; approval cards won't be posted.");
                 return new NullApprovalRequester();
             }
 
             return new ApprovalWorkflowClient(
-                sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(ApprovalWorkflowClient)), o.ApprovalWorkflowUrl, o.ResponderBaseUrl);
+                sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(ApprovalWorkflowClient)), o.ApprovalWorkflowUrl);
         });
 
         services.AddHttpClient(nameof(NotificationWorkflowClient)).AddStandardResilienceHandler(RetryPolicy.Configure);

@@ -1,0 +1,5 @@
+# Custom self-hosted runner labels (DESIGN.md 10.7, 13.2), so actionlint accepts them.
+self-hosted-runner:
+  labels:
+    - soar-ci
+    - soar-deploy

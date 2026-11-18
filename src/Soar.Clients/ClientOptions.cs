@@ -44,7 +44,4 @@ public sealed class ClientOptions
 
     /// <summary>Trigger URL of the post-card workflow (notify and report cards). SAS: Key Vault reference only.</summary>
     public Uri? PostCardWorkflowUrl { get; set; }
-
-    /// <summary>Public base URL the approval Logic App calls back on (the Function app's private hostname).</summary>
-    public Uri? ResponderBaseUrl { get; set; }
 }

@@ -49,21 +49,9 @@
       }
     },
     "actions": {
-      "Accepted": {
-        "type": "Response",
-        "kind": "Http",
-        "runAfter": {},
-        "inputs": {
-          "statusCode": 202
-        }
-      },
       "Post_card_in_a_chat_or_channel": {
         "type": "ApiConnection",
-        "runAfter": {
-          "Accepted": [
-            "Succeeded"
-          ]
-        },
+        "runAfter": {},
         "inputs": {
           "host": {
             "connection": {
@@ -81,11 +69,45 @@
           "path": "/v1.0/teams/conversation/adaptivecard/poster/Flow bot/location/@{encodeURIComponent('Channel')}"
         }
       },
+      "Posted": {
+        "type": "Response",
+        "kind": "Http",
+        "runAfter": {
+          "Post_card_in_a_chat_or_channel": [
+            "Succeeded"
+          ]
+        },
+        "inputs": {
+          "statusCode": 200
+        }
+      },
+      "Post_failed": {
+        "type": "Response",
+        "kind": "Http",
+        "runAfter": {
+          "Post_card_in_a_chat_or_channel": [
+            "Failed",
+            "TimedOut"
+          ]
+        },
+        "inputs": {
+          "statusCode": 502,
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "error": "TeamsPostFailed",
+            "message": "The Teams card was not posted. See the post-card run history."
+          }
+        }
+      },
       "Send_email_if_requested": {
         "type": "If",
         "runAfter": {
-          "Accepted": [
-            "Succeeded"
+          "Post_card_in_a_chat_or_channel": [
+            "Succeeded",
+            "Failed",
+            "TimedOut"
           ]
         },
         "expression": {
@@ -123,6 +145,28 @@
         },
         "else": {
           "actions": {}
+        }
+      },
+      "Terminate_failed": {
+        "type": "Terminate",
+        "runAfter": {
+          "Post_failed": [
+            "Succeeded",
+            "Failed"
+          ],
+          "Send_email_if_requested": [
+            "Succeeded",
+            "Failed",
+            "Skipped",
+            "TimedOut"
+          ]
+        },
+        "inputs": {
+          "runStatus": "Failed",
+          "runError": {
+            "code": "TeamsPostFailed",
+            "message": "The Teams card was not posted."
+          }
         }
       }
     },

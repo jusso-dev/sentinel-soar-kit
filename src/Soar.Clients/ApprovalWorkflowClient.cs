@@ -6,9 +6,10 @@ namespace Soar.Clients;
 
 /// <summary>
 /// Calls the approval workflow's trigger URL. The workflow posts the card, waits, and POSTs the decision to
-/// <c>{ResponderBaseUrl}/api/approvals/{instanceId}</c>.
+/// <c>api/approvals/{instanceId}</c> on the responder. It builds that URL from its own settings, never from this
+/// request, so a caller can't point the workflow's managed identity token at another host.
 /// </summary>
-public sealed class ApprovalWorkflowClient(HttpClient http, Uri workflowUrl, Uri responderBaseUrl) : IApprovalRequester
+public sealed class ApprovalWorkflowClient(HttpClient http, Uri workflowUrl) : IApprovalRequester
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -26,7 +27,6 @@ public sealed class ApprovalWorkflowClient(HttpClient http, Uri workflowUrl, Uri
             request.Notes,
             TimeoutMinutes = (int)request.Timeout.TotalMinutes,
             request.CorrelationId,
-            CallbackUrl = CallbackUrl(responderBaseUrl, request.InstanceId),
             Card = card,
         };
 
@@ -41,9 +41,6 @@ public sealed class ApprovalWorkflowClient(HttpClient http, Uri workflowUrl, Uri
             throw new ApiException(response.StatusCode, "Approval workflow", body);
         }
     }
-
-    public static Uri CallbackUrl(Uri responderBaseUrl, string instanceId) =>
-        new(responderBaseUrl, $"api/approvals/{Uri.EscapeDataString(instanceId)}");
 }
 
 /// <summary>Used when no approval workflow is configured (local dev): logs and leaves the orchestration to time out.</summary>

@@ -2,11 +2,15 @@ name: deploy-client
 
 # Deploys one kit release to one client environment (DESIGN.md 10.7, 13.2).
 #
-# - Runs only on that client's self-hosted runner inside its SOAR VNet: runs-on [self-hosted, <client>].
+# - Runs only on that client's self-hosted runner inside its SOAR VNet: runs-on [soar-deploy, <client>]. The runner
+#   is registered with --no-default-labels and only those two labels, so CI jobs (CI_RUNNER) can never land on it.
 # - Uses the GitHub environment <client>-<environment>, which holds vars AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
 #   AZURE_CLIENT_ID and RESOURCE_GROUP, and has required reviewers. No secrets: azure/login uses GitHub OIDC with the
 #   federated credential on gh-deploy-<client>.
-# - Deploys release assets (verified against SHA256SUMS), never a build of main.
+# - Deploys release assets (verified against SHA256SUMS), never a build of main. infra/, scripts/, schemas/ and
+#   tests/fixtures/ come from the release tag; only clients/ comes from the dispatched ref. Give each environment a
+#   deployment branch rule (main only; the dev environment also allows v*.*.* tags for release.yml) so a branch
+#   can't change client config or this workflow and deploy it.
 # - Never grants Graph or Defender roles; it only checks them (scripts/Test-AppRoles.ps1, DESIGN.md 10.9).
 #
 # Also callable (workflow_call) so release.yml can deploy to dev, or a caller can fan out over clients with a matrix;
@@ -65,7 +69,7 @@ concurrency:
 jobs:
   deploy:
     name: deploy ${{ inputs.client }}-${{ inputs.environment }} ${{ inputs.version }}
-    runs-on: [self-hosted, "${{ inputs.client }}"]
+    runs-on: [soar-deploy, "${{ inputs.client }}"]
     environment: ${{ inputs.github_environment || format('{0}-{1}', inputs.client, inputs.environment) }}
     timeout-minutes: 60
     defaults:
@@ -102,10 +106,21 @@ jobs:
           # is cached on the runner between jobs (DESIGN.md 13.2).
           echo "AZURE_CONFIG_DIR=$RUNNER_TEMP/azure-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      # Use the release's source for everything except clients/, so the .bicepparam is compiled against the same
+      # main.bicep as main.json and the scripts, schemas and fixtures are the released ones, not the branch's.
+      - name: Check out infra/, scripts/, schemas/ and tests/fixtures/ at the release tag
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth 1 origin "refs/tags/$TAG:refs/tags/$TAG"
+          rm -rf infra scripts schemas tests/fixtures
+          git checkout "$TAG" -- infra scripts schemas tests/fixtures
 
       - name: Validate client config
         shell: pwsh
@@ -121,16 +136,6 @@ jobs:
         env:
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
 
-      # Use the release's infra source, so the .bicepparam is compiled against the same main.bicep as main.json.
-      - name: Check out infra/ at the release tag
-        env:
-          TAG: ${{ steps.v.outputs.tag }}
-        run: |
-          set -euo pipefail
-          git fetch --no-tags --depth 1 origin "refs/tags/$TAG:refs/tags/$TAG"
-          rm -rf infra
-          git checkout "$TAG" -- infra
-
       - name: Download release assets
         if: inputs.assets_artifact == ''
         env:
@@ -143,7 +148,7 @@ jobs:
 
       - name: Download release assets (this run)
         if: inputs.assets_artifact != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ inputs.assets_artifact }}
           path: ${{ runner.temp }}/dist
@@ -163,7 +168,7 @@ jobs:
           echo "RELEASE_SHA=$commit" >> "$GITHUB_ENV"
 
       - name: Azure login (OIDC)
-        uses: azure/login@v2
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
@@ -181,23 +186,54 @@ jobs:
       # file is allowed with a .bicepparam file"), and the .bicepparam's `using` points at main.bicep source. So:
       # compile the .bicepparam to a JSON parameters file (against the release's main.bicep, checked out above),
       # then deploy the release's main.json with that file and inline overrides. Later --parameters win.
+      #
+      # seedWorkflowUrlSecrets: Bicep writes placeholder workflow URL secrets only on a new environment. If this
+      # client's Logic App already has the approval workflow (hostruntime API, the same one the callback URL step
+      # uses), the real URLs are in Key Vault and pass false so they aren't reset. Any lookup failure falls back to
+      # seeding, which is safe: the callback URL step below always writes the real URLs.
       - name: Deploy infrastructure (Bicep)
         env:
           VERSION: ${{ steps.v.outputs.version }}
         run: |
           set -euo pipefail
-          az bicep install
+          az bicep install --version v0.45.15
           az bicep build-params --file "clients/$CLIENT/params.$DEPLOY_ENV.bicepparam" --outfile "$RUNNER_TEMP/params.json"
           name="soar-$CLIENT-$DEPLOY_ENV-$VERSION-$GITHUB_RUN_ID"
           name="${name:0:64}"
-          az deployment group create \
-            --resource-group "$RESOURCE_GROUP" \
-            --name "$name" \
-            --template-file "$RUNNER_TEMP/dist/main.json" \
-            --parameters "@$RUNNER_TEMP/params.json" \
-            --parameters "soarAppSettings=@$RUNNER_TEMP/soar-app-settings.json" "gitSha=$RELEASE_SHA" \
-              "deployAutomationRules=false" \
-            --query properties.outputs -o json > "$RUNNER_TEMP/outputs.json"
+
+          seed=true
+          sub=$(az account show --query id -o tsv)
+          # Pilot and prod can share a resource group, so match on the kit's client and environment tags.
+          existing=$(az resource list --resource-group "$RESOURCE_GROUP" --resource-type Microsoft.Web/sites \
+            --query "[?contains(kind, 'workflowapp') && tags.\"soar-client\" == '$CLIENT' && tags.\"soar-environment\" == '$DEPLOY_ENV'].name | [0]" \
+            -o tsv 2>/dev/null || true)
+          if [ -n "$existing" ] && az rest --method get -o none \
+            --url "https://management.azure.com/subscriptions/$sub/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Web/sites/$existing/hostruntime/runtime/webhooks/workflow/api/management/workflows/approval?api-version=2024-04-01" \
+            2>/dev/null; then
+            seed=false
+          fi
+          echo "seedWorkflowUrlSecrets=$seed"
+
+          deploy() {
+            az deployment group create \
+              --resource-group "$RESOURCE_GROUP" \
+              --name "$name" \
+              --template-file "$RUNNER_TEMP/dist/main.json" \
+              --parameters "@$RUNNER_TEMP/params.json" \
+              --parameters "soarAppSettings=@$RUNNER_TEMP/soar-app-settings.json" "gitSha=$RELEASE_SHA" \
+                "deployAutomationRules=false" "seedWorkflowUrlSecrets=$seed" \
+              --query properties.outputs -o json > "$RUNNER_TEMP/outputs.json" 2> "$RUNNER_TEMP/deploy-err.txt"
+          }
+          # On a brand-new Logic App, reading its system identity (Microsoft.ManagedIdentity/identities 'default')
+          # can race the site and fail with ResourceNotFound; it passed on retry in the dev tenant. Retry once.
+          if ! deploy; then
+            cat "$RUNNER_TEMP/deploy-err.txt" >&2
+            if ! grep -q ResourceNotFound "$RUNNER_TEMP/deploy-err.txt"; then exit 1; fi
+            echo "::warning::Pass 1 failed with ResourceNotFound (new Logic App identity race). Retrying once in 60 s."
+            sleep 60
+            if ! deploy; then cat "$RUNNER_TEMP/deploy-err.txt" >&2; exit 1; fi
+          fi
+          cat "$RUNNER_TEMP/deploy-err.txt" >&2
           # Pass 1 of 2. Automation rules are deployed in pass 2, after the workflows exist (Sentinel checks that a
           # rule's playbook exists). Kept for pass 2:
           echo "DEPLOY_NAME=$name" >> "$GITHUB_ENV"
@@ -224,16 +260,34 @@ jobs:
           }
           if ($missing) { Write-Output "::error::main.bicep outputs missing or invalid: $($missing -join ', ')"; exit 1 }
 
-      # Flex Consumption: config-zip uses one deploy for Flex apps (Microsoft Learn, flex-consumption-how-to).
-      # Public access is off; the runner reaches the SCM endpoint over the private endpoint.
+      # Flex Consumption publish API. az functionapp deployment source config-zip blocks for over 10 minutes on the
+      # site warm-up after the package is accepted; this returns 202 and the package is live in seconds (dev
+      # tenant, 18-11-2026). Public access is off; the runner reaches the SCM endpoint over the private endpoint.
+      # The token goes in a 0600 header file, not the command line, and is masked. Readiness: the Function is
+      # restarted after the callback URL step and the smoke test retries while the host starts.
       - name: Deploy responder Function package
         env:
           VERSION: ${{ steps.v.outputs.version }}
         run: |
           set -euo pipefail
-          az functionapp deployment source config-zip \
-            --resource-group "$RESOURCE_GROUP" --name "$FUNCTION_APP" \
-            --src "$RUNNER_TEMP/dist/soar-responder-$VERSION.zip" --build-remote false -o none
+          scm=$(az functionapp show --resource-group "$RESOURCE_GROUP" --name "$FUNCTION_APP" \
+            --query "(hostNameSslStates || properties.hostNameSslStates)[?hostType=='Repository'].name | [0]" -o tsv)
+          if [ -z "$scm" ]; then echo "::error::No SCM host name for $FUNCTION_APP."; exit 1; fi
+          token=$(az account get-access-token --query accessToken -o tsv)
+          echo "::add-mask::$token"
+          header=$(mktemp "$RUNNER_TEMP/hdr.XXXXXX")
+          chmod 600 "$header"
+          printf 'Authorization: Bearer %s\n' "$token" > "$header"
+          unset token
+          code=$(curl -sS -o "$RUNNER_TEMP/publish.txt" -w '%{http_code}' --max-time 300 -X POST \
+            -H @"$header" -H 'Content-Type: application/zip' \
+            --data-binary @"$RUNNER_TEMP/dist/soar-responder-$VERSION.zip" \
+            "https://$scm/api/publish?type=zip" || echo 000)
+          rm -f "$header"
+          case "$code" in
+            200|202) echo "Function package accepted (HTTP $code)." ;;
+            *) echo "::error::Flex publish returned HTTP $code."; head -c 2000 "$RUNNER_TEMP/publish.txt" || true; exit 1 ;;
+          esac
 
       - name: Deploy Logic App workflows
         env:
@@ -244,8 +298,8 @@ jobs:
             --resource-group "$RESOURCE_GROUP" --name "$LOGIC_APP" \
             --src "$RUNNER_TEMP/dist/soar-workflows-$VERSION.zip" -o none
 
-      # Pass 2 of 2: the same deployment with automation rules on. Every Bicep run resets the two callback-URL secrets
-      # to a placeholder, so the next step (which writes them) must come after this one.
+      # Pass 2 of 2: the same deployment with automation rules on. The workflows exist now, so never seed the
+      # workflow URL secrets here.
       - name: Deploy Sentinel automation rules (pass 2)
         run: |
           set -euo pipefail
@@ -255,14 +309,23 @@ jobs:
             --template-file "$RUNNER_TEMP/dist/main.json" \
             --parameters "@$RUNNER_TEMP/params.json" \
             --parameters "soarAppSettings=@$RUNNER_TEMP/soar-app-settings.json" "gitSha=$RELEASE_SHA" \
-              "deployAutomationRules=true" \
+              "deployAutomationRules=true" "seedWorkflowUrlSecrets=false" \
             -o none
+          # The teams and office365 connections are authorised once by hand (docs/deployment.md). Until then the
+          # rules run but no card or email goes out, so say so.
+          for c in teams office365; do
+            status=$(az resource show --resource-group "$RESOURCE_GROUP" --resource-type Microsoft.Web/connections \
+              --name "$c-$LOGIC_APP" --query "properties.statuses[0].status" -o tsv 2>/dev/null || true)
+            if [ "$status" != "Connected" ]; then
+              echo "::warning::API connection $c-$LOGIC_APP is '${status:-unknown}', not Connected. Authorise it in the portal; until then incidents get no Teams cards or emails."
+            fi
+          done
 
       # A GitHub OIDC client assertion lasts about 5 minutes and federated sign-in gets no refresh token, so a token for
       # a new audience (Graph, the responder) requested after the long deploy steps would fail with AADSTS700024.
       # Sign in again with a fresh assertion just before.
       - name: Refresh Azure login (callback URLs)
-        uses: azure/login@v2
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
@@ -302,8 +365,33 @@ jobs:
             rm -f "$file"
             echo "Stored $secret."
           done
-          # Key Vault references resolve at start-up; restart so the app picks up a new secret version now.
+
+          # Key Vault references are cached (up to 24 hours) and a restart alone kept the placeholder in the dev
+          # tenant. Refresh the references, restart, then check both report Resolved.
+          app_id=$(az functionapp show --resource-group "$RESOURCE_GROUP" --name "$FUNCTION_APP" --query id -o tsv)
+          refs="https://management.azure.com$app_id/config/configreferences/appsettings"
+          az rest --method post --url "$refs/refresh?api-version=2022-03-01" -o none
           az functionapp restart --resource-group "$RESOURCE_GROUP" --name "$FUNCTION_APP" -o none
+          ok=false
+          for attempt in 1 2 3 4 5 6; do
+            ok=true
+            for secret in approval-workflow-url post-card-workflow-url; do
+              status=$(az rest --method get --url "$refs?api-version=2022-03-01" \
+                --query "value[?properties.secretName=='$secret'] | [0].properties.status" -o tsv 2>/dev/null || true)
+              if [ "$status" != "Resolved" ]; then
+                echo "Key Vault reference for $secret: ${status:-missing}, waiting ($attempt)..."
+                ok=false
+              fi
+            done
+            [ "$ok" = true ] && break
+            sleep 15
+            az rest --method post --url "$refs/refresh?api-version=2022-03-01" -o none || true
+          done
+          if [ "$ok" != true ]; then
+            echo "::error::The Function app's Key Vault references for the workflow URLs didn't resolve to the new secrets."
+            exit 1
+          fi
+          echo "Key Vault references resolved."
 
       - name: Install Microsoft.Graph.Authentication
         shell: pwsh
@@ -313,7 +401,7 @@ jobs:
           }
 
       - name: Refresh Azure login (role check and smoke test)
-        uses: azure/login@v2
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}

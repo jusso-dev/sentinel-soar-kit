@@ -2,7 +2,7 @@
 
 A reusable, C#-first SOAR kit for Microsoft-only environments: Microsoft Sentinel, Defender XDR, Entra ID, Intune and Microsoft 365. Sentinel automation rules trigger thin Logic Apps, which hand off to a C# Azure Functions responder. Disruptive actions are approved in Teams. Each client gets its own isolated deployment.
 
-**Status:** the whole kit is built: responder code, Bicep, Logic App workflows, Teams cards, every quick win in [DESIGN.md](DESIGN.md) section 7, the PowerShell onboarding scripts, and the CI, release and deploy pipelines. It's tested locally (unit tests, Pester, Bicep lint, a local Functions host). **It hasn't been deployed to a tenant yet.** The first dev-tenant deployment (phase K0) is next; the items it must confirm are in [docs/deployment.md](docs/deployment.md#to-verify-in-the-dev-tenant) and DESIGN.md section 19.
+**Status:** the whole kit is built: responder code, Bicep, Logic App workflows, Teams cards, every quick win in [DESIGN.md](DESIGN.md) section 7, the PowerShell onboarding scripts, and the CI, release and deploy pipelines. It's tested locally (unit tests, Pester, Bicep lint, a local Functions host) and end to end in a dev tenant without Defender licences, including the Teams approval round trip ([docs/dev-testing.md](docs/dev-testing.md)). Not yet run against real Defender incidents; what that must confirm is in [docs/deployment.md](docs/deployment.md#to-verify-in-the-dev-tenant) and DESIGN.md section 19.
 
 - Design: [DESIGN.md](DESIGN.md) (section 11.6 lists what's built and the decisions the code made)
 - Deployment and onboarding: [docs/deployment.md](docs/deployment.md)
@@ -56,14 +56,14 @@ To run the whole Function app locally with no tenant, see [Run locally](docs/dev
 
 | Suite | Count | Covers |
 |---|---|---|
-| `Soar.Core.Tests` | 427 | Every action and rollback; the pipeline; guards; validation; parsing against 15 fixtures; a decision snapshot across every fixture and playbook; every playbook end to end over fakes (approve, deny, time out, self-approval, non-approver, Off mid-run); cards; enrichment; noise reduction; KQL safety; Durable serialisation; config binding. |
-| `Soar.Clients.Tests` | 55 | Exact Graph, Defender, Sentinel and workflow requests; paging; ETag retries; KQL injection safety; retry policy; DI wiring; SAS URLs never leak. |
-| `Soar.Responder.Tests` | 20 | HTTP intake (auth, routing, validation, dedupe) and the Function surface. |
+| `Soar.Core.Tests` | 443 | Every action and rollback; the pipeline; guards; validation; parsing against 15 fixtures; a decision snapshot across every fixture and playbook; every playbook end to end over fakes (approve, deny, time out, self-approval, non-approver, Off mid-run); cards; enrichment; noise reduction; KQL safety; Durable serialisation; config binding. |
+| `Soar.Clients.Tests` | 61 | Exact Graph, Defender, Sentinel and workflow requests; paging; ETag retries; KQL injection safety; retry policy; DI wiring; SAS URLs never leak. |
+| `Soar.Responder.Tests` | 32 | HTTP intake (auth, routing, validation, dedupe), the Function surface, and the Durable glue (instance restart rules, approval timeout, replay-safe clock). |
 | Pester (`scripts/tests`) | 133 | Every script with Graph and `az` mocked: idempotency, `-WhatIf` writes nothing, only enabled quick wins get roles, drift detection, secret rejection. |
 
 Static checks: the Release build has zero warnings (warnings are errors), PSScriptAnalyzer is clean, Bicep build and lint have zero warnings, and actionlint passes.
 
-Line coverage: Soar.Core 97%, Soar.Clients 82%, Soar.Responder 23%. The Functions glue (triggers, activities, timer, orchestrator adapter) isn't unit-tested; it's checked end to end with a local Functions host, Azurite and the replay tool, covering every playbook including the approval round trip.
+Line coverage: Soar.Core 97%, Soar.Clients 82%, Soar.Responder 23%. The Durable adapters (instance dedupe and restart, approval timeout) are unit-tested; the triggers, activities and timer are checked end to end with a local Functions host, Azurite and the replay tool, covering every playbook including the approval round trip.
 
 ## Repo layout
 

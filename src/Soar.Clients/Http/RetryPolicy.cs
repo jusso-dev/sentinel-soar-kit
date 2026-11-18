@@ -35,6 +35,11 @@ public static class RetryPolicy
     public static void Configure(HttpStandardResilienceOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        // The library defaults (10 s per attempt, 30 s in total) cut off slow Advanced Hunting queries and can
+        // report a POST that the API did process as failed. Activities run for up to 10 minutes.
+        options.AttemptTimeout.Timeout = TimeSpan.FromSeconds(60);
+        options.TotalRequestTimeout.Timeout = TimeSpan.FromMinutes(3);
+        options.CircuitBreaker.SamplingDuration = TimeSpan.FromMinutes(2); // must be at least twice the attempt timeout
         options.Retry.MaxRetryAttempts = 4;
         options.Retry.UseJitter = true;
         options.Retry.ShouldRetryAfterHeader = true;

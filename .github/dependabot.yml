@@ -1,0 +1,11 @@
+# Keeps the SHA-pinned actions in .github/workflows current. Updates arrive as pull requests, so CI checks them
+# before anyone merges.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ['*']

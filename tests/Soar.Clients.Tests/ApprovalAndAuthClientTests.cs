@@ -12,7 +12,6 @@ namespace Soar.Clients.Tests;
 public class ApprovalWorkflowClientTests
 {
     private static readonly Uri Trigger = new("https://la-soar.example/workflows/approval/triggers/manual/invoke?sig=SECRET");
-    private static readonly Uri Responder = new("https://func-soar.example/");
 
     private static ApprovalRequest Request() => new(
         "respond-user-abc", Kit.IncidentArmId, "Impossible travel", IncidentSeverity.High,
@@ -20,16 +19,18 @@ public class ApprovalWorkflowClientTests
         ["note"], TimeSpan.FromMinutes(30), "c1");
 
     [Fact]
-    public async Task Posts_card_content_and_callback_url()
+    public async Task Posts_card_content_and_no_callback_url()
     {
         var stub = new StubHandler().Respond(HttpStatusCode.Accepted);
-        await new ApprovalWorkflowClient(new HttpClient(stub), Trigger, Responder).RequestAsync(Request(), new JsonObject { ["type"] = "AdaptiveCard" }, default);
+        await new ApprovalWorkflowClient(new HttpClient(stub), Trigger).RequestAsync(Request(), new JsonObject { ["type"] = "AdaptiveCard" }, default);
 
         var (method, url, body) = Assert.Single(stub.Requests);
         Assert.Equal(HttpMethod.Post, method);
         Assert.Equal(Trigger.ToString(), url);
         var json = JsonNode.Parse(body!)!;
-        Assert.Equal("https://func-soar.example/api/approvals/respond-user-abc", (string?)json["callbackUrl"]);
+        // The workflow builds the callback from its own settings; a URL in the body could redirect its token.
+        Assert.Null(json["callbackUrl"]);
+        Assert.Equal("respond-user-abc", (string?)json["instanceId"]);
         Assert.Equal(30, (int)json["timeoutMinutes"]!);
         Assert.Equal("High", (string?)json["severity"]);
         Assert.Equal("RequiresApproval", (string?)json["steps"]![0]!["mode"]);
@@ -41,7 +42,7 @@ public class ApprovalWorkflowClientTests
     public async Task Request_has_a_content_length_not_chunked_encoding()
     {
         var stub = new StubHandler().Respond(HttpStatusCode.Accepted);
-        await new ApprovalWorkflowClient(new HttpClient(stub), Trigger, Responder).RequestAsync(Request(), new JsonObject { ["type"] = "AdaptiveCard" }, default);
+        await new ApprovalWorkflowClient(new HttpClient(stub), Trigger).RequestAsync(Request(), new JsonObject { ["type"] = "AdaptiveCard" }, default);
 
         Assert.True(Assert.Single(stub.ContentLengths) > 0);
     }
@@ -50,7 +51,7 @@ public class ApprovalWorkflowClientTests
     public async Task Failure_never_leaks_the_sas_signature()
     {
         var stub = new StubHandler().Respond(HttpStatusCode.Unauthorized, "{\"error\":\"bad sig\"}");
-        var ex = await Assert.ThrowsAsync<ApiException>(() => new ApprovalWorkflowClient(new HttpClient(stub), Trigger, Responder).RequestAsync(Request(), new JsonObject(), default));
+        var ex = await Assert.ThrowsAsync<ApiException>(() => new ApprovalWorkflowClient(new HttpClient(stub), Trigger).RequestAsync(Request(), new JsonObject(), default));
         Assert.DoesNotContain("SECRET", ex.Message, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Unauthorized, ex.StatusCode);
     }

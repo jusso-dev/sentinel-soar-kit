@@ -13,7 +13,8 @@
 //   2. Zip deploy infra/workflows/ to the Logic App, then set the Key Vault secrets approval-workflow-url and
 //      post-card-workflow-url from listCallbackUrl, then restart the Function app.
 //   3. Deploy this file again with deployAutomationRules=true (Sentinel checks the playbooks exist).
-//   Every run of this file resets the two workflow URL secrets to a placeholder, so step 2 always follows.
+//   seedWorkflowUrlSecrets=true writes the two workflow URL secrets as a placeholder (new environments only);
+//   the pipeline passes false once the approval workflow exists, so a redeploy keeps the real URLs.
 //
 // Deploy identity rights this file needs (DESIGN.md 8 lists Contributor and RBAC Administrator):
 //   - Contributor and Role Based Access Control Administrator on the SOAR resource group.
@@ -116,6 +117,9 @@ param runnerSshPublicKey string = ''
 
 @description('Deploy the Sentinel automation rules. False on the first pass, before the workflows are zip deployed.')
 param deployAutomationRules bool = true
+
+@description('Write placeholder values to the two workflow URL secrets. True for a new environment; the pipeline passes false once the workflows exist so a redeploy doesn\'t reset the real URLs.')
+param seedWorkflowUrlSecrets bool = true
 
 @description('Allow the AzureConnectors service tag on the Logic App (Teams "wait for a response" callback; DESIGN.md 10.3, to verify). Uncomment-style toggle: leave false until the dev tenant shows it\'s needed.')
 param allowAzureConnectorsTag bool = false
@@ -283,6 +287,7 @@ module keyVault 'modules/keyVault.bicep' = {
     location: location
     name: names.keyVault
     isPrivate: isPrivate
+    seedWorkflowUrlSecrets: seedWorkflowUrlSecrets
     tags: allTags
   }
 }
@@ -376,7 +381,6 @@ var infraSettings = {
   Soar__Clients__AuditEndpoint: audit.outputs.dceEndpoint
   Soar__Clients__AuditRuleId: audit.outputs.dcrImmutableId
   Soar__Clients__StateTableEndpoint: storage.outputs.funcTableEndpoint
-  Soar__Clients__ResponderBaseUrl: '${responderBaseUrl}/'
   // Managed identity tokens carry the identity's client (application) ID in appid (v1) or azp (v2); the object
   // ID never appears there. CallerAuthorizer reads azp, then appid.
   Soar__Callers__AllowedAppIds__0: logicApp.outputs.clientId
@@ -623,7 +627,7 @@ module runner 'modules/runner.bicep' = if (deployRunner && isPrivate) {
     subnetId: network!.outputs.runnerSubnetId
     adminSshPublicKey: runnerSshPublicKey
     registrationToken: runnerRegistrationToken
-    labels: clientName
+    labels: 'soar-deploy,${clientName}'
     tags: allTags
   }
 }

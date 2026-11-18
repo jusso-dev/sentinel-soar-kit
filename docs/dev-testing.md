@@ -40,7 +40,7 @@ Scenarios: `user`, `device`, `ioc`, `email`, `inbox-rule`, `oauth-consent`, `bre
 
 ## Deploy and tear down
 
-Deployed from a workstation, mirroring `deploy-client.yml`: Bicep pass 1 (`deployAutomationRules=false`), zip deploy the Function and the workflows, pass 2, store the callback URLs in Key Vault, restart, then `Grant-AppRoles.ps1` and `Test-AppRoles.ps1`. Then deploy `infra/dev/testIncidents.bicep` to the Sentinel workspace's resource group.
+Deployed from a workstation, mirroring `deploy-client.yml`: Bicep pass 1 (`deployAutomationRules=false`, and `seedWorkflowUrlSecrets=false` on a redeploy), publish the Function and zip deploy the workflows, pass 2, store the callback URLs in Key Vault, refresh the Key Vault references and restart, then `Grant-AppRoles.ps1` and `Test-AppRoles.ps1`. Then deploy `infra/dev/testIncidents.bicep` to the Sentinel workspace's resource group.
 
 Cost while deployed is a few US dollars a day, mostly the Logic App WS1 plan. Locks are off in dev, so teardown is:
 
@@ -59,4 +59,13 @@ Then delete the Entra objects: app `soar-responder-dev`, groups `SOAR-Protected-
 | Policy exemptions referenced a skipped assignment (`assigned[-1]`) on tier `none` | Exemptions use the assignment's resource ID |
 | Logic App system identity client ID read raced the new site on first deploy | Passed on retry; watch on first deploys |
 | `environment` didn't allow `dev`; Defender for Storage couldn't be turned off | `dev` allowed; `enableDefenderForStorage` parameter |
-| `config-zip` for the Function waits on the site warm-up for over 10 minutes after the package is accepted | The package deploys in seconds; the CLI wait is the slow part |
+| `config-zip` for the Function waits on the site warm-up for over 10 minutes after the package is accepted | The pipeline now uses the Flex Consumption publish API (`/api/publish?type=zip`), which returns 202 and is live in about 5 seconds |
+| Logic App Request triggers record no body for chunked requests, so Teams cards failed (`MissingOrInvalidBotMessageRequest`) | Workflow clients send `Content-Length` |
+| The Sentinel test rule had 7 entity mappings; the maximum is 5 | Split into two rules |
+| First ingestion into a new custom table took about 7 minutes | Test rule window `PT1H` with an `ingestion_time()` filter |
+| Graph `roleEligibilitySchedules` returns 400 `AadPremiumLicenseRequired` without Entra ID P2 | Role lookup falls back to active roles |
+| KQL `title` is a keyword and failed as a `let` name | Renamed, plus a test that no `let` name is a keyword |
+| Log Analytics returns datetimes as `DateTimeOffset` values, so related incident dates showed 0001-01-01 | Read as values |
+| The Key Vault reference stayed on the placeholder after the secret was set | The pipeline refreshes Key Vault references (`configreferences/appsettings/refresh`), restarts, and checks they're `Resolved` |
+| Card text showed literal backslashes | Markdown escaping removed (TextRuns never render markdown) |
+| A Teams card alone tagged incidents `soar-actioned` | Tagged only for real response actions |

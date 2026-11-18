@@ -9,6 +9,9 @@
 # Installs the runner plus the tools DESIGN.md 13.2 lists for a client deploy runner: Azure CLI with Bicep,
 # PowerShell 7, the .NET SDK and Azure Functions Core Tools. Jobs must not cache Azure credentials (13.2), so
 # the runner runs as an unprivileged user and each workflow signs in with OIDC.
+#
+# --no-default-labels drops self-hosted, Linux and X64, so the runner only takes jobs that ask for its own labels
+# (deploy-client.yml) and never a CI job.
 
 package_update: true
 package_upgrade: true
@@ -61,7 +64,7 @@ write_files:
 
       if [ -s "$TOKEN_FILE" ]; then
         TOKEN="$(cat "$TOKEN_FILE")"
-        su runner -c "./config.sh --unattended --url '$REPO_URL' --token '$TOKEN' --name '$RUNNER_NAME' --labels '$RUNNER_LABELS' --work _work --replace"
+        su runner -c "./config.sh --unattended --url '$REPO_URL' --token '$TOKEN' --name '$RUNNER_NAME' --labels '$RUNNER_LABELS' --no-default-labels --work _work --replace"
         ./svc.sh install runner
         ./svc.sh start
       else

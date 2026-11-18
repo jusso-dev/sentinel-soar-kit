@@ -12,7 +12,7 @@ namespace Soar.Core.Enrichment;
 /// Phishing data (DESIGN.md 7.1 steps 2, 3 and 5): copies and near copies still in mailboxes, their
 /// authentication results, and who clicked. Advanced Hunting through Graph (ThreatHunting.Read.All).
 /// </summary>
-public sealed class EmailEnrichmentSource(IHuntingClient hunting, IOptionsMonitor<SoarOptions> options) : IEnrichmentSource
+public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLookup threatIntel, IOptionsMonitor<SoarOptions> options) : IEnrichmentSource
 {
     public string Name => "email";
     public int Order => 50;
@@ -31,7 +31,10 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IOptionsMonito
         var artefacts = await hunting.QueryAsync(HuntingQueries.MessageArtefacts(ids, window), window, ct).ConfigureAwait(false);
         var domains = artefacts.Where(r => r.Str("Kind") == "domain").Select(r => r.Str("Value")).OfType<string>()
             .Concat(incident.Indicators.Where(i => i.Type == IndicatorType.Url).Select(i => new Uri(i.Value).Host))
-            .Where(EntityValidator.IsDomain).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
+            .Where(EntityValidator.IsDomain)
+            // Allowlisted domains (SharePoint, the client's own) would pull unrelated mail in as near copies.
+            .Where(d => !AllowlistGuard.IsAllowedDomain(d, config.Allowlist.Domains))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
         var hashes = artefacts.Where(r => r.Str("Kind") == "sha256").Select(r => r.Str("Value")).OfType<string>()
             .Where(EntityValidator.IsSha256).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
         var pairs = incident.MailMessages.Where(m => m.Sender is not null && !string.IsNullOrWhiteSpace(m.Subject))
@@ -52,13 +55,20 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IOptionsMonito
                 string.Equals(r.Str("IsNearCopy"), "true", StringComparison.OrdinalIgnoreCase)))
             .Where(c => EntityValidator.IsNetworkMessageId(c.NetworkMessageId) && EntityValidator.IsEmailAddress(c.Recipient))
             .ToList();
-        if (copies.Count > config.Phishing.MaxCopies)
+        var truncated = copies.Count > config.Phishing.MaxCopies;
+        if (truncated)
         {
             notes.Add($"More than {config.Phishing.MaxCopies} copies found; only the first {config.Phishing.MaxCopies} are listed.");
             copies = copies.Take(config.Phishing.MaxCopies).ToList();
         }
 
-        // 3. Who clicked (needs Defender for Office 365 Plan 2 for UrlClickEvents).
+        // 3. Threat intel on the message's URL domains and attachment hashes (DESIGN.md 7.1), which the incident
+        // entities often don't carry. A failure here fails the source, so "clean" can't be claimed without it.
+        IReadOnlySet<string> tiHits = domains.Count + hashes.Count == 0
+            ? new HashSet<string>()
+            : await threatIntel.FindMatchesAsync([.. domains, .. hashes], ct).ConfigureAwait(false);
+
+        // 4. Who clicked (needs Defender for Office 365 Plan 2 for UrlClickEvents).
         var clicks = new List<UrlClick>();
         var clicksChecked = false;
         if (config.Licences.DefenderForOffice365Plan >= 2)
@@ -78,7 +88,8 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IOptionsMonito
 
         return incident.With(e => e with
         {
-            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked },
+            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked, CopiesTruncated = truncated },
+            ThreatIntelMatches = [.. e.ThreatIntelMatches.Concat(domains.Concat(hashes).Where(tiHits.Contains)).Distinct(StringComparer.OrdinalIgnoreCase)],
             Notes = [.. e.Notes, .. notes],
         });
     }
@@ -114,9 +125,16 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
         var findings = new List<InboxRuleFinding>();
         foreach (var account in incident.Accounts.Take(config.FanOut.MaxUsers))
         {
+            var folders = new Dictionary<string, string?>(StringComparer.Ordinal);
             foreach (var rule in await rules.ListInboxRulesAsync(account.TargetId, ct).ConfigureAwait(false))
             {
-                var folder = rule.MoveToFolder is null ? null : await rules.GetFolderNameAsync(account.TargetId, rule.MoveToFolder, ct).ConfigureAwait(false);
+                string? folder = null;
+                if (rule.MoveToFolder is { } folderId && !folders.TryGetValue(folderId, out folder))
+                {
+                    folder = await rules.GetFolderNameAsync(account.TargetId, folderId, ct).ConfigureAwait(false);
+                    folders[folderId] = folder;
+                }
+
                 findings.Add(Assess(account.TargetId, rule, folder, OwnDomain(account), config.Allowlist.Domains));
             }
         }
@@ -273,7 +291,7 @@ public sealed class OAuthGrantEnrichmentSource(IOAuthGrantClient grants, IUserDi
 /// Runs the protected identity guard over the incident's accounts so noise reduction can refuse to close
 /// incidents involving protected identities. Anything not cleared counts as protected (fail closed).
 /// </summary>
-public sealed class ProtectedAccountSource(ProtectedIdentityGuard guard) : IEnrichmentSource
+public sealed class ProtectedAccountSource(ProtectedIdentityGuard guard, IOptionsMonitor<SoarOptions> options) : IEnrichmentSource
 {
     public string Name => "protected identities";
     public int Order => 1;
@@ -284,7 +302,10 @@ public sealed class ProtectedAccountSource(ProtectedIdentityGuard guard) : IEnri
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
         var protectedAccounts = new List<string>();
-        foreach (var account in incident.Accounts)
+        var max = options.CurrentValue.Enrichment.MaxEntities;
+        // Every account past the cap counts as protected (unchecked), so noise reduction won't close the incident.
+        protectedAccounts.AddRange(incident.Accounts.Skip(max).Select(a => $"{a.Upn ?? a.TargetId} (not checked: over {max} accounts)"));
+        foreach (var account in incident.Accounts.Take(max))
         {
             var result = await guard.CheckAsync(account.TargetId, ct).ConfigureAwait(false);
             if (!result.Allowed)

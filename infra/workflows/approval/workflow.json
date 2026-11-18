@@ -12,7 +12,6 @@
             "type": "object",
             "required": [
               "instanceId",
-              "callbackUrl",
               "card"
             ],
             "properties": {
@@ -42,9 +41,6 @@
                 "type": "integer"
               },
               "correlationId": {
-                "type": "string"
-              },
-              "callbackUrl": {
                 "type": "string"
               },
               "card": {
@@ -78,6 +74,14 @@
           },
           "path": "/v1.0/teams/conversation/gatherinput/poster/Flow bot/location/@{encodeURIComponent('Channel')}/$subscriptions"
         },
+        "runtimeConfiguration": {
+          "secureData": {
+            "properties": [
+              "inputs",
+              "outputs"
+            ]
+          }
+        },
         "limit": {
           "timeout": "@{concat('PT', string(triggerBody()?['timeoutMinutes']), 'M')}"
         }
@@ -91,7 +95,7 @@
         },
         "inputs": {
           "method": "POST",
-          "uri": "@triggerBody()?['callbackUrl']",
+          "uri": "@{parameters('responderBaseUrl')}/api/approvals/@{encodeUriComponent(triggerBody()?['instanceId'])}",
           "headers": {
             "Content-Type": "application/json"
           },
@@ -103,6 +107,14 @@
           "authentication": {
             "type": "ManagedServiceIdentity",
             "audience": "@parameters('responderAudience')"
+          }
+        },
+        "runtimeConfiguration": {
+          "secureData": {
+            "properties": [
+              "inputs",
+              "outputs"
+            ]
           }
         },
         "operationOptions": "DisableAsyncPattern"

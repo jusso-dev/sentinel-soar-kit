@@ -85,6 +85,18 @@ public class NewGraphClientTests
     }
 
     [Fact]
+    public async Task Grants_follow_every_page()
+    {
+        _stub.Respond(HttpStatusCode.OK, $$"""{"value":[{"id":"g1","clientId":"sp1","consentType":"Principal","principalId":"u1","resourceId":"r1","scope":"Mail.Read"}],"@odata.nextLink":"{{Base}}oauth2PermissionGrants?$skiptoken=abc"}""")
+            .Respond(HttpStatusCode.OK, """{"value":[{"id":"g2","clientId":"sp1","consentType":"Principal","principalId":"u2","resourceId":"r1","scope":"Mail.Read"}]}""");
+
+        var grants = await new GraphOAuthGrantClient(_stub.Client(Base)).ListGrantsForClientAsync("sp1", default);
+
+        Assert.Equal(["g1", "g2"], grants.Select(g => g.Id));
+        Assert.Equal($"{Base}oauth2PermissionGrants?$skiptoken=abc", _stub.Requests[1].Url);
+    }
+
+    [Fact]
     public async Task Risk_level_defaults_to_none_when_user_isnt_risky()
     {
         _stub.Respond(HttpStatusCode.NotFound, "{}");

@@ -16,16 +16,28 @@ public class IncidentWorkflowTests
 {
     private readonly Kit _kit = new();
 
-    private sealed class InProcessOperations(Kit kit, ApprovalDecision? decision) : IWorkflowOperations
+    private sealed class InProcessOperations(Kit kit, params ApprovalDecision?[] decisions) : IWorkflowOperations
     {
+        private int _next;
         public List<ApprovalRequest> ApprovalRequests { get; } = [];
         public TimeSpan? WaitedFor { get; private set; }
+        public string? FailStep { get; init; }
+        public bool FailApprovalRequest { get; init; }
 
         public Task<PlanResult> PlanAsync(WorkflowInput input) => kit.Workflow.PlanAsync(input, default);
-        public Task<ActionResult> RunStepAsync(RunStepInput input) => kit.Workflow.RunStepAsync(input, default);
+
+        public Task<ActionResult> RunStepAsync(RunStepInput input) =>
+            input.Step.ActionName == FailStep
+                ? throw new InvalidOperationException("activity host crashed")
+                : kit.Workflow.RunStepAsync(input, default);
 
         public Task RequestApprovalAsync(ApprovalRequest request)
         {
+            if (FailApprovalRequest)
+            {
+                throw new HttpRequestException("Logic App down");
+            }
+
             ApprovalRequests.Add(request);
             return Task.CompletedTask;
         }
@@ -33,13 +45,14 @@ public class IncidentWorkflowTests
         public Task<ApprovalDecision?> WaitForApprovalAsync(TimeSpan timeout)
         {
             WaitedFor = timeout;
-            return Task.FromResult(decision);
+            return Task.FromResult(_next < decisions.Length ? decisions[_next++] : null);
         }
 
         public Task<ApprovalCheck> ValidateApprovalAsync(ValidateApprovalInput input) =>
             kit.Approvals.ValidateAsync(input.Decision, input.Steps, default);
 
         public Task WriteBackAsync(WriteBackInput input) => kit.Workflow.WriteBackAsync(input, default);
+        public DateTimeOffset UtcNow => kit.Time.GetUtcNow();
     }
 
     private async Task<(IReadOnlyList<StepOutcome> Outcomes, InProcessOperations Ops)> Run(
@@ -115,9 +128,66 @@ public class IncidentWorkflowTests
     [Fact]
     public async Task Approval_from_someone_outside_the_approver_group_is_refused()
     {
-        var (outcomes, _) = await Run("identity-high", PlaybookTypes.RespondUser, new ApprovalDecision(true, Kit.OutsiderUpn));
-        Assert.Equal(GuardCodes.NotApprover, Assert.Single(outcomes, o => o.Step.ActionName == ActionNames.DisableUser).Result.ErrorCode);
+        var (outcomes, ops) = await Run("identity-high", PlaybookTypes.RespondUser, new ApprovalDecision(true, Kit.OutsiderUpn));
+
+        // Refused, card posted again; nobody valid answered, so it timed out.
+        Assert.Equal(2, ops.ApprovalRequests.Count);
+        Assert.Contains(ops.ApprovalRequests[1].Notes, n => n.Contains("not in the approver group", StringComparison.Ordinal));
+        Assert.Equal(GuardCodes.TimedOut, Assert.Single(outcomes, o => o.Step.ActionName == ActionNames.DisableUser).Result.ErrorCode);
         Assert.DoesNotContain(_kit.Identity.Calls, c => c.StartsWith("enabled=", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Deny_from_someone_outside_the_approver_group_does_not_cancel_containment()
+    {
+        var ops = new InProcessOperations(_kit, new ApprovalDecision(false, Kit.OutsiderUpn), Approved);
+        var outcomes = await IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("identity-high"), PlaybookTypes.RespondUser, "c"), "i", ops);
+
+        // The card is posted again and the real approver's answer counts.
+        Assert.Equal(2, ops.ApprovalRequests.Count);
+        Assert.Contains(ops.ApprovalRequests[1].Notes, n => n.Contains(Kit.OutsiderUpn, StringComparison.Ordinal));
+        Assert.Equal(ActionStatus.Succeeded, Assert.Single(outcomes, o => o.Step.ActionName == ActionNames.DisableUser).Result.Status);
+    }
+
+    [Fact]
+    public async Task Repeated_answers_from_non_approvers_stop_after_three_cards()
+    {
+        var outsider = new ApprovalDecision(true, Kit.OutsiderUpn);
+        var ops = new InProcessOperations(_kit, outsider, outsider, outsider, Approved);
+        var outcomes = await IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("identity-high"), PlaybookTypes.RespondUser, "c"), "i", ops);
+
+        Assert.Equal(IncidentWorkflow.MaxApprovalRounds, ops.ApprovalRequests.Count);
+        Assert.Equal(GuardCodes.NotApprover, Assert.Single(outcomes, o => o.Step.ActionName == ActionNames.DisableUser).Result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Timed_out_and_denied_steps_get_audit_rows()
+    {
+        await Run("identity-high", PlaybookTypes.RespondUser, decision: null);
+        var row = _kit.Audit.Records.Single(r => r.Action == ActionNames.DisableUser);
+        Assert.Equal((GuardCodes.TimedOut, "Skipped", "skip:timed-out"), (row.ErrorCode, row.Result, row.Decision));
+    }
+
+    [Fact]
+    public async Task A_failed_step_activity_still_runs_later_steps_and_writes_back()
+    {
+        var ops = new InProcessOperations(_kit, Approved) { FailStep = ActionNames.RevokeSessions };
+        var outcomes = await IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("identity-high"), PlaybookTypes.RespondUser, "c"), "i", ops);
+
+        Assert.Equal("activity-failed", outcomes.Single(o => o.Step.ActionName == ActionNames.RevokeSessions).Result.ErrorCode);
+        Assert.Equal(ActionStatus.Succeeded, outcomes.Single(o => o.Step.ActionName == ActionNames.DisableUser).Result.Status);
+        Assert.Single(_kit.Incidents.Comments);
+    }
+
+    [Fact]
+    public async Task A_failed_approval_request_still_writes_back()
+    {
+        var ops = new InProcessOperations(_kit, Approved) { FailApprovalRequest = true };
+        var outcomes = await IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("identity-high"), PlaybookTypes.RespondUser, "c"), "i", ops);
+
+        Assert.Equal("approval-request-failed", outcomes.Single(o => o.Step.ActionName == ActionNames.DisableUser).Result.ErrorCode);
+        Assert.Single(_kit.Incidents.Comments);
+        Assert.Contains("soar-failed", Assert.Single(_kit.Incidents.Labels).Labels);
     }
 
     [Fact]
@@ -125,9 +195,11 @@ public class IncidentWorkflowTests
     {
         _kit.Directory.AddToGroup(Kit.ApproverGroupId, Kit.AliceId);
 
-        var (outcomes, _) = await Run("identity-high", PlaybookTypes.RespondUser, new ApprovalDecision(true, Kit.AliceUpn));
+        var (outcomes, ops) = await Run("identity-high", PlaybookTypes.RespondUser, new ApprovalDecision(true, Kit.AliceUpn));
 
-        Assert.Equal(GuardCodes.SelfApproval, Assert.Single(outcomes, o => o.Step.ActionName == ActionNames.DisableUser).Result.ErrorCode);
+        Assert.Contains(ops.ApprovalRequests[1].Notes, n => n.Contains("their own account", StringComparison.Ordinal));
+        Assert.Equal(GuardCodes.TimedOut, Assert.Single(outcomes, o => o.Step.ActionName == ActionNames.DisableUser).Result.ErrorCode);
+        Assert.DoesNotContain(_kit.Identity.Calls, c => c.StartsWith("enabled=", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -183,6 +255,7 @@ public class IncidentWorkflowTests
 
         public Task<ApprovalCheck> ValidateApprovalAsync(ValidateApprovalInput input) => kit.Approvals.ValidateAsync(input.Decision, input.Steps, default);
         public Task WriteBackAsync(WriteBackInput input) => kit.Workflow.WriteBackAsync(input, default);
+        public DateTimeOffset UtcNow => kit.Time.GetUtcNow();
     }
 
     [Fact]
@@ -286,6 +359,13 @@ public class ApprovalValidatorTests
         _kit.Directory.AddToGroup(Kit.ApproverGroupId, Kit.AliceId);
         var steps = new[] { UserStep[0] with { TargetId = Kit.AliceUpn } };
         Assert.Equal(GuardCodes.SelfApproval, (await _kit.Approvals.ValidateAsync(new(true, Kit.AliceUpn), steps, default)).Code);
+    }
+
+    [Fact]
+    public async Task Deny_from_an_approver_counts_but_from_anyone_else_does_not()
+    {
+        Assert.Equal(GuardCodes.Denied, (await _kit.Approvals.ValidateAsync(new(false, Kit.ApproverUpn), UserStep, default)).Code);
+        Assert.Equal(GuardCodes.NotApprover, (await _kit.Approvals.ValidateAsync(new(false, Kit.OutsiderUpn), UserStep, default)).Code);
     }
 
     [Fact]

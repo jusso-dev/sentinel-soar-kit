@@ -54,4 +54,6 @@ internal sealed class DurableWorkflowOperations(TaskOrchestrationContext context
 
     public Task WriteBackAsync(WriteBackInput input) =>
         context.CallActivityAsync(nameof(SoarActivities.WriteBackActivity), input, Retry);
+
+    public DateTimeOffset UtcNow => new(context.CurrentUtcDateTime, TimeSpan.Zero);
 }

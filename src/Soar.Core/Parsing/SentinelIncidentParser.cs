@@ -86,6 +86,8 @@ public static class SentinelIncidentParser
             IncidentArmId = armId!,
             IncidentNumber = props.ValueKind == JsonValueKind.Object && props.TryGetProperty("incidentNumber", out var n)
                 && n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out var num) ? num : null,
+            CreatedTime = DateTimeOffset.TryParse(GetString(props, "createdTimeUtc"), System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal, out var created) ? created : null,
             Title = Truncate(GetString(props, "title"), 512) ?? "",
             Severity = ParseSeverity(GetString(props, "severity")),
             ProductNames = GetStringArray(props, "additionalData", "alertProductNames"),

@@ -25,7 +25,7 @@ param registrationToken string = ''
 @description('Repository URL the runner registers to.')
 param repoUrl string = 'https://github.com/jusso-dev/sentinel-soar-kit'
 
-@description('Runner labels. DESIGN.md 10.7: self-hosted plus the client name.')
+@description('Comma-separated runner labels. DESIGN.md 10.7: soar-deploy plus the client name. No default labels are added.')
 param labels string
 
 @description('GitHub Actions runner version and the SHA-256 of its linux-x64 tarball (from the release notes).')

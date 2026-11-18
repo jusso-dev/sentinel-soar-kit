@@ -52,6 +52,7 @@ public class DefenderClientTests
         _stub.Respond(HttpStatusCode.OK, $$"""{"value":[{"id":"a","status":"{{status}}"}]}""");
         Assert.Equal(expected, await Client.HasPendingMachineActionAsync("m1", MachineActionTypes.Isolate, default));
         Assert.Contains("machineId eq 'm1' and type eq 'Isolate'", Uri.UnescapeDataString(_stub.Requests[0].Url), StringComparison.Ordinal);
+        Assert.Contains("(status eq 'Pending' or status eq 'InProgress')", Uri.UnescapeDataString(_stub.Requests[0].Url), StringComparison.Ordinal);
     }
 
     [Fact]

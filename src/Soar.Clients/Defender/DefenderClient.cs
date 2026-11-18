@@ -31,7 +31,8 @@ public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defen
     /// <summary>Pending or in-progress action of the same type, so we don't stack on AIR or attack disruption.</summary>
     public async Task<bool> HasPendingMachineActionAsync(string machineId, string actionType, CancellationToken ct)
     {
-        var filter = $"machineId eq {ODataString(machineId)} and type eq {ODataString(actionType)}";
+        // Filter on status server side: a device with a long action history could push the pending one out of a top-N page.
+        var filter = $"machineId eq {ODataString(machineId)} and type eq {ODataString(actionType)} and (status eq 'Pending' or status eq 'InProgress')";
         var node = await GetAsync($"machineactions?$filter={Uri.EscapeDataString(filter)}&$top=20", ct).ConfigureAwait(false);
         return (node?["value"]?.AsArray() ?? []).Any(a => (string?)a?["status"] is "Pending" or "InProgress");
     }

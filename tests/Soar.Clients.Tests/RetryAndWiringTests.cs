@@ -84,8 +84,4 @@ public class ServiceWiringTests
         Assert.IsType<global::Azure.Identity.ManagedIdentityCredential>(ServiceCollectionExtensions.CreateCredential(new ClientOptions { ManagedIdentityClientId = Guid.NewGuid().ToString() }));
         Assert.IsType<global::Azure.Identity.DefaultAzureCredential>(ServiceCollectionExtensions.CreateCredential(new ClientOptions()));
     }
-
-    [Fact]
-    public void Approval_callback_url_is_escaped() =>
-        Assert.Equal("https://func.example/api/approvals/respond-user-abc", ApprovalWorkflowClient.CallbackUrl(new Uri("https://func.example/"), "respond-user-abc").ToString());
 }
