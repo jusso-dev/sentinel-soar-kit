@@ -1,0 +1,15 @@
+# Starter templates
+
+Copy-ready starting points for extending the kit. Nothing in this folder is compiled, deployed or tested where it
+sits; each file says where it goes. The step-by-step guide, with a worked example, is
+[docs/extending.md](../docs/extending.md).
+
+| You want to | Start from | Goes to |
+|---|---|---|
+| Respond to a new kind of incident (a playbook) | `pwsh scripts/New-SoarPlaybook.ps1 -Name respond-<name> -QuickWin <key>` creates the Logic App workflow from `infra/workflows/notify/workflow.json` and lists every other edit | `infra/workflows/respond-<name>/` |
+| Plan the playbook's steps | [playbook/DecisionEngine.Plan.cs.txt](playbook/DecisionEngine.Plan.cs.txt) | `src/Soar.Core/Decisions/DecisionEngine.cs` |
+| Route incidents to it in Sentinel | [playbook/automation-rule.bicep.txt](playbook/automation-rule.bicep.txt) | `infra/modules/sentinelAutomationRules.bicep` |
+| Test it | [playbook/PlaybookTests.cs](playbook/PlaybookTests.cs), [playbook/fixture.json](playbook/fixture.json) | `tests/Soar.Core.Tests/Playbooks/`, `tests/fixtures/incidents/` |
+| Add a response action (a new API call) | [action/ExampleUserAction.cs](action/ExampleUserAction.cs), [action/ExampleUserActionTests.cs](action/ExampleUserActionTests.cs) | `src/Soar.Core/Actions/<Area>/`, `tests/Soar.Core.Tests/Actions/` |
+| Look something up before deciding | [enrichment/ExampleSource.cs](enrichment/ExampleSource.cs) | `src/Soar.Core/Enrichment/` |
+| Onboard a new client | `clients/_template/` | `clients/<client>/` ([deployment.md](../docs/deployment.md#2-client-folder)) |

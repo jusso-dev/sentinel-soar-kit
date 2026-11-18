@@ -1,0 +1,24 @@
+// STARTER TEMPLATE. Paste into src/Soar.Core/Decisions/DecisionEngine.cs and add one line to the switch in Plan():
+//     PlaybookTypes.RespondExample => PlanExample(ctx),
+// Plan only. Never call an API here: the action pipeline re-checks guards, mode and approval at run time, and the
+// fan-out caps and the client's mode are applied after this returns.
+
+    // <What the playbook responds to>. <Which steps are automatic and which need approval, and why>.
+    private static List<PlannedStep> PlanExample(PlanContext ctx)
+    {
+        var incident = ctx.Incident;
+        if (incident.Accounts.Count == 0)
+        {
+            ctx.Notes.Add("No valid account entities, so no actions.");   // Notes end up in the comment and on the card.
+            return [];
+        }
+
+        var steps = new List<PlannedStep>();
+        foreach (var account in incident.Accounts)
+        {
+            steps.Add(new(ActionNames.RevokeSessions, TargetKind.User, account.TargetId, ActionMode.Auto, $"Example: {incident.Title}"));
+            steps.Add(new(ActionNames.ForcePasswordChange, TargetKind.User, account.TargetId, ActionMode.RequiresApproval, "Example: needs a person"));
+        }
+
+        return steps;
+    }

@@ -40,6 +40,8 @@ Give each environment a deployment branch rule that allows `main` only (Settings
 
 ## 2. Client folder
 
+`clients/_template/` is the starter template for a client. Copy it:
+
 ```sh
 cp -r clients/_template clients/<client>
 ```

@@ -5,9 +5,10 @@ A reusable, C#-first SOAR kit for Microsoft-only environments: Microsoft Sentine
 **Status:** the whole kit is built: responder code, Bicep, Logic App workflows, Teams cards, every quick win in [DESIGN.md](DESIGN.md) section 7, the PowerShell onboarding scripts, and the CI, release and deploy pipelines. It's tested locally (unit tests, Pester, Bicep lint, a local Functions host) and end to end in a dev tenant without Defender licences, including the Teams approval round trip ([docs/dev-testing.md](docs/dev-testing.md)). Not yet run against real Defender incidents; what that must confirm is in [docs/deployment.md](docs/deployment.md#to-verify-in-the-dev-tenant) and DESIGN.md section 19.
 
 - Design: [DESIGN.md](DESIGN.md) (section 11.6 lists what's built and the decisions the code made)
-- Architecture: components, permissions, security boundaries and how it works inside, with 15 Azure diagrams: [docs/architecture.md](docs/architecture.md) (PDF: [docs/architecture.pdf](docs/architecture.pdf), diagrams at full size: [docs/architecture-diagrams.pdf](docs/architecture-diagrams.pdf))
+- Architecture: components, permissions, security boundaries and how it works inside, with 16 Azure diagrams: [docs/architecture.md](docs/architecture.md) (PDF: [docs/architecture.pdf](docs/architecture.pdf), diagrams at full size: [docs/architecture-diagrams.pdf](docs/architecture-diagrams.pdf))
 - Deployment and onboarding: [docs/deployment.md](docs/deployment.md)
 - Developer guide: [docs/development.md](docs/development.md)
+- **Adding a new automation** (playbook, action or enrichment), with starter templates: [docs/extending.md](docs/extending.md) and [templates/](templates/README.md)
 - Dev tenant testing without Defender licences: [docs/dev-testing.md](docs/dev-testing.md)
 - Runbook (kill switch, rollback, protected targets): [docs/runbook.md](docs/runbook.md)
 
@@ -87,9 +88,10 @@ infra/
   onboarding/        One-off subscription-scope role for the deploy identity.
   lighthouse/        Azure Lighthouse offer.
 clients/_template/   soar.config.json and bicepparam files to copy per client.
+templates/           Starter code for a new playbook, action or enrichment source (docs/extending.md).
 schemas/             soar.config.json schema.
 scripts/             PowerShell onboarding and operations, with Pester tests.
 tools/replay/        Posts a fixture to a local responder.
-docs/                Architecture, deployment, development and runbook.
+docs/                Architecture, extending, deployment, development and runbook.
 .github/workflows/   CI, release, deploy.
 ```

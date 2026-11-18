@@ -60,6 +60,8 @@ DryRun still runs the guards, so a "would have done" audit row is honest about w
 
 ### Adding an action
 
+The full guide, including new playbooks and enrichment sources and the starter templates in `templates/`, is [extending.md](extending.md). In short:
+
 1. Add a name to `ActionNames`.
 2. Add a class deriving from `ResponseActionBase` (or `UserActionBase` / `DeviceActionBase` to get the right guard). Implement `CheckGuardsAsync`, `ExecuteCoreAsync` and, if the API allows, `RollbackCoreAsync`. Don't add your own kill switch, idempotency or audit; the base class does that.
 3. Register it in `Soar.Core.ServiceCollectionExtensions` and in `tests/Soar.Testing/Kit.cs`.

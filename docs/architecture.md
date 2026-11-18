@@ -432,6 +432,10 @@ Each Sentinel automation rule runs one thin workflow on incident creation. Every
 | 54 | Respond: inbox rule or forwarding | Defender for Office 365 or Cloud Apps inbox rule titles | `respond-inbox-rule` | `inboxRules` | `delete-inbox-rule` approval per suspicious rule; mailbox forwarding is a manual note |
 | 55 | Respond: risky OAuth consent | `soar-oauth-consent` label, App Governance, or Cloud Apps consent alert | `respond-oauth-consent` | `riskyOAuthConsent` | `revoke-oauth-grant` approval (high-risk scopes only) and `revoke-sessions` approval per user. Disabling the service principal stays manual |
 
+![Adding a playbook](architecture/img/16-extending.png)
+
+To add a playbook, see [extending.md](extending.md): `scripts/New-SoarPlaybook.ps1` creates the workflow from `notify`, and `templates/` has the plan method, automation rule and tests to copy.
+
 After planning, the fan-out caps (5 users, 10 devices, 20 indicators per incident) turn every Auto step of that kind into an approval step, and then the mode applies (section 11). Two helper workflows serve the responder: `approval` (posts the card, waits for the response with the card's timeout, POSTs the decision back) and `post-card` (posts a card to the normal or priority channel, optionally emails, returns 502 if Teams fails so the responder records it).
 
 ## 14. Data, state and retention

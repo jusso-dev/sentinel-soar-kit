@@ -1,5 +1,5 @@
 @page { size: A4; margin: 16mm 14mm 18mm 14mm;
-  @bottom-center { content: "Sentinel SOAR kit: architecture  ·  page " counter(page) " of " counter(pages); font: 8pt Helvetica, Arial, sans-serif; color: #6b7280; } }
+  @bottom-center { content: "Sentinel SOAR kit  ·  page " counter(page) " of " counter(pages); font: 8pt Helvetica, Arial, sans-serif; color: #6b7280; } }
 html { font: 9.5pt/1.45 Helvetica, Arial, sans-serif; color: #1f2328; }
 h1 { font-size: 20pt; color: #0b3d75; border-bottom: 3px solid #0078d4; padding-bottom: 4pt; margin-top: 0; }
 h2 { font-size: 14pt; color: #0b3d75; border-bottom: 1px solid #d0d7de; padding-bottom: 2pt; margin-top: 18pt; page-break-after: avoid; }

@@ -512,3 +512,23 @@ with diagram("15-local-harness", "Local development harness (Aspire, never a dep
     func >> Edge(label="AzureWebJobsStorage") >> azurite
     func >> Edge(label="SOAR_ASPIRE_HOSTED\nOpenTelemetry", style="dotted") >> dash
     func >> Edge(label="OFFLINE stubs only", style="dashed", color="#d13438") >> azure
+
+
+# 16. Extending: what a new playbook touches ---------------------------------------------------------------------
+with diagram("16-extending", "Adding a playbook: what you write and what you get for free"):
+    with Cluster("You write  (templates/, scripts/New-SoarPlaybook.ps1)", graph_attr=MSP):
+        rule = Sentinel("Automation rule\nsentinelAutomationRules.bicep\norder 56+, quick win")
+        wf = LogicApps("respond-<name>\ncopied from notify\nby New-SoarPlaybook.ps1")
+        plan = Policy("Plan method\nDecisionEngine.cs\nactions, Auto or Approval")
+        cfg = Templates("PlaybookTypes, QuickWins,\nschema, client configs,\npermission map")
+        tests = Csharp("Fixture, plan tests,\ndecision snapshot")
+    with Cluster("Already there, shared by every playbook", graph_attr=VNET):
+        intake = FunctionApps("Intake\nauth, size, parse,\nvalidate, dedupe")
+        orch = FunctionApps("Orchestration\nmode, approval cards,\ntimeouts, write-back")
+        pipe = ConditionalAccess("Action pipeline\nkill switch, idempotency,\nguards, DryRun, audit")
+        approval = LogicApps("approval, post-card\nworkflows")
+    rule >> wf >> intake >> orch >> pipe
+    orch >> approval
+    plan >> Edge(style="dashed", label="called by") >> orch
+    cfg >> Edge(style="dotted") >> plan
+    tests >> Edge(style="dotted") >> plan

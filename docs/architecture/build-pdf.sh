@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds docs/architecture.pdf from docs/architecture.md and the PNGs in docs/architecture/img.
+# Builds docs/architecture.pdf, docs/extending.pdf and docs/architecture-diagrams.pdf from the markdown and the PNGs in docs/architecture/img.
 # Needs pandoc and weasyprint (brew install pandoc weasyprint). Run render.py first if the diagrams changed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -11,6 +11,16 @@ pandoc architecture.md \
   --output architecture/.architecture.html
 weasyprint --base-url . architecture/.architecture.html architecture.pdf
 rm -f architecture/.architecture.html
+
+# Extending guide, same style.
+pandoc extending.md \
+  --from gfm --to html5 --standalone \
+  --metadata title="Sentinel SOAR kit: extending" --metadata pagetitle="Sentinel SOAR kit: extending" \
+  --variable title="" \
+  --css architecture/pdf.css --embed-resources --resource-path=. \
+  --output architecture/.extending.html
+weasyprint --base-url . architecture/.extending.html extending.pdf
+rm -f architecture/.extending.html
 
 # Diagram atlas: one diagram per landscape A3 page, titled, at full size.
 {
@@ -27,4 +37,4 @@ rm -f architecture/.architecture.html
 } > architecture/.diagrams.html
 weasyprint --base-url . architecture/.diagrams.html architecture-diagrams.pdf
 rm -f architecture/.diagrams.html
-echo "Wrote docs/architecture.pdf and docs/architecture-diagrams.pdf"
+echo "Wrote docs/architecture.pdf, docs/extending.pdf and docs/architecture-diagrams.pdf"

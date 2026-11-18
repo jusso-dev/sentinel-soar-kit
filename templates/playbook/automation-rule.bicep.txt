@@ -1,0 +1,14 @@
+// STARTER TEMPLATE. Paste into the createRules array in infra/modules/sentinelAutomationRules.bicep.
+// Keep conditions loose; the responder decides in code. Use the next free order (56 and up) and list it in the
+// header comment of that file. qw() treats a missing quick-win key as on.
+  {
+    name: 'respond-example'                        // stable: seeds the rule's GUID
+    displayName: 'Respond: example'
+    order: 56
+    enabled: qw(quickWins, 'example')              // or true for an always-on playbook
+    conditions: [
+      prop('AlertProductNames', 'Contains', products.idp)                 // products.* are defined at the top of the file
+      prop('IncidentTitle', 'Contains', [ 'example title', 'Example title' ])
+    ]
+    actions: [ playbook(logicAppId, tenant().tenantId, 'respond-example') ]
+  }
