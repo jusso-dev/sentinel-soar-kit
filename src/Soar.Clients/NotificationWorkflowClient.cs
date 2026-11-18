@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Soar.Clients.Http;
@@ -29,7 +28,10 @@ public sealed class NotificationWorkflowClient(HttpClient http, Uri workflowUrl)
             },
         };
 
-        using var response = await http.PostAsJsonAsync(workflowUrl, payload, Json, ct).ConfigureAwait(false);
+        // Buffered, not PostAsJsonAsync: that streams with chunked encoding and no Content-Length, and the Logic
+        // App trigger then records no body, so triggerBody() is null (found in the dev tenant: every card failed).
+        using var content = WorkflowContent.Json(payload, Json);
+        using var response = await http.PostAsync(workflowUrl, content, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
             var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);

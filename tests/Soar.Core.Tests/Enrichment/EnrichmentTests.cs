@@ -107,6 +107,25 @@ public class EnrichmentServiceTests
         Assert.Equal(["alice@contoso.com"], r.SharedEntities);
     }
 
+    /// <summary>The real Log Analytics client gives datetimes as DateTimeOffset values, not strings.</summary>
+    [Fact]
+    public async Task Related_incident_dates_from_log_analytics_values_are_read()
+    {
+        var created = new DateTimeOffset(2026, 11, 17, 23, 13, 41, TimeSpan.Zero);
+        _kit.SentinelLogs.Respond = _ =>
+        [
+            new JsonObject
+            {
+                ["IncidentName"] = "abc", ["IncidentNumber"] = 3, ["Title"] = "t", ["Severity"] = "High", ["Status"] = "New",
+                ["CreatedTime"] = JsonValue.Create(created), ["SameTitle"] = false, ["SharedEntities"] = "[\"alice@contoso.com\"]",
+            },
+        ];
+
+        var incident = await Enrich("identity-high", PlaybookTypes.Notify);
+
+        Assert.Equal(created, Assert.Single(incident.Enrichment!.RelatedIncidents).CreatedTime);
+    }
+
     [Fact]
     public async Task Protected_accounts_are_recorded_for_notify()
     {

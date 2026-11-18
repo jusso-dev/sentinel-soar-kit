@@ -81,6 +81,9 @@ public static class IncidentCommentBuilder
         {
             switch (o.Result.Status)
             {
+                // A Teams card isn't a response action, so it doesn't make the incident "actioned".
+                case ActionStatus.Succeeded when o.Step.ActionName == ActionNames.NotifyTeams:
+                    break;
                 case ActionStatus.Succeeded:
                     tags.Add("soar-actioned");
                     if (o.ApprovedBy is not null)

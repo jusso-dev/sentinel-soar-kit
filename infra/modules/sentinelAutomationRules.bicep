@@ -24,6 +24,8 @@
 // To verify in the dev tenant:
 //   - AlertProductNames values. Both the current product names and the legacy SecurityAlert ProductName values
 //     are listed, because which one the automation rule engine compares against isn't documented.
+//     The API rejects Equals on AlertProductNames ("Operator 'Equals' cannot be used"; found in the dev tenant,
+//     18-11-2026), so these use Contains.
 //   - Title matching case sensitivity. Both capitalisations are listed where it matters.
 //   - IncidentLabel NotStartsWith semantics on the update rule (any label vs the whole collection).
 //   - The playbooks must exist before these rules deploy (Sentinel validates them): the pipeline deploys infra
@@ -178,7 +180,7 @@ var createRules = [
     order: 50
     enabled: qw(quickWins, 'riskySignIn')
     conditions: [
-      prop('AlertProductNames', 'Equals', concat(products.idp, products.mdi, products.mdca))
+      prop('AlertProductNames', 'Contains', concat(products.idp, products.mdi, products.mdca))
       prop('AccountAadUserId', 'Contains', [ '-' ])
     ]
     actions: [ playbook(logicAppId, tenant().tenantId, 'respond-user') ]
@@ -191,7 +193,7 @@ var createRules = [
     order: 51
     enabled: qw(quickWins, 'deviceMalware')
     conditions: [
-      prop('AlertProductNames', 'Equals', products.mde)
+      prop('AlertProductNames', 'Contains', products.mde)
       prop('IncidentSeverity', 'Equals', [ 'Medium', 'High' ])
     ]
     actions: [ playbook(logicAppId, tenant().tenantId, 'respond-device') ]
@@ -202,7 +204,7 @@ var createRules = [
     order: 52
     enabled: qw(quickWins, 'phishing')
     conditions: [
-      prop('AlertProductNames', 'Equals', products.mdo)
+      prop('AlertProductNames', 'Contains', products.mdo)
       prop('IncidentTitle', 'Contains', [
         'phish'
         'Phish'
@@ -240,7 +242,7 @@ var createRules = [
     order: 54
     enabled: qw(quickWins, 'inboxRules')
     conditions: [
-      prop('AlertProductNames', 'Equals', concat(products.mdo, products.mdca))
+      prop('AlertProductNames', 'Contains', concat(products.mdo, products.mdca))
       prop('IncidentTitle', 'Contains', [
         'inbox rule'
         'Inbox rule'
@@ -260,9 +262,9 @@ var createRules = [
     conditions: [
       anyOf([
         prop('IncidentLabel', 'Equals', [ 'soar-oauth-consent' ])
-        prop('AlertProductNames', 'Equals', products.appGovernance)
+        prop('AlertProductNames', 'Contains', products.appGovernance)
         allOf([
-          prop('AlertProductNames', 'Equals', products.mdca)
+          prop('AlertProductNames', 'Contains', products.mdca)
           prop('IncidentTitle', 'Contains', [ 'consent', 'Consent', 'OAuth', 'app governance', 'App governance' ])
         ])
       ])

@@ -10,6 +10,9 @@ public sealed class StubHandler : HttpMessageHandler
 
     public List<(HttpMethod Method, string Url, string? Body)> Requests { get; } = [];
 
+    /// <summary>Content-Length as the client would send it (computed before the body is read). Null means chunked.</summary>
+    public List<long?> ContentLengths { get; } = [];
+
     public StubHandler Respond(HttpStatusCode status, string? json = null, Action<HttpResponseMessage>? configure = null)
     {
         _responses.Enqueue(_ =>
@@ -28,6 +31,7 @@ public sealed class StubHandler : HttpMessageHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        ContentLengths.Add(request.Content?.Headers.ContentLength);
         var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
         Requests.Add((request.Method, request.RequestUri!.ToString(), body));
         if (_responses.Count == 0)

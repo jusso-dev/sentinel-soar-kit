@@ -10,12 +10,12 @@ namespace Soar.Core.Tests.Cards;
 public class CardTextTests
 {
     [Theory]
-    [InlineData("[click](https://evil.example)", "\\[click\\]\\(https://evil\\.example\\)")]
-    [InlineData("**bold** _it_", "\\*\\*bold\\*\\* \\_it\\_")]
-    [InlineData("{{DATE(2017-02-14T06:00:00Z)}}", "\\{\\{DATE\\(2017\\-02\\-14T06:00:00Z\\)\\}\\}")]
+    [InlineData("[click](https://evil.example) **bold**", "[click](https://evil.example) **bold**")]
+    [InlineData("soar-test-victim@x.example: #15 (New)", "soar-test-victim@x.example: #15 (New)")]
+    [InlineData("{{DATE(2017-02-14T06:00:00Z)}}", "{ {DATE(2017-02-14T06:00:00Z)}}")]
     [InlineData("line\nbreak\u0007", "line break ")]
     [InlineData(null, "")]
-    public void Safe_escapes_markdown_and_strips_controls(string? input, string expected) => Assert.Equal(expected, CardText.Safe(input));
+    public void Safe_leaves_markdown_as_text_and_strips_controls(string? input, string expected) => Assert.Equal(expected, CardText.Safe(input));
 
     [Fact]
     public void Safe_truncates() => Assert.Equal(new string('a', 10) + "…", CardText.Safe(new string('a', 50), 10));
@@ -68,7 +68,7 @@ public class SoarCardsTests
         Assert.Contains(Elements(card), e => (string?)e["type"] == "Input.Text" && (string?)e["id"] == "comment");
         Assert.Contains(actions, a => (string?)a["type"] == "Action.OpenUrl" && ((string?)a["url"])!.StartsWith("https://security.microsoft.com/incidents/101", StringComparison.Ordinal));
         Assert.Contains("30 minutes", AllText(card), StringComparison.Ordinal);
-        Assert.Contains("disable\\-user", AllText(card), StringComparison.Ordinal);
+        Assert.Contains("disable-user", AllText(card), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -82,7 +82,7 @@ public class SoarCardsTests
             Assert.DoesNotContain("evil", (string?)block["text"], StringComparison.Ordinal);
         }
 
-        Assert.Contains(Elements(card), e => (string?)e["type"] == "TextRun" && ((string?)e["text"])!.Contains("\\[Approve here\\]", StringComparison.Ordinal));
+        Assert.Contains(Elements(card), e => (string?)e["type"] == "TextRun" && ((string?)e["text"])!.Contains("[Approve here]", StringComparison.Ordinal));
         Assert.DoesNotContain(card["actions"]!.AsArray(), a => ((string?)a!["url"])?.Contains("evil", StringComparison.Ordinal) == true);
     }
 
@@ -93,8 +93,8 @@ public class SoarCardsTests
         var step = new PlannedStep(ActionNames.SoftDeleteEmail, TargetKind.Email, incident.MailMessages[0].NetworkMessageId, ActionMode.RequiresApproval, "Suspicious");
         var card = SoarCards.Approval(new ApprovalRequest("i", incident.IncidentArmId, incident.Title, incident.Severity, [step], [], TimeSpan.FromHours(4), "c") { Incident = incident });
 
-        Assert.Contains("New\\-TenantAllowBlockListItems", AllText(card), StringComparison.Ordinal);
-        Assert.Contains("newsletter@marketing\\.example", AllText(card), StringComparison.Ordinal);
+        Assert.Contains("New-TenantAllowBlockListItems", AllText(card), StringComparison.Ordinal);
+        Assert.Contains("newsletter@marketing.example", AllText(card), StringComparison.Ordinal);
         Assert.Contains(card["actions"]!.AsArray(), a => (string?)a!["url"] == SoarCards.TenantAllowBlockListUrl);
     }
 

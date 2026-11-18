@@ -7,6 +7,7 @@ A reusable, C#-first SOAR kit for Microsoft-only environments: Microsoft Sentine
 - Design: [DESIGN.md](DESIGN.md) (section 11.6 lists what's built and the decisions the code made)
 - Deployment and onboarding: [docs/deployment.md](docs/deployment.md)
 - Developer guide: [docs/development.md](docs/development.md)
+- Dev tenant testing without Defender licences: [docs/dev-testing.md](docs/dev-testing.md)
 - Runbook (kill switch, rollback, protected targets): [docs/runbook.md](docs/runbook.md)
 
 ## Quick start
@@ -42,7 +43,7 @@ To run the whole Function app locally with no tenant, see [Run locally](docs/dev
 | Decision engine | `src/Soar.Core/Decisions` | Playbooks 6.1 to 6.6 and every quick win in section 7. Fan-out caps. Quick-win toggles. Sender block stays manual (D2). |
 | Enrichment | `src/Soar.Core/Enrichment` | User, risk, sign-ins, device, threat intel and related incidents (5.4, 7.2). Each source fails soft. |
 | Quick wins | `Decisions`, `Reports`, `Cards` | 7.1 phishing (copies, clicks, user escalation, clean close), 7.2 enrichment, 7.3 severity notify in business hours, 7.4 device, 7.5 risky sign-in, 7.6 inbox rules, 7.7 break-glass page, 7.8 role outside PIM, 7.9 OAuth consent, 7.10 noise reduction, 7.11 weekly report. |
-| Teams cards | `src/Soar.Core/Cards` | Adaptive Card 1.4 for approvals, notifications and the weekly report. Incident text is escaped. |
+| Teams cards | `src/Soar.Core/Cards` | Adaptive Card 1.4 for approvals, notifications and the weekly report. Incident text only goes in plain TextRuns (never markdown). |
 | Orchestration | `IncidentWorkflow` + `src/Soar.Responder` | Durable Functions (isolated) and a weekly timer. Logic is in Core, so it's tested without the Durable runtime. |
 | API clients | `src/Soar.Clients` | Graph (users, risk, mailbox rules, OAuth grants, Advanced Hunting, email remediation), Defender for Endpoint, Sentinel incidents, Log Analytics KQL, Logs Ingestion audit, Table Storage idempotency, both Logic App workflows. |
 | Infrastructure | `infra/` | Bicep for both network tiers (standard, strict) plus a demo-only `none`: Flex Consumption Function, Logic App Standard, VNet, NSGs, NAT or Firewall, private endpoints and DNS, AMPLS, Key Vault, storage, runner VM, policy, locks, Defender for Cloud, diagnostics, alerts, the audit table and DCR, automation and analytics rules, RBAC, Lighthouse. |

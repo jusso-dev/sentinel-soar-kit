@@ -98,13 +98,17 @@ resource assigned 'Microsoft.Authorization/policyAssignments@2024-04-01' = [for 
   }
 }]
 
-var assignmentKeys = map(assignments, a => a.key)
+// Exemptions name the assignment by ID, not assigned[indexOf(...)]: ARM evaluates a skipped resource's
+// dependsOn, so for tier none (no 'app-public') the index was -1 and validation failed.
+func assignmentId(namePrefix string, key string) string =>
+  resourceId('Microsoft.Authorization/policyAssignments', take('${namePrefix}-${key}', 64))
 
 resource logicAppPublicExemption 'Microsoft.Authorization/policyExemptions@2022-07-01-preview' = if (isPrivate) {
   name: '${namePrefix}-logic-public-access'
   scope: logicApp
+  dependsOn: [ assigned ]
   properties: {
-    policyAssignmentId: assigned[indexOf(assignmentKeys, 'app-public')].id
+    policyAssignmentId: assignmentId(namePrefix, 'app-public')
     exemptionCategory: 'Mitigated'
     displayName: 'Logic App public endpoint (AzureSentinel tag only)'
     description: 'Sentinel calls the incident triggers from Microsoft\'s service, so the Logic App keeps a public endpoint restricted to the AzureSentinel service tag (DESIGN.md 10.3, 10.8).'
@@ -114,8 +118,9 @@ resource logicAppPublicExemption 'Microsoft.Authorization/policyExemptions@2022-
 resource logicStorageSharedKeyExemption 'Microsoft.Authorization/policyExemptions@2022-07-01-preview' = {
   name: '${namePrefix}-logic-storage-shared-key'
   scope: logicStorage
+  dependsOn: [ assigned ]
   properties: {
-    policyAssignmentId: assigned[indexOf(assignmentKeys, 'st-shared-key')].id
+    policyAssignmentId: assignmentId(namePrefix, 'st-shared-key')
     exemptionCategory: 'Waiver'
     displayName: 'Logic App host storage needs shared key'
     description: 'Logic App Standard on the Workflow Service Plan can\'t run with storage account key access disabled (Azure Files content share). Blob, queue and table use managed identity.'

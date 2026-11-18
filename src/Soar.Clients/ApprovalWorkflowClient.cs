@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using System.Text.Json;
 using Soar.Clients.Http;
 using Soar.Core.Approvals;
@@ -31,7 +30,10 @@ public sealed class ApprovalWorkflowClient(HttpClient http, Uri workflowUrl, Uri
             Card = card,
         };
 
-        using var response = await http.PostAsJsonAsync(workflowUrl, payload, Json, ct).ConfigureAwait(false);
+        // Buffered, not PostAsJsonAsync: that streams with chunked encoding and no Content-Length, and the Logic
+        // App trigger then records no body, so triggerBody() is null (found in the dev tenant: every card failed).
+        using var content = WorkflowContent.Json(payload, Json);
+        using var response = await http.PostAsync(workflowUrl, content, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
             // Never echo the trigger URL: it carries a SAS signature.

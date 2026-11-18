@@ -5,13 +5,12 @@ namespace Soar.Core.Cards;
 /// <summary>
 /// Makes untrusted text (incident titles, UPNs, rule names, Graph values) safe for an Adaptive Card.
 /// Untrusted text only ever goes into RichTextBlock TextRuns, which Adaptive Cards never render as
-/// markdown. On top of that this strips control characters, breaks <c>{{</c> (card date/time functions and
-/// templating), backslash-escapes markdown characters in case a host renders it anyway, and truncates.
+/// markdown, so markdown characters are left as they are: escaping them showed literal backslashes in Teams
+/// (dev tenant, 18-11-2026). This strips control characters, breaks <c>{{</c> (card date/time functions and
+/// templating) and truncates.
 /// </summary>
 public static class CardText
 {
-    private const string MarkdownChars = "\\`*_{}[]()#+-.!|<>~";
-
     public static string Safe(string? value, int max = 300)
     {
         if (string.IsNullOrEmpty(value))
@@ -32,17 +31,13 @@ public static class CardText
             {
                 sb.Append(' ');
             }
-            else if (MarkdownChars.Contains(c, StringComparison.Ordinal))
-            {
-                sb.Append('\\').Append(c);
-            }
             else
             {
                 sb.Append(c);
             }
         }
 
-        // "{{" starts a card function or template expression; "\{\{" is already escaped above, this is belt and braces.
+        // "{{" starts a card date/time function or template expression.
         return sb.ToString().Replace("{{", "{ {", StringComparison.Ordinal);
     }
 

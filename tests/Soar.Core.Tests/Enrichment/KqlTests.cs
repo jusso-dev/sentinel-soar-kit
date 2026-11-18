@@ -54,6 +54,41 @@ public partial class KqlTests
         }
     }
 
+    // KQL keywords can't be let names ("let title = ..." fails to parse; found against a real workspace).
+    private static readonly HashSet<string> KqlKeywords = new(StringComparer.Ordinal)
+    {
+        "title", "where", "project", "extend", "summarize", "join", "union", "let", "by", "on", "kind", "with",
+        "as", "and", "or", "not", "in", "has", "contains", "between", "print", "range", "sort", "order", "take",
+        "limit", "top", "count", "distinct", "evaluate", "parse", "render", "set", "datatable", "materialize",
+        "facet", "invoke", "lookup", "search", "find", "mv-expand", "declare", "alias", "restrict", "access", "to",
+        "typeof", "true", "false", "null", "toscalar", "pattern",
+    };
+
+    [Fact]
+    public void Built_queries_use_no_kql_keyword_as_a_let_name()
+    {
+        string[] values = ["a@contoso.com"];
+        var queries = new[]
+        {
+            HuntingQueries.SignIns("EntraIdSignInEvents", values, TimeSpan.FromDays(7)),
+            HuntingQueries.EmailCopies(values, [(values[0], "s")], ["evil.example"], ["abc"], TimeSpan.FromDays(7), 10),
+            HuntingQueries.UrlClicks(values, TimeSpan.FromDays(7)),
+            HuntingQueries.MessageArtefacts(values, TimeSpan.FromDays(7)),
+            SentinelQueries.RelatedIncidents("inc-1", "t", values, TimeSpan.FromDays(7)),
+        };
+
+        foreach (var q in queries)
+        {
+            foreach (Match m in LetName().Matches(q))
+            {
+                Assert.DoesNotContain(m.Groups[1].Value, KqlKeywords);
+            }
+        }
+    }
+
+    [GeneratedRegex(@"\blet\s+([A-Za-z_][A-Za-z0-9_]*)\s*=")]
+    private static partial Regex LetName();
+
     [Fact]
     public void Minutes_literal() => Assert.Equal("10080m", Kql.Minutes(TimeSpan.FromDays(7)));
 

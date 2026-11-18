@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Soar.Clients.Http;
 using Soar.Core.Abstractions;
 
@@ -55,7 +56,18 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
         next = $"roleManagement/directory/roleEligibilitySchedules?$filter=principalId eq {ODataString(userId)}&$select=roleDefinitionId";
         while (next is not null)
         {
-            var page = await GetAsync(next, ct).ConfigureAwait(false);
+            JsonNode? page;
+            try
+            {
+                page = await GetAsync(next, ct).ConfigureAwait(false);
+            }
+            catch (ApiException ex) when (IsPremiumLicenceRequired(ex))
+            {
+                // No Entra ID P2 or Governance licence means PIM isn't available, so nobody can hold an eligible
+                // role and the active roles above are the complete set. Any other failure still throws (fail closed).
+                break;
+            }
+
             foreach (var schedule in page?["value"]?.AsArray() ?? [])
             {
                 if ((string?)schedule?["roleDefinitionId"] is { } id)
@@ -70,8 +82,14 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
         return roles;
     }
 
+    // Graph answers 400 AadPremiumLicenseRequired for PIM endpoints in tenants without Entra ID P2 (seen in the
+    // dev tenant, 18-11-2026).
+    internal static bool IsPremiumLicenceRequired(ApiException ex) =>
+        ex.StatusCode == System.Net.HttpStatusCode.BadRequest
+        && ex.Message.Contains("\"AadPremiumLicenseRequired\"", StringComparison.Ordinal);
+
     // nextLink is absolute; HttpClient accepts it as long as it stays on the Graph host.
-    private string? NextLink(System.Text.Json.Nodes.JsonNode? page)
+    private string? NextLink(JsonNode? page)
     {
         var link = (string?)page?["@odata.nextLink"];
         if (link is null)

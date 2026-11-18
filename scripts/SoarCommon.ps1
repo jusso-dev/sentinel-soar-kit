@@ -353,6 +353,10 @@ function Invoke-SoarAzCli {
         [switch] $Raw
     )
 
+    # Local Continue: a caller's 'Stop' (or PSNativeCommandUseErrorActionPreference) must not turn az's stderr or
+    # exit code into a bare terminating error before we can attach the az message below.
+    $ErrorActionPreference = 'Continue'
+    $PSNativeCommandUseErrorActionPreference = $false
     $output = & az @Arguments --only-show-errors 2>&1
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) {

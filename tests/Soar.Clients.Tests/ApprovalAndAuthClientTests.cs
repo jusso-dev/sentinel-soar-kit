@@ -36,6 +36,16 @@ public class ApprovalWorkflowClientTests
         Assert.Equal("AdaptiveCard", (string?)json["card"]!["type"]);
     }
 
+    /// <summary>A Logic App Request trigger records no body for a chunked request (found in the dev tenant).</summary>
+    [Fact]
+    public async Task Request_has_a_content_length_not_chunked_encoding()
+    {
+        var stub = new StubHandler().Respond(HttpStatusCode.Accepted);
+        await new ApprovalWorkflowClient(new HttpClient(stub), Trigger, Responder).RequestAsync(Request(), new JsonObject { ["type"] = "AdaptiveCard" }, default);
+
+        Assert.True(Assert.Single(stub.ContentLengths) > 0);
+    }
+
     [Fact]
     public async Task Failure_never_leaks_the_sas_signature()
     {

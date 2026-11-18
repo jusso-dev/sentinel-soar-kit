@@ -64,6 +64,28 @@ public class GraphClientTests
     }
 
     [Fact]
+    public async Task Roles_without_entra_p2_use_active_roles_only()
+    {
+        _stub
+            .Respond(HttpStatusCode.OK, """{"value":[{"roleTemplateId":"r1"}]}""")
+            .Respond(HttpStatusCode.BadRequest, """{"error":{"code":"AadPremiumLicenseRequired","message":"The tenant needs to have Microsoft Entra ID P2 or Microsoft Entra ID Governance license."}}""");
+
+        var roles = await new GraphUserDirectory(_stub.Client(Base)).GetDirectoryRoleTemplateIdsAsync("u1", default);
+
+        Assert.Equal(["r1"], roles);
+    }
+
+    [Fact]
+    public async Task Other_role_lookup_failures_still_throw()
+    {
+        _stub
+            .Respond(HttpStatusCode.OK, """{"value":[]}""")
+            .Respond(HttpStatusCode.BadRequest, """{"error":{"code":"BadRequest","message":"Invalid filter"}}""");
+
+        await Assert.ThrowsAsync<ApiException>(() => new GraphUserDirectory(_stub.Client(Base)).GetDirectoryRoleTemplateIdsAsync("u1", default));
+    }
+
+    [Fact]
     public async Task NextLink_to_another_host_is_refused()
     {
         _stub.Respond(HttpStatusCode.OK, """{"value":[],"@odata.nextLink":"https://evil.example/steal"}""");

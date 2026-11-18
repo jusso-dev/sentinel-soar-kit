@@ -203,7 +203,8 @@ Describe 'Set-KillSwitch' {
 
 Describe 'Invoke-SoarAzCli' {
     It 'throws with the az error when az exits non-zero' {
-        function az { Write-Error 'ERROR: boom'; $global:LASTEXITCODE = 3 }
+        # Native az stderr arrives under 2>&1 as ErrorRecord objects, not through Write-Error.
+        function az { [System.Management.Automation.ErrorRecord]::new([Exception]::new('ERROR: boom'), 'az', 'NotSpecified', $null); $global:LASTEXITCODE = 3 }
         { Invoke-SoarAzCli -Arguments @('group', 'show', '-n', 'x') } | Should -Throw '*failed (3)*boom*'
     }
 

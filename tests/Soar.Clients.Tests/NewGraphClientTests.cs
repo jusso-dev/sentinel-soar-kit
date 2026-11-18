@@ -157,6 +157,7 @@ public class NotificationWorkflowClientTests
         var stub = new StubHandler().Respond(HttpStatusCode.Accepted);
         await new NotificationWorkflowClient(new HttpClient(stub), new Uri("https://la.example/x")).PostCardAsync(new JsonObject(), false, null, default);
         Assert.Contains("\"email\":null", stub.Requests[0].Body, StringComparison.Ordinal);
+        Assert.True(stub.ContentLengths[0] > 0, "Logic App triggers need Content-Length, not chunked encoding.");
     }
 
     [Fact]

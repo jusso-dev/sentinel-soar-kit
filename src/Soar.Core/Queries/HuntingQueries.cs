@@ -96,12 +96,13 @@ public static class SentinelQueries
 {
     /// <summary>
     /// Other incidents in the look-back that share an account, host or indicator value with this one, or
-    /// have the same title (DESIGN.md 5.4 related incidents, and 7.10 duplicates).
+    /// have the same title (DESIGN.md 5.4 related incidents, and 7.10 duplicates). Let names avoid KQL
+    /// keywords: <c>let title = ...</c> doesn't parse (found against a real workspace).
     /// </summary>
     public static string RelatedIncidents(string incidentName, string title, IReadOnlyCollection<string> entityValues, TimeSpan lookback) =>
         $"""
         {Kql.Let("self", incidentName)}
-        {Kql.Let("title", title)}
+        {Kql.Let("selfTitle", title)}
         {Kql.Let("entities", entityValues.Select(v => v.ToLowerInvariant()).Distinct().Take(50).ToArray())}
         let since = ago({Kql.Minutes(lookback)});
         let alerts = SecurityAlert | where TimeGenerated > since
@@ -118,7 +119,7 @@ public static class SentinelQueries
         | join kind=leftouter alerts on $left.AlertId == $right.SystemAlertId
         | summarize SharedEntities = make_set(v, 20), Title = any(Title), Severity = any(Severity), Status = any(Status),
             IncidentNumber = any(IncidentNumber), CreatedTime = any(CreatedTime), IncidentUrl = any(IncidentUrl) by IncidentName
-        | extend SameTitle = Title == tostring(title)
+        | extend SameTitle = Title == tostring(selfTitle)
         | where array_length(SharedEntities) > 0 or SameTitle
         | order by CreatedTime desc
         | take 20

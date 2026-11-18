@@ -32,8 +32,19 @@ internal static class Enrich
     public static int Int(this JsonObject row, string name) =>
         int.TryParse(row.Str(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var i) ? i : 0;
 
-    public static DateTimeOffset? Date(this JsonObject row, string name) =>
-        DateTimeOffset.TryParse(row.Str(name), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var d) ? d : null;
+    /// <summary>
+    /// A datetime column. The Log Analytics client stores KQL datetimes as DateTimeOffset values, not strings
+    /// (found against a real workspace: related incidents showed 0001-01-01), so both forms are read.
+    /// </summary>
+    public static DateTimeOffset? Date(this JsonObject row, string name)
+    {
+        if (row.TryGetPropertyValue(name, out var v) && v is JsonValue value && value.TryGetValue<DateTimeOffset>(out var direct))
+        {
+            return direct;
+        }
+
+        return DateTimeOffset.TryParse(row.Str(name), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var d) ? d : null;
+    }
 
     /// <summary>A KQL dynamic array column, which may arrive as a JSON array or as a JSON string.</summary>
     public static List<string> Strings(this JsonObject row, string name, int max = 20)

@@ -119,6 +119,8 @@ Tag `vX.Y.Z` on `main`. The workflow builds and tests, publishes `soar-responder
 
 ## To verify in the dev tenant
 
+The first dev deployment (tier `none`, no Defender licences) is described in [dev-testing.md](dev-testing.md), with what it found and fixed.
+
 From the build (details in DESIGN.md 19):
 
 - Teams connector "Post adaptive card and wait for a response": the response shape (`responder.userPrincipalName`, `submitActionId`, `data.*`), whether the timeout accepts an expression, and the post-card path.

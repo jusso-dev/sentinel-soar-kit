@@ -49,6 +49,18 @@ public class IncidentCommentBuilderTests
     }
 
     [Fact]
+    public void A_teams_card_alone_is_not_actioned()
+    {
+        var notify = new PlannedStep(ActionNames.NotifyTeams, TargetKind.Incident, Kit.IncidentArmId, ActionMode.Notify, "Severity");
+        var skipped = new PlannedStep(ActionNames.IsolateDevice, TargetKind.Device, "m1", ActionMode.Auto, "r");
+
+        var tags = IncidentCommentBuilder.Tags(SoarMode.ApprovalOnly,
+            [new(notify, ActionResult.Succeeded("Teams card posted")), new(skipped, ActionResult.Skipped("no machine id"))]);
+
+        Assert.Empty(tags);
+    }
+
+    [Fact]
     public void Dry_run_is_tagged() =>
         Assert.Equal(["soar-dryrun"], IncidentCommentBuilder.Tags(SoarMode.DryRun, [new(Step, ActionResult.DryRun("would"))]));
 }

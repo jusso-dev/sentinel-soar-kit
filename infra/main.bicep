@@ -34,7 +34,7 @@ targetScope = 'resourceGroup'
 @maxLength(31)
 param clientName string
 
-@allowed([ 'pilot', 'prod' ])
+@allowed([ 'dev', 'pilot', 'prod' ])
 param environment string
 
 @description('Region. Must be the Sentinel workspace\'s region (DESIGN.md 10.2).')
@@ -146,6 +146,9 @@ param deployLocks bool = true
 
 @description('Turn on Defender for App Service, Key Vault and Resource Manager at subscription level (needs subscription rights; onboarding question 17). Defender for Storage is always enabled per account.')
 param enableDefenderSubscriptionPlans bool = false
+
+@description('Defender for Storage on the two SOAR storage accounts (DESIGN.md 10.8). Leave on for clients; dev can turn it off to save cost.')
+param enableDefenderForStorage bool = true
 
 @description('Flex Consumption maximum instance count.')
 param functionMaximumInstanceCount int = 10
@@ -578,7 +581,7 @@ module diagnostics 'modules/diagnostics.bicep' = {
   }
 }
 
-module defenderStorage 'modules/defenderForStorage.bicep' = {
+module defenderStorage 'modules/defenderForStorage.bicep' = if (enableDefenderForStorage) {
   name: 'soar-defender-storage'
   params: {
     storageAccountNames: [ storage.outputs.funcName, storage.outputs.logicName ]
