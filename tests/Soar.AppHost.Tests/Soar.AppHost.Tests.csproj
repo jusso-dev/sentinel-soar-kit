@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Boots the Aspire AppHost (Azurite in Docker, the responder on the Functions host, the replay tool) and checks that a
+    replayed incident runs to completion. Needs Docker and Azure Functions Core Tools 4.16 or later on PATH, so it isn't
+    in the default CI test loop (ci.yml runs Core, Clients and Responder). See docs/development.md, "Run with Aspire".
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <NoWarn>$(NoWarn);CA1707;CA2007;CA2000</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.Testing" />
+    <PackageReference Include="Azure.Data.Tables" />
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Soar.AppHost\Soar.AppHost.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

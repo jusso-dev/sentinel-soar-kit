@@ -5,6 +5,7 @@
 - .NET 10 SDK (`global.json` pins 10.0.400 or later feature band)
 - PowerShell 7.4+ for `scripts/`
 - For running the Function app locally: Azure Functions Core Tools **4.16 or later** and Azurite
+- For the Aspire harness: Docker (any context; name it explicitly) and the Aspire 17 CLI bundle (`dotnet run` on the AppHost fetches it on first use)
 - For `scripts/`: Pester 5.9+, PSScriptAnalyzer, Microsoft.Graph.Authentication 2.41+
 - For `infra/`: Bicep CLI 0.45+ (`az bicep install`)
 
@@ -44,6 +45,7 @@ Tests use xUnit v3 on Microsoft.Testing.Platform (`global.json` opts `dotnet tes
 | Activity bodies | `WorkflowServices` |
 | Durable wiring | `Soar.Responder.Orchestrations.IncidentOrchestrator`, `Activities.SoarActivities` |
 | HTTP intake | `Soar.Responder.Intake.IncidentIntake` |
+| Local harness (Aspire) | `src/Soar.AppHost/AppHost.cs`, `LocalResponderSettings` |
 
 ### Modes
 
@@ -71,7 +73,64 @@ Anything that crosses a Durable boundary must round-trip through System.Text.Jso
 
 `tests/fixtures/incidents/*.json` are Sentinel incident trigger bodies, sanitised: documentation IP ranges (RFC 5737), `contoso.com` users and `.example` domains. Every fixture is parsed by `SentinelIncidentParserTests` and appears in the decision snapshot. When you capture a real payload, sanitise it before committing.
 
-## Run locally
+## Run with Aspire
+
+`src/Soar.AppHost` runs the whole local stack with one command and the Aspire dashboard:
+
+- **storage**: Azurite in a container, used as the Functions host storage (Durable task hub queues, tables and blobs). Fresh on every run unless `SoarHarness:PersistStorage=true`.
+- **responder**: `Soar.Responder` on the Functions host (`func`), with the offline API clients and the same settings as `local.settings.sample.json`. Its logs, traces and metrics go to the dashboard.
+- **replay**: `tools/replay`, which waits for the responder, posts one fixture and exits.
+
+```sh
+# Name the Docker context explicitly (plain `docker` uses whatever is active).
+export DOCKER_CONTEXT=orbstack
+
+# Core Tools 4.16+ must be the `func` on PATH (see Prerequisites). If yours is older:
+export PATH="$(dirname "$(npx -y -p azure-functions-core-tools@4 which func)"):$PATH"
+
+dotnet run --project src/Soar.AppHost                         # https profile (trusted dev cert)
+dotnet run --project src/Soar.AppHost --launch-profile http   # plain HTTP on loopback, no cert needed
+```
+
+The dashboard URL (with its login token) is printed on start: `https://localhost:17280` or `http://localhost:15280`. Pick another fixture or mode on the command line:
+
+```sh
+dotnet run --project src/Soar.AppHost -- --SoarHarness:Fixture=phish-malicious.json --SoarHarness:Playbook=respond-email
+dotnet run --project src/Soar.AppHost -- --SoarHarness:Mode=Enforce     # approval cards are logged; post decisions as below
+```
+
+Replay more fixtures into the running responder from another shell with `tools/replay`, passing the responder URL shown in the dashboard. Restart the `replay` resource from the dashboard to post the configured fixture again; the responder dedupes by incident and playbook, so a repeat returns "Already in progress or done".
+
+Optional settings come from user secrets as secret parameters, never from a committed file:
+
+```sh
+# Also send telemetry to a dev Application Insights.
+dotnet user-secrets --project src/Soar.AppHost set Parameters:appinsights-connection-string "<connection string>"
+# Real Teams cards from a dev Logic App (trigger URLs carry a SAS signature).
+dotnet user-secrets --project src/Soar.AppHost set Parameters:approval-workflow-url "<url>"
+dotnet user-secrets --project src/Soar.AppHost set Parameters:post-card-workflow-url "<url>"
+```
+
+Key Vault isn't modelled: the responder only reads the two workflow URLs from it, and locally those come from the parameters above.
+
+End-to-end check (boots the AppHost, replays `identity-high.json` and waits for Durable to report the orchestration `Completed`):
+
+```sh
+DOCKER_CONTEXT=orbstack dotnet test --project tests/Soar.AppHost.Tests
+```
+
+It skips when `func` is missing or older than 4.16. CI doesn't run it (no Docker or Core Tools on the CI runner).
+
+**Production is not deployed by Aspire.** `infra/main.bicep` and its modules are the only deploy path (private endpoints, firewall, AMPLS, Lighthouse, policy and locks). The AppHost throws in publish mode, so `aspire publish` and `aspire deploy` can't produce a competing manifest. The service defaults (OpenTelemetry, health checks) in `src/Soar.ServiceDefaults` switch on only when the AppHost sets `SOAR_ASPIRE_HOSTED=true`, which `infra/` never sets; `ServiceDefaultsTests` checks that nothing is registered without it. Aspire's default HTTP resilience isn't added, because the kit's own `RetryPolicy` (no POST retries on 5xx) must stay the only retry pipeline.
+
+Troubleshooting:
+
+- *AppHost exits with "You must install or update .NET"*: the Aspire CLI found a .NET install without the .NET 10 runtime. Set `DOTNET_ROOT` to the SDK install that `dotnet --info` reports (for example `export DOTNET_ROOT=$HOME/.dotnet`).
+- *Orchestration aborts with `TypeLoadException: ...FunctionTimeoutAbortException`*: `func` is older than 4.16. Fix `PATH` as above.
+- *"Developer certificates are not trusted"*: the https profile still starts, but the browser warns and `aspire otel` can't read telemetry. Run `dotnet dev-certs https --trust`, or use `--launch-profile http`.
+- *`dotnet run` sits at "Trusting certificates..."*: it's waiting for a keychain prompt. Accept it, or start the AppHost non-interactively with `dotnet dnx aspire.cli@17.0.0 -- run --apphost src/Soar.AppHost --non-interactive`.
+
+## Run locally without Aspire
 
 This runs the real Function host, Durable Functions and HTTP triggers, with stand-in API clients that log instead of calling Microsoft (`Soar__Clients__Offline=true`, only honoured when the host environment is Development).
 

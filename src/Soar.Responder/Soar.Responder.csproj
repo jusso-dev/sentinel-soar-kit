@@ -11,10 +11,13 @@
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Http.AspNetCore" />
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Timer" />
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" />
+    <!-- Used only when the Aspire AppHost runs the responder (SOAR_ASPIRE_HOSTED). -->
+    <PackageReference Include="Microsoft.Azure.Functions.Worker.OpenTelemetry" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Soar.Clients\Soar.Clients.csproj" />
     <ProjectReference Include="..\Soar.Core\Soar.Core.csproj" />
+    <ProjectReference Include="..\Soar.ServiceDefaults\Soar.ServiceDefaults.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Update="host.json" CopyToOutputDirectory="PreserveNewest" />

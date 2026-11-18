@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Local development harness only (docs/development.md, "Run with Aspire"). It is never published or deployed:
+    infra/main.bicep and its modules stay the only production path. Aspire publish/deploy is blocked in AppHost.cs.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <Description>Aspire AppHost: runs the responder with Azurite and replays a fixture incident. Local only.</Description>
+    <UserSecretsId>soar-apphost-4f0c2a8e-local</UserSecretsId>
+    <IsPublishable>false</IsPublishable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.AppHost" />
+    <PackageReference Include="Aspire.Hosting.Azure.Functions" />
+    <PackageReference Include="Aspire.Hosting.Azure.Storage" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- AddAzureFunctionsProject keeps the legacy typed-metadata path in Aspire 17 (microsoft/aspire#21345). -->
+    <ProjectReference Include="..\Soar.Responder\Soar.Responder.csproj" IsAspireProjectResource="true" />
+  </ItemGroup>
+</Project>

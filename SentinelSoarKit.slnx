@@ -1,10 +1,13 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Soar.AppHost/Soar.AppHost.csproj" />
     <Project Path="src/Soar.Clients/Soar.Clients.csproj" />
     <Project Path="src/Soar.Core/Soar.Core.csproj" />
     <Project Path="src/Soar.Responder/Soar.Responder.csproj" />
+    <Project Path="src/Soar.ServiceDefaults/Soar.ServiceDefaults.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Soar.AppHost.Tests/Soar.AppHost.Tests.csproj" />
     <Project Path="tests/Soar.Clients.Tests/Soar.Clients.Tests.csproj" />
     <Project Path="tests/Soar.Core.Tests/Soar.Core.Tests.csproj" />
     <Project Path="tests/Soar.Responder.Tests/Soar.Responder.Tests.csproj" />

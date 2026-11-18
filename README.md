@@ -22,7 +22,7 @@ pwsh scripts/Test-ClientConfig.ps1           # validates clients/*/soar.config.j
 az bicep build --file infra/main.bicep && az bicep lint --file infra/main.bicep
 ```
 
-To run the whole Function app locally with no tenant, see [Run locally](docs/development.md#run-locally).
+To run the whole Function app locally with no tenant, see [Run with Aspire](docs/development.md#run-with-aspire) (one command, with the Aspire dashboard) or [Run locally without Aspire](docs/development.md#run-locally-without-aspire).
 
 ## How it works
 
@@ -58,7 +58,8 @@ To run the whole Function app locally with no tenant, see [Run locally](docs/dev
 |---|---|---|
 | `Soar.Core.Tests` | 443 | Every action and rollback; the pipeline; guards; validation; parsing against 15 fixtures; a decision snapshot across every fixture and playbook; every playbook end to end over fakes (approve, deny, time out, self-approval, non-approver, Off mid-run); cards; enrichment; noise reduction; KQL safety; Durable serialisation; config binding. |
 | `Soar.Clients.Tests` | 61 | Exact Graph, Defender, Sentinel and workflow requests; paging; ETag retries; KQL injection safety; retry policy; DI wiring; SAS URLs never leak. |
-| `Soar.Responder.Tests` | 32 | HTTP intake (auth, routing, validation, dedupe), the Function surface, and the Durable glue (instance restart rules, approval timeout, replay-safe clock). |
+| `Soar.Responder.Tests` | 37 | HTTP intake (auth, routing, validation, dedupe), the Function surface, the Durable glue (instance restart rules, approval timeout, replay-safe clock), and that the Aspire service defaults stay off outside the AppHost. |
+| `Soar.AppHost.Tests` | 1 | Boots the Aspire AppHost (Azurite, Functions host, replay) and checks a replayed incident's orchestration completes. Needs Docker and Core Tools 4.16+; skips without them, so it isn't in CI. |
 | Pester (`scripts/tests`) | 133 | Every script with Graph and `az` mocked: idempotency, `-WhatIf` writes nothing, only enabled quick wins get roles, drift detection, secret rejection. |
 
 Static checks: the Release build has zero warnings (warnings are errors), PSScriptAnalyzer is clean, Bicep build and lint have zero warnings, and actionlint passes.
@@ -72,6 +73,8 @@ src/
   Soar.Core/         Response logic. No Azure Functions dependency.
   Soar.Clients/      HTTP clients for Graph, Defender, Sentinel, Azure Monitor, Logic Apps.
   Soar.Responder/    Azure Functions app (isolated worker, Durable, timer).
+  Soar.ServiceDefaults/ Aspire OpenTelemetry and health checks; on only under the AppHost.
+  Soar.AppHost/      Aspire local dev harness (Azurite, responder, replay). Never deployed.
 tests/
   Soar.Testing/      Shared fakes, Kit (wired core over fakes), fixtures loader.
   Soar.*.Tests/      xUnit v3 tests.

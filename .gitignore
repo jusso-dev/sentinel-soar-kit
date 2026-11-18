@@ -12,3 +12,6 @@ __blobstorage__/
 __queuestorage__/
 .DS_Store
 .codegraph/
+
+# Aspire CLI writes this next to the AppHost on first run.
+aspire.config.json

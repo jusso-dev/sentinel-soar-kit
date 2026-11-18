@@ -1,14 +1,25 @@
 using Microsoft.Azure.Functions.Worker.Builder;
+using Microsoft.Azure.Functions.Worker.OpenTelemetry;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using OpenTelemetry;
 using Soar.Clients;
 using Soar.Core;
 using Soar.Core.Audit;
 using Soar.Core.Options;
+using Soar.ServiceDefaults;
 
 var builder = FunctionsApplication.CreateBuilder(args);
 builder.ConfigureFunctionsWebApplication();
+
+// Aspire local harness only (src/Soar.AppHost): OpenTelemetry to the dashboard and health checks.
+// No-op in Azure, where SOAR_ASPIRE_HOSTED is never set.
+builder.AddServiceDefaults();
+if (Extensions.IsAspireHosted(builder.Configuration))
+{
+    builder.Services.AddOpenTelemetry().UseFunctionsWorkerDefaults();
+}
 
 builder.Services.Configure<SoarOptions>(builder.Configuration.GetSection(SoarOptions.SectionName));
 builder.Services.AddSingleton(new BuildInfo(builder.Configuration["Soar:GitSha"] ?? "unknown"));
