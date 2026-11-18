@@ -23,7 +23,9 @@ from diagrams.azure.identity import (
 from diagrams.azure.integration import APIConnections, LogicApps
 from diagrams.azure.intune import ExchangeAccess
 from diagrams.azure.managementgovernance import AzureLighthouse, Policy
-from diagrams.azure.monitor import ApplicationInsights, LogAnalyticsWorkspaces
+from diagrams.azure.general import Powershell, Templates
+from diagrams.azure.managementgovernance import Alerts
+from diagrams.azure.monitor import ApplicationInsights, DiagnosticsSettings, LogAnalyticsWorkspaces
 from diagrams.azure.networking import (
     DNSZones,
     Firewalls,
@@ -33,11 +35,12 @@ from diagrams.azure.networking import (
     RouteTables,
     Subnet,
 )
-from diagrams.azure.other import DataCollectionRules, PrivateEndpoints
-from diagrams.azure.security import Defender, KeyVaults, MicrosoftDefenderForCloud, Sentinel
-from diagrams.azure.storage import StorageAccounts, TableStorage
+from diagrams.azure.other import AzureMonitorDashboard, Azurite, DataCollectionRules, PrivateEndpoints
+from diagrams.azure.security import ConditionalAccess, Defender, KeyVaults, MicrosoftDefenderForCloud, Sentinel
+from diagrams.azure.storage import BlobStorage, QueuesStorage, StorageAccounts, TableStorage
 from diagrams.onprem.ci import GithubActions
 from diagrams.onprem.vcs import Github
+from diagrams.programming.language import Csharp
 from diagrams.saas.chat import Teams
 
 OUT = Path(__file__).parent / "img"
@@ -301,3 +304,211 @@ with diagram("07-deployment", "Deployment path"):
     release >> env >> runner
     runner >> Edge(label="OIDC", **TOKEN) >> sp
     runner >> arm >> func >> logic >> arm2 >> kv >> check
+
+
+# 8. Responder runtime -------------------------------------------------------------------------------------------
+with diagram("08-responder-runtime", "Inside the responder: functions, layers and dependencies"):
+    with Cluster("la-soar-<client> (Logic App Standard)", graph_attr=RG):
+        wf_respond = LogicApps("notify, respond-*\n(7 thin workflows)")
+        wf_approval = LogicApps("approval\n(card, wait)")
+        wf_post = LogicApps("post-card\n(card, optional email)")
+
+    with Cluster("func-soar-<client>  (Soar.Responder, .NET 10 isolated, Flex FC1)", graph_attr=VNET):
+        with Cluster("HTTP triggers  (Easy Auth + CallerAuthorizer)", graph_attr=SUBNET):
+            t_incident = FunctionApps("IncidentHttpTrigger\nPOST /api/incidents/{type}\n4 MiB max, always 202")
+            t_approval = FunctionApps("ApprovalCallbackTrigger\nPOST /api/approvals/{id}\n64 KiB max")
+        timer = FunctionApps("WeeklyReport\ntimer, Sun 22:00 UTC")
+        with Cluster("Durable Functions  (hub SoarResponder)", graph_attr=SUBNET):
+            orch = FunctionApps("IncidentOrchestrator\n(IncidentWorkflow)")
+            acts = FunctionApps("Activities\nPlan, RequestApproval,\nValidateApproval,\nRunStep, WriteBack")
+        with Cluster("Soar.Core", graph_attr=SUBNET):
+            enrich = Sentinel("Enrichment\n9 sources")
+            engine = Policy("DecisionEngine\nplan + fan-out caps")
+            guards = ConditionalAccess("Guards\nprotected identity,\ndevice, allowlist")
+            actions = Defender("13 actions\nResponseActionBase")
+        with Cluster("Soar.Clients  (MI tokens, retry policy)", graph_attr=SUBNET):
+            clients = EntraManagedIdentities("Graph, Defender,\nSentinel (ARM, KQL),\nworkflow clients")
+
+    with Cluster("State and telemetry (private endpoints)", graph_attr=RG):
+        hub = StorageAccounts("stsoarfn\nDurable task hub\n(tables, queues, blobs)")
+        idem = TableStorage("SoarIdempotency\ntable")
+        kv = KeyVaults("Key Vault\nworkflow URLs")
+        dcr = DataCollectionRules("DCE + DCR\nSoarAudit_CL")
+        appi = ApplicationInsights("App Insights\nlogs, traces")
+
+    with Cluster("Microsoft APIs", graph_attr=MS):
+        graph = AppRegistrations("Graph")
+        mde = Defender("Defender for\nEndpoint API")
+        arm = Sentinel("Sentinel incidents\n+ Log Analytics query")
+
+    wf_respond >> Edge(label="MI token", **PRIVATE) >> t_incident
+    wf_approval >> Edge(label="decision", **PRIVATE) >> t_approval
+    t_incident >> Edge(label="StartIfNew") >> orch
+    t_approval >> Edge(label="raise event\nApprovalDecision") >> orch
+    orch >> acts
+    acts >> enrich >> engine
+    acts >> actions >> guards
+    actions >> idem
+    actions >> dcr
+    timer >> clients
+    [enrich, actions, guards] >> clients
+    clients >> Edge(**TOKEN) >> [graph, mde, arm]
+    clients >> Edge(label="card / approval request\n(URLs from Key Vault refs)", style="dotted", constraint="false") >> wf_approval
+    clients >> Edge(style="dotted", constraint="false") >> wf_post
+    orch >> Edge(**PRIVATE) >> hub
+    clients >> Edge(style="dotted", label="Key Vault refs\n(app settings)") >> kv
+    acts >> Edge(style="dotted") >> appi
+
+
+# 9. Orchestration -----------------------------------------------------------------------------------------------
+with diagram("09-orchestration", "IncidentOrchestrator: one run per incident and playbook"):
+    start = FunctionApps("Start\nid = {playbook}-{sha256[:32]}\nrestart only if Failed\nor Terminated")
+    plan = FunctionApps("1 PlanActivity\nenrich, plan, read mode\nand approval timeout")
+    off = Policy("Mode Off?\nreturn, nothing written")
+    auto = Defender("2 Auto steps\nRunStepActivity each\n(Enforce: run,\nDryRun: no API call)")
+    request = LogicApps("3 RequestApprovalActivity\ncard to approval workflow")
+    wait = FunctionApps("4 WaitForExternalEvent\nApprovalDecision\n30 min High, 4 h other")
+    validate = Groups("5 ValidateApprovalActivity\napprover in SOAR-Approvers,\nenabled, not a target")
+    approved = Defender("6 Approved steps\nRunStepActivity,\nApprovedBy = UPN")
+    write = Sentinel("7 WriteBackActivity\nskip rows, comment,\nlabels")
+
+    start >> plan >> auto >> request >> wait >> validate >> approved >> write
+    plan >> Edge(style="dotted", label="Off") >> off
+    validate >> Edge(label="not-approver or self-approval:\nre-post, max 3 rounds", style="dashed", constraint="false") >> request
+    wait >> Edge(label="timed-out: skip all", style="dashed", color="#d13438") >> write
+    validate >> Edge(label="denied: skip all", style="dashed", color="#d13438") >> write
+    auto >> Edge(label="no approval needed", style="dotted", constraint="false") >> write
+
+
+# 10. Action pipeline --------------------------------------------------------------------------------------------
+with diagram("10-action-pipeline", "Every response action: the shared pipeline (ResponseActionBase)"):
+    request = FunctionApps("RunStepActivity\nActionRequest")
+    with Cluster("Checks, in order; each refusal still writes an audit row", graph_attr=RG):
+        kill = Policy("1 Kill switch\nSoar:Mode Off,\nper-action Enabled")
+        idem = TableStorage("2 Idempotency\nsha256(incident, action,\ntarget); repeat returns\nstored result")
+        guards = ConditionalAccess("3 Guards (fail closed)\nprotected identity,\nprotected device, allowlist")
+        appr = Groups("4 Approval\ngated action needs a\nnamed approver")
+        dry = Policy("5 DryRun\nno API call")
+    execute = Defender("6 Execute\nGraph or Defender call")
+    record = TableStorage("Idempotency write\n(only on success)")
+    audit = DataCollectionRules("7 One audit row\nSoarAudit_CL")
+
+    request >> kill >> idem >> guards >> appr >> dry >> execute >> record >> audit
+    dry >> Edge(style="dashed", label="DryRun") >> audit
+
+
+# 11. Playbooks --------------------------------------------------------------------------------------------------
+with diagram("11-playbooks", "Playbook catalogue: automation rule, workflow, planned actions"):
+    rows = [
+        ("2  Notify: every new incident", "notify", "notify-teams (High; Medium in hours;\nbreak-glass and PIM priority)\nclose-incident (known benign)"),
+        ("50  Respond: compromised user\nIdP, MDI, MDCA + Entra account", "respond-user", "revoke-sessions  AUTO\nconfirm-compromised  AUTO High / APPROVAL\ndisable-user  APPROVAL (High)"),
+        ("51  Respond: compromised device\nMDE, Medium or High", "respond-device", "run-av-scan  AUTO\ncollect-package  AUTO\nisolate-device  APPROVAL\nblock-indicator (hash)"),
+        ("52  Respond: phishing\nMDO phish / malware titles", "respond-email", "soft-delete-email  AUTO / APPROVAL\nclickers: revoke, confirm,\nforce password change  APPROVAL"),
+        ("53  Respond: known-bad indicator\nIP, URL or file hash", "respond-ioc", "block-indicator (TI match only)\nhash, URL  AUTO\nIP, domain  APPROVAL"),
+        ("54  Respond: inbox rule\nor forwarding", "respond-inbox-rule", "delete-inbox-rule  APPROVAL"),
+        ("55  Respond: risky OAuth consent", "respond-oauth-consent", "revoke-oauth-grant  APPROVAL\nrevoke-sessions  APPROVAL"),
+    ]
+    rows.reverse()  # Graphviz stacks the first node at the bottom in LR; reverse so notify (order 2) reads at the top.
+    with Cluster("Sentinel automation rules (order, condition)", graph_attr=MS):
+        rule_nodes = [Sentinel(r[0]) for r in rows]
+    with Cluster("Logic App workflows (POST to responder, fail unless 202)", graph_attr=RG):
+        wf_nodes = [LogicApps(r[1]) for r in rows]
+    with Cluster("Responder plan (before mode and fan-out caps)", graph_attr=VNET):
+        plan_nodes = [FunctionApps(r[2]) for r in rows]
+    for rule, wf, plan in zip(rule_nodes, wf_nodes, plan_nodes):
+        rule >> wf >> plan
+
+
+# 12. Data and state ---------------------------------------------------------------------------------------------
+with diagram("12-data-and-state", "Where state and records live", direction="TB"):
+    func = FunctionApps("Responder\n(id-soar-responder)")
+    logic = LogicApps("Logic App\n(system MI)")
+
+    with Cluster("stsoarfn  (shared key off, identity only)", graph_attr=RG):
+        hub_tables = TableStorage("SoarResponderInstances,\nSoarResponderHistory")
+        hub_queues = QueuesStorage("Durable control and\nwork-item queues")
+        hub_blobs = BlobStorage("Leases, large payloads,\napp-package (Flex)")
+        idem = TableStorage("SoarIdempotency\nPK = key[0..2], RK = key\nStatus, Message, ExternalId")
+    with Cluster("stsoarla  (Logic App runtime)", graph_attr=RG):
+        la_store = StorageAccounts("Workflow state,\ncontent share")
+    kv = KeyVaults("kv-soar\napproval-workflow-url,\npost-card-workflow-url")
+    with Cluster("Client Sentinel workspace", graph_attr=MS):
+        audit = LogAnalyticsWorkspaces("SoarAudit_CL\n90 d interactive, 730 d total")
+        incidents = Sentinel("SecurityIncident\ncomments, labels")
+    with Cluster("law-soar-telemetry", graph_attr=RG):
+        appi = ApplicationInsights("App Insights\n30 d, Entra auth only")
+
+    func >> Edge(**PRIVATE) >> [hub_tables, hub_queues, hub_blobs, idem]
+    func >> Edge(label="Key Vault refs", style="dotted") >> kv
+    func >> Edge(label="Logs Ingestion API\nvia DCE + DCR") >> audit
+    func >> Edge(label="ARM write-back") >> incidents
+    func >> Edge(style="dotted") >> appi
+    logic >> la_store
+
+
+# 13. Observability ----------------------------------------------------------------------------------------------
+with diagram("13-observability", "Observability: logs, audit, alerts and detections on the kit itself"):
+    with Cluster("SOAR resources", graph_attr=RG):
+        func = FunctionApps("Function app")
+        logic = LogicApps("Logic App")
+        others = KeyVaults("Key Vault, storage,\nNSGs, firewall")
+    diag = DiagnosticsSettings("Diagnostic setting\nsoar-to-sentinel\nallLogs / audit, AllMetrics")
+    appi = ApplicationInsights("App Insights\n(workspace-based)")
+    with Cluster("Client Sentinel workspace", graph_attr=MS):
+        ws = LogAnalyticsWorkspaces("FunctionAppLogs, Logic App,\nKey Vault, storage logs")
+        audit = LogAnalyticsWorkspaces("SoarAudit_CL")
+        rules = Sentinel("Analytics rules on the kit\nprotected target, runaway,\nfailed actions")
+    with Cluster("Azure Monitor alerts  ->  ag-soar-oncall (email)", graph_attr=RG):
+        a1 = Alerts("logic-run-failures\nany failed run, 5 min, sev 1")
+        a2 = Alerts("function-exceptions\n> 5 per hour, sev 2")
+        a3 = Alerts("zero-invocations\nincidents but no\nIncidentHttpTrigger, 1 d, sev 1")
+    soc = Teams("SOC: new SOAR\nincident")
+
+    [func, logic, others] >> diag >> ws
+    func >> appi
+    func >> Edge(label="one row per step") >> audit
+    audit >> rules >> soc
+    logic >> a1
+    appi >> a2
+    ws >> a3
+
+
+# 14. Configuration flow -----------------------------------------------------------------------------------------
+with diagram("14-config-flow", "Client configuration: from soar.config.json to app settings"):
+    with Cluster("GitHub (main)", graph_attr=EXT):
+        cfg = Github("clients/<client>/\nsoar.config.json\n(IDs only, no secrets)")
+        schema = GithubActions("CI client-config\nschema + Test-ClientConfig.ps1")
+    with Cluster("deploy-client.yml on the client runner", graph_attr=EXT):
+        conv = Powershell("ConvertTo-AppSettings.ps1\nSoar__* settings,\nrefuses secret-like values")
+        params = Templates("params.<env>.bicepparam\nloadJsonContent:\nclient, tier, quickWins")
+    main = Policy("infra/main.bicep\nunion(defaults, soar,\ninfra settings)")
+    with Cluster("Client tenant", graph_attr=TENANT):
+        app = FunctionApps("Function app settings\nSoar__Mode, Soar__Actions__*,\nprotected groups, caps")
+        kv = KeyVaults("Key Vault references\nworkflow URLs")
+        rules = Sentinel("Automation and analytics\nrules enabled per\nquick win")
+        opts = Policy("SoarOptions\nre-read per action\n(kill switch)")
+
+    cfg >> schema
+    cfg >> conv >> main
+    cfg >> params >> main
+    main >> [app, rules]
+    kv >> Edge(style="dotted") >> app
+    app >> opts
+
+
+# 15. Local harness ----------------------------------------------------------------------------------------------
+with diagram("15-local-harness", "Local development harness (Aspire, never a deploy path)"):
+    with Cluster("Developer machine", graph_attr=EXT):
+        apphost = Csharp("Soar.AppHost\nAspire 17\nrefuses publish mode")
+        dash = AzureMonitorDashboard("Aspire dashboard\nlogs, traces, metrics\n(OTLP)")
+        with Cluster("Docker (named context)", graph_attr=SUBNET):
+            azurite = Azurite("Azurite\nblob, queue, table\nDurable task hub")
+        func = FunctionApps("responder\nfunc host 4.16+\nOffline clients,\nplaceholder IDs")
+        replay = Csharp("replay\nposts a fixture\nfrom tests/fixtures")
+    azure = Sentinel("Azure, Graph, Defender\n(not called locally)")
+
+    apphost >> [azurite, func, replay]
+    replay >> Edge(label="POST /api/incidents/{type}") >> func
+    func >> Edge(label="AzureWebJobsStorage") >> azurite
+    func >> Edge(label="SOAR_ASPIRE_HOSTED\nOpenTelemetry", style="dotted") >> dash
+    func >> Edge(label="OFFLINE stubs only", style="dashed", color="#d13438") >> azure

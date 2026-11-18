@@ -1,0 +1,21 @@
+@page { size: A4; margin: 16mm 14mm 18mm 14mm;
+  @bottom-center { content: "Sentinel SOAR kit: architecture  ·  page " counter(page) " of " counter(pages); font: 8pt Helvetica, Arial, sans-serif; color: #6b7280; } }
+html { font: 9.5pt/1.45 Helvetica, Arial, sans-serif; color: #1f2328; }
+h1 { font-size: 20pt; color: #0b3d75; border-bottom: 3px solid #0078d4; padding-bottom: 4pt; margin-top: 0; }
+h2 { font-size: 14pt; color: #0b3d75; border-bottom: 1px solid #d0d7de; padding-bottom: 2pt; margin-top: 18pt; page-break-after: avoid; }
+h2:not(:first-of-type) { page-break-before: always; }
+h3 { font-size: 11pt; color: #0b3d75; margin-top: 12pt; page-break-after: avoid; }
+p, li { orphans: 3; widows: 3; }
+a { color: #0969da; text-decoration: none; }
+code { font: 8.3pt Menlo, Consolas, monospace; background: #f3f4f6; padding: 0 2pt; border-radius: 2pt; overflow-wrap: anywhere; }
+pre { background: #f6f8fa; border: 1px solid #d0d7de; padding: 6pt; font-size: 8.3pt; white-space: pre-wrap; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; margin: 6pt 0 10pt; font-size: 8pt; page-break-inside: auto; }
+tr { page-break-inside: avoid; }
+th { background: #0b3d75; color: #fff; text-align: left; padding: 3pt 4pt; }
+td { border: 1px solid #d0d7de; padding: 3pt 4pt; vertical-align: top; overflow-wrap: anywhere; }
+tr:nth-child(even) td { background: #f6f8fa; }
+img { max-width: 100%; max-height: 225mm; display: block; margin: 6pt auto; page-break-inside: avoid; }
+figure { margin: 0; page-break-inside: avoid; }
+figcaption { text-align: center; font-size: 8pt; color: #57606a; }
+hr { display: none; }

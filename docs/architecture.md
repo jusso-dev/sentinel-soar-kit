@@ -2,11 +2,16 @@
 
 This is the reference for what the Sentinel SOAR kit deploys into a client tenant, which identity can do what, and where the trust boundaries sit. It describes the code and Bicep as built in `main` (Nov 2026). `DESIGN.md` has the reasoning and history behind each choice; this document only states the result.
 
-The diagrams use the official Azure icon set and are generated from `docs/architecture/render.py`. Regenerate them after changing `infra/`:
+Sections 1 to 9 are the security reference: what is deployed, who can do what, and where the boundaries are. Sections 10 to 17 explain how it works inside: the responder's functions and layers, the orchestration, the action pipeline, each playbook, where state lives, observability, configuration and the local harness.
+
+PDFs: this document with every diagram, [architecture.pdf](architecture.pdf) (A4), and the diagrams alone at full size, [architecture-diagrams.pdf](architecture-diagrams.pdf) (A3 landscape, one per page).
+
+The diagrams use the official Azure icon set and are generated from `docs/architecture/render.py`. Regenerate them, and the PDF, after changing `infra/` or `src/`:
 
 ```sh
-brew install graphviz                                    # once
-uv run --with diagrams python docs/architecture/render.py
+brew install graphviz pandoc weasyprint                  # once
+uv run --with diagrams python -I docs/architecture/render.py
+docs/architecture/build-pdf.sh
 ```
 
 Contents:
@@ -20,6 +25,14 @@ Contents:
 7. [Deployment path](#7-deployment-path)
 8. [Defence in depth: the controls that limit a mistake](#8-defence-in-depth-the-controls-that-limit-a-mistake)
 9. [Residual risks and open items](#9-residual-risks-and-open-items)
+10. [Inside the responder](#10-inside-the-responder)
+11. [The orchestration](#11-the-orchestration)
+12. [The action pipeline](#12-the-action-pipeline)
+13. [Playbook catalogue](#13-playbook-catalogue)
+14. [Data, state and retention](#14-data-state-and-retention)
+15. [Observability and detections on the kit](#15-observability-and-detections-on-the-kit)
+16. [Configuration flow](#16-configuration-flow)
+17. [Local development harness](#17-local-development-harness)
 
 ---
 
@@ -278,3 +291,205 @@ The Aspire AppHost (`src/Soar.AppHost`) is a local development harness only. It 
 | Managed identities can't be targeted by Conditional Access | Microsoft platform limit | No public inbound path, egress control, least privilege, guards, kill switch, quarterly access reviews |
 | `MailboxSettings.ReadWrite` is tenant-wide | Graph has no narrower app role for rule deletion | Only granted with `inboxRules`; scope with Exchange RBAC for Applications where possible (to verify) |
 | Not yet proven against a tenant with Defender licences | The dev tenant has none | `docs/dev-testing.md` lists what was proved and DESIGN section 19 what's left |
+
+## 10. Inside the responder
+
+![Inside the responder](architecture/img/08-responder-runtime.png)
+
+`func-soar-<client>` hosts one .NET 10 isolated worker (`src/Soar.Responder`) on Flex Consumption (FC1, up to 10 instances, 2048 MB). It has three entry points, one Durable orchestrator and five activities. Durable's built-in HTTP management APIs are not exposed.
+
+| Function | Trigger | What it does |
+|---|---|---|
+| `IncidentHttpTrigger` | HTTP POST `/api/incidents/{playbookType}` | Caller check, known playbook (404 otherwise), body at most 4 MiB (413), parse (400 on a bad payload), start or dedupe the orchestration. Returns 202 whether the run is new or already exists, so a Logic App retry never fails |
+| `ApprovalCallbackTrigger` | HTTP POST `/api/approvals/{instanceId}` | Caller check, body at most 64 KiB, `responderUpn` required (400), instance must be Running or Pending (404), then raises the `ApprovalDecision` event and returns 202 |
+| `WeeklyReport` | Timer `%Soar:Report:Schedule%` (default `0 0 22 * * 0`, Sunday 22:00 UTC) | Weekly summary card, and email if configured (section 15) |
+| `IncidentOrchestrator` | Durable orchestration | Runs `IncidentWorkflow` (section 11) |
+| `PlanActivity`, `RequestApprovalActivity`, `ValidateApprovalActivity`, `RunStepActivity`, `WriteBackActivity` | Durable activities | Thin wrappers over `WorkflowServices` and `ApprovalValidator` |
+
+Both HTTP triggers are `AuthorizationLevel.Anonymous`, which only means no function key: Easy Auth rejects a request without a valid token for `api://soar-responder-<client>`, and `CallerAuthorizer` then re-checks tenant, client app and the `Responder.Invoke` role from the `X-MS-CLIENT-PRINCIPAL` header (401 when missing, 403 when refused). The check is skipped only when `Soar:Callers:AllowUnauthenticatedLocal` is set and the host environment is Development, which Azure never is.
+
+The code is in three layers:
+
+| Project | Holds | Depends on |
+|---|---|---|
+| `Soar.Responder` | Function triggers, the orchestrator, activities, intake, offline clients for local runs | Core, Clients, ServiceDefaults |
+| `Soar.Core` | All logic, no I/O: parsing, validation, enrichment sources, the decision engine, guards, the 13 actions, approvals, cards, comment builder, weekly report, options. Talks to the outside only through the interfaces in `Abstractions/Clients.cs` | nothing in the kit |
+| `Soar.Clients` | The implementations of those interfaces: Graph, Defender, Sentinel (ARM write-back, Log Analytics queries), the two workflow clients, the Logs Ingestion audit sink and the Table Storage idempotency store | Core |
+| `Soar.ServiceDefaults` | OpenTelemetry and health checks for the Aspire harness only; a no-op unless `SOAR_ASPIRE_HOSTED` is set | nothing in the kit |
+
+`Soar.Core` folders:
+
+| Folder | Contents |
+|---|---|
+| `Parsing` | `SentinelIncidentParser`: Sentinel incident payload to `IncidentContext` |
+| `Validation` | `EntityValidator` (UPN, GUID, machine ID, IP, hash, URL formats), `IpRange` |
+| `Enrichment` | `EnrichmentService` and 9 sources: protected account, threat intel, user, sign-in, device, related incident, email, inbox rule, OAuth grant |
+| `Decisions` | `DecisionEngine`, `PlannedStep`, `ResponsePlan`, fan-out caps |
+| `Guards` | `ProtectedIdentityGuard`, `ProtectedDeviceGuard`, `AllowlistGuard` |
+| `Actions` | `ResponseActionBase` (section 12) and the 13 actions |
+| `Approvals` | `ApprovalRequest`, `ApprovalDecision`, `ApprovalValidator` |
+| `Workflow` | `IncidentWorkflow` (orchestration logic, testable without Durable), `WorkflowServices` |
+| `State`, `Audit` | Idempotency key and store interface; `AuditRecord` and sink interface (in-memory fallbacks) |
+| `Cards`, `Reporting`, `Reports` | Adaptive cards, the incident comment, `WeeklyReportService` |
+| `Queries` | KQL for hunting and the weekly report, with escaping helpers |
+| `Security` | `CallerAuthorizer` |
+| `Options`, `Model` | `SoarOptions` and every sub-option; names, enums, `ModePolicy` |
+
+### 10.1 Outbound calls
+
+| API | Base URL | Token scope | Client classes |
+|---|---|---|---|
+| Microsoft Graph | `https://graph.microsoft.com/v1.0/` | `https://graph.microsoft.com/.default` | `GraphUserDirectory`, `GraphIdentityResponseClient`, `GraphEmailRemediationClient`, `GraphUserProfileClient`, `GraphMailboxRuleClient`, `GraphOAuthGrantClient`, `GraphHuntingClient` |
+| Defender for Endpoint | `https://api.security.microsoft.com/api/` | `https://api.securitycenter.microsoft.com/.default` | `DefenderClient` |
+| Azure Resource Manager | `https://management.azure.com/` | `https://management.azure.com/.default` | `SentinelIncidentWriter` (incident comments, labels, close) |
+| Log Analytics | workspace query endpoint, through AMPLS | Azure Monitor | `LogAnalyticsClient`, `ThreatIntelLookup` |
+| Logs Ingestion | the audit DCE, through AMPLS | Azure Monitor | `LogsIngestionAuditSink` |
+| Logic App workflows | Key Vault-referenced trigger URLs | SAS in the URL | `ApprovalWorkflowClient`, `NotificationWorkflowClient` |
+
+Tokens come from `ManagedIdentityCredential` pinned to the client ID of `id-soar-responder`; `DefaultAzureCredential` (with managed identity excluded) is used only when no client ID is set, which is local development. `JsonApiClient` refuses an `@odata.nextLink` that points at another host.
+
+Every HTTP client shares one resilience policy (`Soar.Clients/Http/RetryPolicy.cs`):
+
+| Response | Retried? |
+|---|---|
+| 429 | Always, any method, honouring `Retry-After` |
+| 5xx, 408, connection errors, timeouts | GET and HEAD only. A POST (isolate, disable, block) is never retried on these, because the first attempt may have succeeded; idempotency and the operator decide instead |
+| Limits | 4 retries with jitter, 60 s per attempt, 3 minutes in total, circuit breaker sampled over 2 minutes |
+
+## 11. The orchestration
+
+![The orchestration](architecture/img/09-orchestration.png)
+
+There is one orchestration per incident and playbook. The instance ID is `{playbook}-{first 32 hex of sha256(incident ARM ID, playbook)}`. `DurableOrchestrationGateway.StartIfNewAsync` starts it only if no instance exists or the previous one is `Failed` or `Terminated`; a completed run stays done, and a lost race on a parallel start is treated as already started. The correlation ID (a new GUID) is returned in the 202, stamped on every audit row, card and comment, and used in log templates.
+
+1. **`PlanActivity`** enriches the incident, runs the decision engine, and captures the mode and approval timeout once, so the plan can't change mid-run.
+2. **Mode Off** returns immediately: no actions, no cards, no write-back.
+3. **Each planned step** is resolved by `ModePolicy`:
+
+   | Mode | Auto step | Approval step | Notify step |
+   |---|---|---|---|
+   | `Off` | skip | skip | skip |
+   | `DryRun` | pipeline without the API call | pipeline without the API call, no card | runs |
+   | `ApprovalOnly` | approval | approval | runs |
+   | `Enforce` | runs | approval | runs |
+
+4. **Approval rounds** (up to 3) for the collected steps, against one deadline (30 minutes for High, 4 hours otherwise, `Soar:Approvals`):
+   - `RequestApprovalActivity` posts the card through the `approval` workflow with the time left. If that fails, every gated step is recorded as Failed `approval-request-failed`.
+   - The orchestration waits on `WaitForExternalEvent("ApprovalDecision")`. A timeout skips every gated step with `timed-out`; no action is taken.
+   - `ValidateApprovalActivity` re-checks the approver in Entra (section 6, step 8). A response from a non-approver or from a target of the card re-posts the card for the remaining time; any other refusal skips every gated step with its code (default `denied`).
+   - Approved steps run in order with `ApprovedBy` set to the approver's UPN.
+5. **`WriteBackActivity`** writes one audit row for every step that never ran (`skip:<code>`), the incident comment and the labels. A label failure is logged, not fatal.
+
+Retries: `PlanActivity`, `RequestApprovalActivity`, `ValidateApprovalActivity` and `WriteBackActivity` retry 3 times (5 s first interval, backoff ×2). `RunStepActivity` has no Durable retry; a response action must not be repeated blind, so idempotency and the HTTP policy handle it. An exception from a step becomes Failed `activity-failed` and the remaining steps and the write-back still run.
+
+## 12. The action pipeline
+
+![The action pipeline](architecture/img/10-action-pipeline.png)
+
+Every response action derives from `ResponseActionBase`, which runs the same checks in the same order. Each check is repeated inside the action, at execution time, not only at planning.
+
+| Step | Check | On refusal |
+|---|---|---|
+| 1 | Kill switch: `Soar:Mode` is not `Off`, and `Soar:Actions:<Name>:Enabled` is not false. Options are re-read for every action, so flipping the mode stops actions already queued | `disabled` |
+| 2 | Idempotency: `sha256(upper(incident ARM ID), action, upper(target))`. A repeat returns the stored result and does nothing. If the lookup itself fails, the action does not run | `duplicate`, or Failed `idempotency-error` |
+| 3 | Guards, failing closed: protected identity (group, protected directory role active or eligible, UPN pattern), protected device (tag, group, list), allowlists, target format | Skipped with the guard code, e.g. `protected`, `guard-error` |
+| 4 | Approval: an approval-gated action never runs without a named approver | Skipped |
+| 5 | `DryRun`: everything above, then stop without the API call | `dry-run` |
+| 6 | Execute the Graph or Defender call. A client-side timeout is reported with a note that the request may still have been processed | Failed, with the error code |
+| 7 | Store the idempotency record (on success only; a failed write is logged and only risks a harmless repeat), then write exactly one audit row | An audit write failure is logged with the correlation ID and doesn't hide the result |
+
+Actions:
+
+| Action | API | Target |
+|---|---|---|
+| `revoke-sessions` | Graph `revokeSignInSessions` | user |
+| `disable-user` | Graph `accountEnabled = false` | user |
+| `confirm-compromised` | Graph Identity Protection | user |
+| `force-password-change` | Graph password profile | user |
+| `isolate-device`, `run-av-scan`, `collect-package` | Defender for Endpoint machine actions (pending actions are checked first) | device |
+| `block-indicator` | Defender for Endpoint indicators | file hash, URL, IP, domain |
+| `soft-delete-email` | Graph `security/analyzedEmails` remediation | message |
+| `delete-inbox-rule` | Graph mailbox rules | rule |
+| `revoke-oauth-grant` | Graph `oauth2PermissionGrants` | grant |
+| `close-incident` | ARM Sentinel incident | incident |
+| `notify-teams` | `post-card` workflow | SOC channel |
+
+## 13. Playbook catalogue
+
+![Playbook catalogue](architecture/img/11-playbooks.png)
+
+Each Sentinel automation rule runs one thin workflow on incident creation. Every workflow does the same two things: POST the incident to `/api/incidents/<playbook>` with its managed identity, and fail the run unless the responder returns 202. All the logic is in the responder. A quick win that is switched off deploys its rule disabled rather than removing it, and the responder checks the same switch in code.
+
+| Order | Rule | Condition | Workflow | Quick win | Planned actions (Enforce defaults) |
+|---|---|---|---|---|---|
+| 1 | Label rules | Incident from the kit's own analytics rules | none | `breakGlassPage`, `privilegedRoleOutsidePim`, `riskyOAuthConsent` | Add `soar-breakglass`, `soar-privileged-role` or `soar-oauth-consent` |
+| 2 | Notify: every new incident | none | `notify` | any of `enrichmentComment`, `severityNotify`, `breakGlassPage`, `privilegedRoleOutsidePim`, `noiseReduction` | `close-incident` for a known-benign title (`noiseReduction`), otherwise a Teams card: priority card for break-glass and PIM labels, High always, Medium within business hours |
+| 10, 20 | Triage | High, Medium (and severity raised to High) | none | `severityNotify` | Labels `sev-high` / `sev-medium`, owner for High |
+| 50 | Respond: compromised user | Entra ID Protection, Defender for Identity or Defender for Cloud Apps alert with an Entra account | `respond-user` | `riskySignIn` | `revoke-sessions` auto; `confirm-compromised` auto for High, approval otherwise (P2 only); `disable-user` approval, High only |
+| 51 | Respond: compromised device | Defender for Endpoint, Medium or High | `respond-device` | `deviceMalware` | `run-av-scan` and `collect-package` auto, `isolate-device` approval, per host with a machine ID; file hashes with a TI match blocked |
+| 52 | Respond: phishing | Defender for Office 365 phishing or malware titles | `respond-email` | `phishing` | Clean verdict: close as false positive (if `closeClean`). Malicious: `soft-delete-email` auto under the copy cap (200), approval above. Users who clicked: `revoke-sessions`, `confirm-compromised`, `force-password-change` (if enabled), all approval. Sender block stays manual |
+| 53 | Respond: known-bad indicator | IP, URL or file hash entity | `respond-ioc` | always on | `block-indicator` only with a TI match: hashes and URLs auto, IPs and domains approval |
+| 54 | Respond: inbox rule or forwarding | Defender for Office 365 or Cloud Apps inbox rule titles | `respond-inbox-rule` | `inboxRules` | `delete-inbox-rule` approval per suspicious rule; mailbox forwarding is a manual note |
+| 55 | Respond: risky OAuth consent | `soar-oauth-consent` label, App Governance, or Cloud Apps consent alert | `respond-oauth-consent` | `riskyOAuthConsent` | `revoke-oauth-grant` approval (high-risk scopes only) and `revoke-sessions` approval per user. Disabling the service principal stays manual |
+
+After planning, the fan-out caps (5 users, 10 devices, 20 indicators per incident) turn every Auto step of that kind into an approval step, and then the mode applies (section 11). Two helper workflows serve the responder: `approval` (posts the card, waits for the response with the card's timeout, POSTs the decision back) and `post-card` (posts a card to the normal or priority channel, optionally emails, returns 502 if Teams fails so the responder records it).
+
+## 14. Data, state and retention
+
+![Data and state](architecture/img/12-data-and-state.png)
+
+| Store | Where | Contents | Access |
+|---|---|---|---|
+| Durable task hub `SoarResponder` | `stsoarfn` tables (`SoarResponderInstances`, `SoarResponderHistory`), queues and blobs | Orchestration state, history, pending approvals (the external event wait) | `id-soar-responder` only; shared key off |
+| `SoarIdempotency` table | `stsoarfn` | PartitionKey = first 2 hex of the key, RowKey = key; `Status`, `Message`, `ExternalId`, `ErrorCode` | `id-soar-responder` only |
+| Flex deployment package | `stsoarfn` container `app-package` | The published Function zip | Deploy identity writes, the host reads |
+| Logic App runtime | `stsoarla` | Workflow run state and content share | Logic App (shared key, see section 9) |
+| Key Vault `kv-soar` | Secrets `approval-workflow-url`, `post-card-workflow-url` | Workflow trigger URLs (SAS), seeded as `https://workflow-url-pending.invalid/` and set by the pipeline | Responder reads through Key Vault references; pipeline set-only |
+| `SoarAudit_CL` | Client Sentinel workspace, through DCE and DCR | `TimeGenerated`, `IncidentId`, `Playbook`, `Action`, `Target`, `Mode`, `Decision`, `ApprovedBy`, `Result`, `ErrorCode`, `CorrelationId`, `IdempotencyKey`, `DurationMs`, `GitSha`. 90 days interactive, 730 days total | Responder writes (Monitoring Metrics Publisher on the DCR); SOC reads |
+| Incident comments and labels | Client Sentinel workspace | `soar-actioned`, `soar-approved-by:<upn>`, `soar-skipped:<reason>`, `soar-failed`, triage labels | Responder (Sentinel Responder role) |
+| Application Insights | `law-soar-telemetry`, 30 days | Host and `ILogger` output, requests and exceptions unsampled, Entra auth only | Through AMPLS |
+
+Incident payloads are held in Durable state and in the Logic App run history (the trigger body), both inside the client's storage accounts; the audit row keeps only the fields above. The kit keeps no secrets of its own: the two workflow URLs are the only secret values, and they live in Key Vault.
+
+## 15. Observability and detections on the kit
+
+![Observability](architecture/img/13-observability.png)
+
+The kit is watched the same way it watches the tenant: from Sentinel.
+
+| Signal | Source | Condition | Goes to |
+|---|---|---|---|
+| `alert-<prefix>-logic-run-failures` | Logic App metric `WorkflowRunsCompleted`, status Failed | Any, every 5 minutes, severity 1 | Action group `ag-<prefix>-oncall` (email) |
+| `alert-<prefix>-function-exceptions` | App Insights `exceptions/count` | Above 5 in an hour (configurable), every 15 minutes, severity 2 | Same |
+| `alert-<prefix>-zero-invocations` | Log search on the Sentinel workspace | Incidents in the last day but no `IncidentHttpTrigger` invocation, hourly, severity 1, no auto-mitigate | Same |
+| SOAR: automation attempted an action on a protected target | `SoarAudit_CL`, `ErrorCode == "protected"` | 15 minutes, High | Sentinel incident |
+| SOAR: runaway automation | `SoarAudit_CL`, more than 5 `disable-user` or `isolate-device` in an hour | 1 hour, High | Sentinel incident |
+| SOAR: automated action failed | `SoarAudit_CL`, `Result == "Failed"` | 1 hour, Medium | Sentinel incident |
+| SOAR: break-glass account sign-in | Sign-in logs | 5 minutes, High | Incident, label, priority card |
+| SOAR: privileged role assigned outside PIM | Audit logs, initiator not `MS-PIM` | 15 minutes, High | Incident, label, priority card |
+| SOAR: risky OAuth app consent | Audit logs, high-risk scopes | 15 minutes, Medium | Incident, label, `respond-oauth-consent` |
+
+Diagnostic setting `soar-to-sentinel` sends `allLogs` or `audit` and `AllMetrics` from the Function app, the Logic App, Key Vault, every storage service, the NSGs and (strict) the firewall to the client's Sentinel workspace. VNet flow logs and the subscription activity log are left to the client's landing zone.
+
+The weekly report (`WeeklyReportService`) is skipped when the mode is Off or `weeklyReport` is off. It queries the last 7 days of `SoarAudit_CL` (actions, approvals, timeouts, denials, failures, protected-target refusals, DryRun counts) and `SecurityIncident` (by severity, and mean minutes from creation to the first successful action), posts the card through `post-card`, and emails it when `Report:EmailTo` is set. A failed query becomes a note on the card rather than failing the report.
+
+## 16. Configuration flow
+
+![Configuration flow](architecture/img/14-config-flow.png)
+
+Each client has one file, `clients/<client>/soar.config.json`, validated by `schemas/soar.config.schema.json` and `Test-ClientConfig.ps1` in CI. It holds IDs and switches, never secrets. Required keys: `client`, `tenantId`, `mode`, `protectedIdentities`, `approvals`, `network`. Others: `actions`, `allowlist`, `businessHours`, `callers`, `enrichment`, `fanOut`, `indicators`, `licences`, `noiseReduction`, `phishing`, `pilot`, `protectedDevices`, `quickWins`, `report`.
+
+1. `params.<env>.bicepparam` loads the file with `loadJsonContent` for the infrastructure choices: client name, network tier and address space, quick wins (which decide app role grants, automation and analytics rules).
+2. `ConvertTo-AppSettings.ps1` flattens everything else into `Soar__*` app settings (`__` for nesting, `__0` for arrays), skips empty values so code defaults apply, and refuses any value that looks like a secret.
+3. `infra/main.bicep` merges `union(defaults, soar settings, infra settings)`, so values only infra knows (tenant, identity client ID, workspace, DCE and DCR, table endpoint, the Logic App's client ID as the only allowed caller, Key Vault references) always win.
+4. At runtime `SoarOptions` binds `Soar` and `ClientOptions` binds `Soar:Clients`. A missing mode means `DryRun`; a missing quick win means on; `Soar__Actions__<Name>__Enabled=false` switches one action off. `Set-KillSwitch.ps1` changes the mode without a deployment.
+
+New clients start in `DryRun`.
+
+## 17. Local development harness
+
+![Local harness](architecture/img/15-local-harness.png)
+
+`src/Soar.AppHost` is an Aspire 17 AppHost for local development only. It starts Azurite in Docker for the Durable task hub, the responder on the Functions host (Core Tools 4.16 or later) with offline clients and placeholder IDs, and `tools/replay`, which posts a fixture from `tests/fixtures/incidents` to the responder. With `SOAR_ASPIRE_HOSTED=true` the responder sends OpenTelemetry to the Aspire dashboard; in Azure that flag is never set and `AddServiceDefaults` does nothing. No Graph, Defender or Azure call is made: every client is an offline stub that logs `OFFLINE`.
+
+The AppHost throws in publish mode, so it can't produce a deployment manifest. `tests/Soar.AppHost.Tests` boots it and checks that a replayed incident reaches `Completed` in the Durable instances table. How to run it: [development.md](development.md#run-with-aspire).
