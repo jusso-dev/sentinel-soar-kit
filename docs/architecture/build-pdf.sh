@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds docs/architecture.pdf, docs/extending.pdf and docs/architecture-diagrams.pdf from the markdown and the PNGs in docs/architecture/img.
+# Builds docs/architecture.pdf, docs/extending.pdf, samples/phishing-starter/DESIGN.pdf and docs/architecture-diagrams.pdf from the markdown and the PNGs in docs/architecture/img.
 # Needs pandoc and weasyprint (brew install pandoc weasyprint). Run render.py first if the diagrams changed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -22,6 +22,16 @@ pandoc extending.md \
 weasyprint --base-url . architecture/.extending.html extending.pdf
 rm -f architecture/.extending.html
 
+# Phishing starter design, same style. Its images are relative to samples/phishing-starter.
+pandoc ../samples/phishing-starter/DESIGN.md \
+  --from gfm --to html5 --standalone \
+  --metadata title="Sentinel SOAR kit: phishing starter" --metadata pagetitle="Sentinel SOAR kit: phishing starter" \
+  --variable title="" \
+  --css architecture/pdf.css --embed-resources --resource-path=../samples/phishing-starter \
+  --output architecture/.starter.html
+weasyprint --base-url . architecture/.starter.html ../samples/phishing-starter/DESIGN.pdf
+rm -f architecture/.starter.html
+
 # Diagram atlas: one diagram per landscape A3 page, titled, at full size.
 {
   echo '<!doctype html><html><head><meta charset="utf-8"><title>Sentinel SOAR kit: architecture diagrams</title><style>'
@@ -37,4 +47,4 @@ rm -f architecture/.extending.html
 } > architecture/.diagrams.html
 weasyprint --base-url . architecture/.diagrams.html architecture-diagrams.pdf
 rm -f architecture/.diagrams.html
-echo "Wrote docs/architecture.pdf, docs/extending.pdf and docs/architecture-diagrams.pdf"
+echo "Wrote docs/architecture.pdf, docs/extending.pdf, samples/phishing-starter/DESIGN.pdf and docs/architecture-diagrams.pdf"

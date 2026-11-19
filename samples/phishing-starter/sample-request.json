@@ -1,0 +1,8 @@
+{
+  "incidentId": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/a1b2c3d4-0005-4000-8000-000000000005",
+  "approvedBy": "approver@contoso.com",
+  "messages": [
+    { "networkMessageId": "73ca4154-58d8-43d0-a890-08dc18c52e6d", "recipient": "hannah.jarvis@contoso.com" },
+    { "networkMessageId": "73ca4154-58d8-43d0-a890-08dc18c52e6d", "recipient": "preston.morales@contoso.com" }
+  ]
+}

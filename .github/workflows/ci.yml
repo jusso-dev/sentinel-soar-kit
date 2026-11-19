@@ -39,6 +39,8 @@ jobs:
             dotnet test --project tests/Soar.$t.Tests --no-build -c Release \
               --coverage --coverage-output-format cobertura --coverage-output $t.cobertura.xml
           done
+          # The phishing starter sample (samples/phishing-starter) is built by the solution; test it too.
+          dotnet test --project samples/phishing-starter/tests --no-build -c Release
 
       - name: Upload coverage
         if: always()
@@ -140,8 +142,8 @@ jobs:
         if: steps.infra.outputs.present == 'true'
         run: az bicep install --version v0.45.15 && az bicep version
 
-      # Every file, not just main.bicep: dev and onboarding templates aren't modules of main. Linter levels come
-      # from bicepconfig.json at the repo root.
+      # Every file, not just main.bicep: dev and onboarding templates aren't modules of main, and samples/ has its
+      # own. Linter levels come from bicepconfig.json at the repo root.
       - name: Build and lint infra/**/*.bicep
         if: steps.infra.outputs.present == 'true'
         run: |
@@ -151,7 +153,7 @@ jobs:
             echo "build and lint $f"
             az bicep build --file "$f" --stdout > /dev/null || failed=1
             az bicep lint --file "$f" || failed=1
-          done < <(find infra -name '*.bicep' -print0 | sort -z)
+          done < <(find infra samples -name '*.bicep' -print0 | sort -z)
           exit "$failed"
 
       # Each client's params must type-check against main.bicep.

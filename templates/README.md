@@ -12,4 +12,5 @@ sits; each file says where it goes. The step-by-step guide, with a worked exampl
 | Test it | [playbook/PlaybookTests.cs](playbook/PlaybookTests.cs), [playbook/fixture.json](playbook/fixture.json) | `tests/Soar.Core.Tests/Playbooks/`, `tests/fixtures/incidents/` |
 | Add a response action (a new API call) | [action/ExampleUserAction.cs](action/ExampleUserAction.cs), [action/ExampleUserActionTests.cs](action/ExampleUserActionTests.cs) | `src/Soar.Core/Actions/<Area>/`, `tests/Soar.Core.Tests/Actions/` |
 | Look something up before deciding | [enrichment/ExampleSource.cs](enrichment/ExampleSource.cs) | `src/Soar.Core/Enrichment/` |
+| Learn the pattern first, with a minimal standalone example | [samples/phishing-starter/](../samples/phishing-starter/DESIGN.md): 1 Function, 1 Logic App, approval email | Deploys on its own (`samples/phishing-starter/infra/main.bicep`) |
 | Onboard a new client | `clients/_template/` | `clients/<client>/` ([deployment.md](../docs/deployment.md#2-client-folder)) |

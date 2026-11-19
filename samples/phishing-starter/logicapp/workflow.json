@@ -1,0 +1,291 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "$connections": {
+      "type": "Object",
+      "defaultValue": {}
+    },
+    "approverEmail": {
+      "type": "String"
+    },
+    "functionUrl": {
+      "type": "String"
+    },
+    "functionAudience": {
+      "type": "String"
+    },
+    "identityId": {
+      "type": "String"
+    }
+  },
+  "triggers": {
+    "Microsoft_Sentinel_incident": {
+      "type": "ApiConnectionWebhook",
+      "inputs": {
+        "host": {
+          "connection": {
+            "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+          }
+        },
+        "body": {
+          "callback_url": "@{listCallbackUrl()}"
+        },
+        "path": "/incident-creation"
+      }
+    }
+  },
+  "actions": {
+    "Get_email_entities": {
+      "type": "Query",
+      "runAfter": {},
+      "inputs": {
+        "from": "@coalesce(triggerBody()?['object']?['properties']?['relatedEntities'], json('[]'))",
+        "where": "@equals(item()?['kind'], 'MailMessage')"
+      }
+    },
+    "Build_messages": {
+      "type": "Select",
+      "runAfter": {
+        "Get_email_entities": [
+          "Succeeded"
+        ]
+      },
+      "inputs": {
+        "from": "@body('Get_email_entities')",
+        "select": {
+          "networkMessageId": "@item()?['properties']?['networkMessageId']",
+          "recipient": "@item()?['properties']?['recipient']"
+        }
+      }
+    },
+    "List_recipients": {
+      "type": "Select",
+      "runAfter": {
+        "Build_messages": [
+          "Succeeded"
+        ]
+      },
+      "inputs": {
+        "from": "@body('Get_email_entities')",
+        "select": "@item()?['properties']?['recipient']"
+      }
+    },
+    "Any_email_entities": {
+      "type": "If",
+      "runAfter": {
+        "List_recipients": [
+          "Succeeded"
+        ]
+      },
+      "expression": {
+        "and": [
+          {
+            "greater": [
+              "@length(body('Build_messages'))",
+              0
+            ]
+          }
+        ]
+      },
+      "actions": {
+        "Ask_for_approval": {
+          "type": "ApiConnectionWebhook",
+          "runAfter": {},
+          "limit": {
+            "timeout": "PT4H"
+          },
+          "inputs": {
+            "host": {
+              "connection": {
+                "name": "@parameters('$connections')['office365']['connectionId']"
+              }
+            },
+            "path": "/approvalmail/$subscriptions",
+            "body": {
+              "NotificationUrl": "@{listCallbackUrl()}",
+              "Message": {
+                "To": "@parameters('approverEmail')",
+                "Subject": "Approve: soft delete phishing for Sentinel incident @{triggerBody()?['object']?['properties']?['incidentNumber']}",
+                "Options": "Approve, Reject",
+                "HeaderText": "Sentinel incident @{triggerBody()?['object']?['properties']?['incidentNumber']}: @{triggerBody()?['object']?['properties']?['title']}",
+                "SelectionText": "Soft delete these messages?",
+                "Body": "<p><b>Severity:</b> @{triggerBody()?['object']?['properties']?['severity']}</p><p><b>@{length(body('Build_messages'))} message(s)</b> delivered to: @{join(body('List_recipients'), ', ')}</p><p>Approve to soft delete them from those mailboxes (recoverable; Defender can move them back). Reject, or no answer in 4 hours, changes nothing.</p><p><a href=\"@{triggerBody()?['object']?['properties']?['incidentUrl']}\">Open the incident</a></p>",
+                "Importance": "High",
+                "ShowHTMLConfirmationDialog": true
+              }
+            }
+          }
+        },
+        "Approved": {
+          "type": "If",
+          "runAfter": {
+            "Ask_for_approval": [
+              "Succeeded"
+            ]
+          },
+          "expression": {
+            "and": [
+              {
+                "equals": [
+                  "@body('Ask_for_approval')?['SelectedOption']",
+                  "Approve"
+                ]
+              }
+            ]
+          },
+          "actions": {
+            "Call_function": {
+              "type": "Http",
+              "runAfter": {},
+              "inputs": {
+                "method": "POST",
+                "uri": "@parameters('functionUrl')",
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "body": {
+                  "incidentId": "@triggerBody()?['object']?['id']",
+                  "approvedBy": "@body('Ask_for_approval')?['UserEmailAddress']",
+                  "messages": "@body('Build_messages')"
+                },
+                "authentication": {
+                  "type": "ManagedServiceIdentity",
+                  "identity": "@parameters('identityId')",
+                  "audience": "@parameters('functionAudience')"
+                },
+                "retryPolicy": {
+                  "type": "none"
+                }
+              }
+            },
+            "Comment_result": {
+              "type": "ApiConnection",
+              "runAfter": {
+                "Call_function": [
+                  "Succeeded"
+                ]
+              },
+              "inputs": {
+                "host": {
+                  "connection": {
+                    "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+                  }
+                },
+                "method": "post",
+                "path": "/Incidents/Comment",
+                "body": {
+                  "incidentArmId": "@triggerBody()?['object']?['id']",
+                  "message": "<p>Phishing starter: approved by @{coalesce(body('Ask_for_approval')?['UserEmailAddress'], 'the approver')}.</p><p>@{body('Call_function')?['summary']}</p>"
+                }
+              }
+            },
+            "Comment_failure": {
+              "type": "ApiConnection",
+              "runAfter": {
+                "Call_function": [
+                  "Failed",
+                  "TimedOut"
+                ]
+              },
+              "inputs": {
+                "host": {
+                  "connection": {
+                    "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+                  }
+                },
+                "method": "post",
+                "path": "/Incidents/Comment",
+                "body": {
+                  "incidentArmId": "@triggerBody()?['object']?['id']",
+                  "message": "<p>Phishing starter: approved, but the soft-delete function failed (HTTP @{outputs('Call_function')?['statusCode']}). Nothing was deleted, or check the Defender action centre. Response: @{string(body('Call_function'))}</p>"
+                }
+              }
+            },
+            "Terminate_failed": {
+              "type": "Terminate",
+              "runAfter": {
+                "Comment_failure": [
+                  "Succeeded",
+                  "Failed"
+                ]
+              },
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "code": "@{coalesce(string(outputs('Call_function')?['statusCode']), 'NoResponse')}",
+                  "message": "The soft-delete function did not succeed."
+                }
+              }
+            }
+          },
+          "else": {
+            "actions": {
+              "Comment_rejected": {
+                "type": "ApiConnection",
+                "runAfter": {},
+                "inputs": {
+                  "host": {
+                    "connection": {
+                      "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+                    }
+                  },
+                  "method": "post",
+                  "path": "/Incidents/Comment",
+                  "body": {
+                    "incidentArmId": "@triggerBody()?['object']?['id']",
+                    "message": "<p>Phishing starter: rejected by @{coalesce(body('Ask_for_approval')?['UserEmailAddress'], 'the approver')}. Nothing was deleted.</p>"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "Comment_no_answer": {
+          "type": "ApiConnection",
+          "runAfter": {
+            "Ask_for_approval": [
+              "TimedOut",
+              "Failed"
+            ]
+          },
+          "inputs": {
+            "host": {
+              "connection": {
+                "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+              }
+            },
+            "method": "post",
+            "path": "/Incidents/Comment",
+            "body": {
+              "incidentArmId": "@triggerBody()?['object']?['id']",
+              "message": "<p>Phishing starter: no approval answer within 4 hours, or the approval email could not be sent. Nothing was deleted.</p>"
+            }
+          }
+        }
+      },
+      "else": {
+        "actions": {
+          "Comment_no_email": {
+            "type": "ApiConnection",
+            "runAfter": {},
+            "inputs": {
+              "host": {
+                "connection": {
+                  "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+                }
+              },
+              "method": "post",
+              "path": "/Incidents/Comment",
+              "body": {
+                "incidentArmId": "@triggerBody()?['object']?['id']",
+                "message": "<p>Phishing starter: the incident has no email (MailMessage) entities, so there is nothing to delete.</p>"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "outputs": {}
+}

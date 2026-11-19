@@ -6,6 +6,8 @@ How to add a new automation (a playbook), a new response action or a new enrichm
 
 A PDF of this guide is at [extending.pdf](extending.pdf).
 
+**New to Sentinel automation?** Start with the [phishing starter](../samples/phishing-starter/DESIGN.md). It has one Function, one Logic App and an approval email, deploys on its own, and takes about fifteen minutes to read. Come back here to build the same thing properly inside the kit.
+
 ## The templates, and where they are
 
 | Template | Where | Use it for |
@@ -15,6 +17,7 @@ A PDF of this guide is at [extending.pdf](extending.pdf).
 | **Starter code** | [`templates/`](../templates/README.md) | Copy-ready plan method, automation rule, action, enrichment source, tests and a fixture. Not compiled where it sits |
 | **Client template** | [`clients/_template/`](../clients/_template) | `soar.config.json` and the two bicepparam files to copy for a new client ([deployment.md](deployment.md#2-client-folder)) |
 | **Incident fixtures** | [`tests/fixtures/incidents/`](../tests/fixtures/incidents) | Sanitised Sentinel incident payloads. Copy the nearest one for a new scenario |
+| **Phishing starter** | [`samples/phishing-starter/`](../samples/phishing-starter/DESIGN.md) | A standalone, minimal Function + Logic App + approval email to learn the pattern. Not part of the kit's deployment |
 | **Helper workflows** | [`infra/workflows/approval/`](../infra/workflows/approval/workflow.json), [`post-card/`](../infra/workflows/post-card/workflow.json) | Shared by every playbook. You don't copy these |
 
 ## First decide what you're adding

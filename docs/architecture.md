@@ -2,7 +2,7 @@
 
 This is the reference for what the Sentinel SOAR kit deploys into a client tenant, which identity can do what, and where the trust boundaries sit. It describes the code and Bicep as built in `main` (Nov 2026). `DESIGN.md` has the reasoning and history behind each choice; this document only states the result.
 
-Sections 1 to 9 are the security reference: what is deployed, who can do what, and where the boundaries are. Sections 10 to 17 explain how it works inside: the responder's functions and layers, the orchestration, the action pipeline, each playbook, where state lives, observability, configuration and the local harness.
+Sections 1 to 9 are the security reference: what is deployed, who can do what, and where the boundaries are. Sections 10 to 17 explain how it works inside: the responder's functions and layers, the orchestration, the action pipeline, each playbook, where state lives, observability, configuration and the local harness. Section 18 covers the phishing starter sample.
 
 PDFs: this document with every diagram, [architecture.pdf](architecture.pdf) (A4), and the diagrams alone at full size, [architecture-diagrams.pdf](architecture-diagrams.pdf) (A3 landscape, one per page).
 
@@ -497,3 +497,19 @@ New clients start in `DryRun`.
 `src/Soar.AppHost` is an Aspire 17 AppHost for local development only. It starts Azurite in Docker for the Durable task hub, the responder on the Functions host (Core Tools 4.16 or later) with offline clients and placeholder IDs, and `tools/replay`, which posts a fixture from `tests/fixtures/incidents` to the responder. With `SOAR_ASPIRE_HOSTED=true` the responder sends OpenTelemetry to the Aspire dashboard; in Azure that flag is never set and `AddServiceDefaults` does nothing. No Graph, Defender or Azure call is made: every client is an offline stub that logs `OFFLINE`.
 
 The AppHost throws in publish mode, so it can't produce a deployment manifest. `tests/Soar.AppHost.Tests` boots it and checks that a replayed incident reaches `Completed` in the Durable instances table. How to run it: [development.md](development.md#run-with-aspire).
+
+## 18. Phishing starter sample
+
+![Phishing starter resources](architecture/img/17-starter-resources.png)
+
+`samples/phishing-starter` is a standalone teaching sample, not part of the kit's deployment. When Defender for Office 365 raises a phishing incident:
+
+1. A Consumption Logic App emails one approver.
+2. On Approve, it calls a single HTTP function. The function soft deletes the messages through Graph `analyzedEmails/remediate`, starting in DryRun.
+3. The Logic App comments the result on the incident.
+
+It deploys from its own `infra/main.bicep` into the workspace's resource group, with two user-assigned identities and Easy Auth. The function identity has one Graph application permission and the Logic App identity has Microsoft Sentinel Responder.
+
+![Phishing starter flow](architecture/img/18-starter-flow.png)
+
+Its design document, [samples/phishing-starter/DESIGN.md](../samples/phishing-starter/DESIGN.md), has the resources, the run step by step, the function contract, the security model, local run and deploy steps, and how each part maps to the kit. CI builds it, runs its tests and lints its Bicep.

@@ -532,3 +532,53 @@ with diagram("16-extending", "Adding a playbook: what you write and what you get
     plan >> Edge(style="dashed", label="called by") >> orch
     cfg >> Edge(style="dotted") >> plan
     tests >> Edge(style="dotted") >> plan
+
+
+# 17. Phishing starter: resources --------------------------------------------------------------------------------
+with diagram("17-starter-resources", "Phishing starter (samples/phishing-starter): what infra/main.bicep deploys"):
+    with Cluster("Sentinel workspace", graph_attr=MS):
+        mdo = Defender("Defender for Office 365\nphish alert")
+        incident = Sentinel("Incident\nMailMessage entities")
+        rule = Sentinel("Automation rule\norder 60\nMDO + phish title")
+    with Cluster("Sample resources (same resource group)", graph_attr=MSP):
+        with Cluster("Logic App side", graph_attr=RG):
+            logic = LogicApps("la-phish-soft-delete\nLogic App (Consumption)")
+            sconn = APIConnections("azuresentinel\nmanaged identity")
+            oconn = APIConnections("office365\nauthorise once")
+            lid = EntraManagedIdentities("id-phish-logic\nSentinel Responder")
+        with Cluster("Function side", graph_attr=VNET):
+            func = FunctionApps("func-phish-*\nFlex, .NET 10\nEasy Auth: id-phish-logic only\nPhish__DryRun")
+            fid = EntraManagedIdentities("id-phish-func\nSecurityAnalyzedMessage\n.ReadWrite.All")
+            st = StorageAccounts("st-phish-*\nshared key off\napp package")
+    with Cluster("Microsoft APIs", graph_attr=MS):
+        outlook = ExchangeAccess("Office 365 Outlook\napproval email")
+        graph = AppRegistrations("Microsoft Graph\nanalyzedEmails/remediate")
+    approver = Users("Approver\none user mailbox")
+
+    mdo >> incident >> rule >> Edge(label="run playbook") >> logic
+    logic >> Edge(style="dotted") >> [sconn, oconn, lid]
+    logic >> Edge(label="POST /api/phish/soft-delete\nMI token", **PRIVATE) >> func
+    func >> Edge(style="dotted") >> [fid, st]
+    oconn >> outlook >> approver
+    fid >> Edge(label="softDelete") >> graph
+    sconn >> Edge(label="comment", constraint="false", style="dashed") >> incident
+
+
+# 18. Phishing starter: one run ----------------------------------------------------------------------------------
+with diagram("18-starter-flow", "Phishing starter: one run, step by step", direction="TB"):
+    s1 = Sentinel("1  Incident created\n(MDO, phish title)")
+    s2 = LogicApps("2  Logic App: pick MailMessage\nentities -> messages[]")
+    s3 = ExchangeAccess("3  Send approval email\nApprove / Reject, 4 h timeout")
+    s4 = Users("4  Approver clicks")
+    s5 = FunctionApps("5  Function SoftDeletePhish\nvalidate, dedupe, DryRun?")
+    s6 = AppRegistrations("6  Graph remediate\nsoftDelete -> 202 + Location")
+    s7 = Sentinel("7  Incident comment\nsummary, or failure + run failed")
+    none = Sentinel("No email entities\n-> comment, stop")
+    rej = Sentinel("Reject / no answer\n-> comment, nothing deleted")
+
+    s1 >> s2 >> s3 >> s4
+    s4 >> Edge(label="Approve") >> s5
+    s5 >> Edge(label="DryRun false") >> s6 >> Edge(label="summary") >> s7
+    s5 >> Edge(label="DryRun: would delete N", style="dashed") >> s7
+    s2 >> Edge(label="none", style="dashed") >> none
+    s4 >> Edge(label="Reject / timeout", style="dashed") >> rej

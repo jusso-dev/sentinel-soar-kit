@@ -1,4 +1,9 @@
 <Solution>
+  <Folder Name="/samples/" />
+  <Folder Name="/samples/phishing-starter/">
+    <Project Path="samples/phishing-starter/function/PhishStarter.csproj" />
+    <Project Path="samples/phishing-starter/tests/PhishStarter.Tests.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/Soar.AppHost/Soar.AppHost.csproj" />
     <Project Path="src/Soar.Clients/Soar.Clients.csproj" />
