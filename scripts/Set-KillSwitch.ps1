@@ -43,12 +43,12 @@
 .PARAMETER WorkspaceName
     Sentinel workspace name. Needed for -Level AutomationRules.
 .EXAMPLE
-    ./scripts/Set-KillSwitch.ps1 -Client contoso -ResourceGroup rg-soar-prod -FunctionAppName func-soar-contoso -Mode Off
+    ./scripts/Set-KillSwitch.ps1 -Client <client> -ResourceGroup rg-soar-prod -FunctionAppName func-soar-<client> -Mode Off
 .EXAMPLE
-    ./scripts/Set-KillSwitch.ps1 -Client contoso -ResourceGroup rg-soar-prod -FunctionAppName func-soar-contoso -Action IsolateDevice -Enabled $false -WhatIf
+    ./scripts/Set-KillSwitch.ps1 -Client <client> -ResourceGroup rg-soar-prod -FunctionAppName func-soar-<client> -Action IsolateDevice -Enabled $false -WhatIf
 .EXAMPLE
-    ./scripts/Set-KillSwitch.ps1 -Client contoso -ResourceGroup rg-soar-prod -Level AutomationRules -Mode Off `
-        -LogicAppName la-soar-contoso -WorkspaceResourceGroup rg-sentinel -WorkspaceName law-sentinel
+    ./scripts/Set-KillSwitch.ps1 -Client <client> -ResourceGroup rg-soar-prod -Level AutomationRules -Mode Off `
+        -LogicAppName la-soar-<client> -WorkspaceResourceGroup rg-sentinel -WorkspaceName law-sentinel
 #>
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Operator-facing console output; data goes to the pipeline.')]
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High', DefaultParameterSetName = 'Mode')]

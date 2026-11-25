@@ -31,7 +31,7 @@
 .PARAMETER UseAzCliToken
     Connect to Graph with a token from `az account get-access-token`. The token is never printed.
 .EXAMPLE
-    pwsh scripts/Test-AppRoles.ps1 -ConfigPath clients/contoso/soar.config.json -ResponderPrincipalId <guid> -AsJson
+    pwsh scripts/Test-AppRoles.ps1 -ConfigPath clients/<client>/soar.config.json -ResponderPrincipalId <guid> -AsJson
 #>
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Operator-facing console output; data goes to the pipeline.')]
 [CmdletBinding()]

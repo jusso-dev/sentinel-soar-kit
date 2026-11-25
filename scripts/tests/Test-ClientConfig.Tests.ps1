@@ -1,0 +1,87 @@
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
+    $script:Script = Join-Path $script:ScriptsRoot 'Test-ClientConfig.ps1'
+
+    function Get-TestRepo {
+        # A scratch repo with the real schema and template, and one client copied from the template.
+        param([string] $Client = 'acme', [scriptblock] $Edit)
+        $root = Join-Path $TestDrive ([guid]::NewGuid())
+        New-Item -ItemType Directory -Path (Join-Path $root 'schemas'), (Join-Path $root "clients/$Client") -Force | Out-Null
+        Copy-Item (Join-Path $script:RepoRoot 'schemas/soar.config.schema.json') (Join-Path $root 'schemas')
+        Copy-Item -Recurse (Join-Path $script:RepoRoot 'clients/_template') (Join-Path $root 'clients')
+        $config = Get-Content (Join-Path $script:RepoRoot 'clients/_template/soar.config.json') -Raw | ConvertFrom-Json -AsHashtable
+        $config.client = $Client
+        if ($Edit) { & $Edit $config }
+        $config | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $root "clients/$Client/soar.config.json")
+        return $root
+    }
+
+    function Complete-TestConfig {
+        # Fills in every template value, the way a finished onboarding would.
+        param($c)
+        $c.tenantId = '6a1c3b2e-1d4f-4c55-9d3a-2b7e8f9a0c11'
+        $c.protectedIdentities.groupId = '7b2d4c3f-2e5a-4d66-8e4b-3c8f9a0b1d22'
+        $c.approvals.approverGroupId = '8c3e5d4a-3f6b-4e77-9f5c-4d9a0b1c2e33'
+        $c.allowlist.domains = @('acme.com.au')
+        $c.noiseReduction.knownBenign[0].owner = 'secops@acme.com.au'
+        $d = $c.deployment
+        $d.sentinelWorkspaceResourceId = '/subscriptions/9d4f6e5b-4a7c-4f88-8a6d-5e0b1c2d3f44/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel'
+        $d.responderAppClientId = '0e5a7f6c-5b8d-4a99-9b7e-6f1c2d3e4a55'
+        $d.teamsTeamId = '1f6b8a7d-6c9e-4baa-8c8f-7a2d3e4f5b66'
+        $d.teamsChannelId = '19:abc123@thread.tacv2'
+        $d.breakGlassAccounts = @('bg01@acme.com.au')
+    }
+}
+
+Describe 'Test-ClientConfig' {
+    It 'passes the repo as committed (template and dev)' {
+        & $script:Script | Out-Null
+        $LASTEXITCODE | Should -Be 0
+    }
+
+    It 'passes a client with every template value filled in' {
+        $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c }
+        & $script:Script -Root $root | Out-Null
+        $LASTEXITCODE | Should -Be 0
+    }
+
+    It 'fails a client copied from the template and lists every value left to fill in' {
+        $root = Get-TestRepo
+        $out = & $script:Script -Root $root -Client acme 6>&1 | Out-String
+        $LASTEXITCODE | Should -Be 1
+        foreach ($path in 'tenantId', 'protectedIdentities.groupId', 'approvals.approverGroupId',
+            'deployment.sentinelWorkspaceResourceId', 'deployment.responderAppClientId', 'deployment.teamsTeamId',
+            'deployment.teamsChannelId', 'deployment.breakGlassAccounts[0]', 'allowlist.domains[0]',
+            'noiseReduction.knownBenign[0].owner') {
+            $out | Should -Match ([regex]::Escape("$path = "))
+        }
+    }
+
+    It 'fails on a single leftover <Kind>' -ForEach @(
+        @{ Kind = 'zero GUID'; Section = 'approvals'; Key = 'approverGroupId'; Value = '00000000-0000-0000-0000-000000000000' }
+        @{ Kind = 'contoso UPN'; Section = 'deployment'; Key = 'breakGlassAccounts'; Value = @('breakglass01@contoso.com') }
+        @{ Kind = 'REPLACE marker'; Section = 'deployment'; Key = 'teamsChannelId'; Value = '19:replace-me@thread.tacv2' }
+    ) {
+        $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c; $c[$Section][$Key] = $Value }
+        & $script:Script -Root $root | Out-Null
+        $LASTEXITCODE | Should -Be 1
+    }
+
+    It 'fails a client config with no deployment block' {
+        $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c; $c.Remove('deployment') }
+        & $script:Script -Root $root | Out-Null
+        $LASTEXITCODE | Should -Be 1
+    }
+
+    It 'fails a malformed Teams channel ID' {
+        $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c; $c.deployment.teamsChannelId = 'general' }
+        & $script:Script -Root $root | Out-Null
+        $LASTEXITCODE | Should -Be 1
+    }
+
+    It 'fails when the folder and client name differ' {
+        $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c; $c.client = 'other' }
+        & $script:Script -Root $root | Out-Null
+        $LASTEXITCODE | Should -Be 1
+    }
+}

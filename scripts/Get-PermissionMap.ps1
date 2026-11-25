@@ -25,7 +25,7 @@
 .PARAMETER AsJson
     Emit JSON instead of objects.
 .EXAMPLE
-    pwsh scripts/Get-PermissionMap.ps1 -ConfigPath clients/contoso/soar.config.json | Format-Table
+    pwsh scripts/Get-PermissionMap.ps1 -ConfigPath clients/<client>/soar.config.json | Format-Table
 .EXAMPLE
     pwsh scripts/Get-PermissionMap.ps1 -AsJson
 #>

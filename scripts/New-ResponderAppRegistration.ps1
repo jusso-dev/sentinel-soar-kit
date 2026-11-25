@@ -22,7 +22,7 @@
     both the default and the stricter nonDefaultUriAddition policy, which is why the script sets v2 tokens before
     adding the URI. If the tenant still refuses it, re-run with -UseDefaultIdentifierUri to use api://<appId>.
 
-    Outputs the values for clients/<client>/params.<env>.bicepparam.
+    Outputs the values for the "deployment" block of clients/<client>/soar.config.json.
 
     Connect first, as the admin:
         Connect-MgGraph -TenantId <client tenant ID> -Scopes Application.ReadWrite.All
@@ -37,9 +37,9 @@
 .PARAMETER AsJson
     Emit the result as JSON.
 .EXAMPLE
-    ./scripts/New-ResponderAppRegistration.ps1 -Client contoso -TenantId 11111111-2222-3333-4444-555555555555 -WhatIf
+    ./scripts/New-ResponderAppRegistration.ps1 -Client <client> -TenantId <tenant-guid> -WhatIf
 .EXAMPLE
-    ./scripts/New-ResponderAppRegistration.ps1 -Client contoso -TenantId 11111111-2222-3333-4444-555555555555
+    ./scripts/New-ResponderAppRegistration.ps1 -Client <client> -TenantId <tenant-guid>
 #>
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Operator-facing console output; data goes to the pipeline.')]
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
@@ -204,9 +204,9 @@ $result = [pscustomobject]@{
 
 if (-not $AsJson) {
     Write-Host ''
-    Write-Host "Add to clients/$Client/params.<env>.bicepparam:"
-    Write-Host "  param responderAppClientId = '$appId'"
-    Write-Host "  param responderAppIdUri = '$uri'"
+    Write-Host "Add to clients/$Client/soar.config.json, under \"deployment\":"
+    Write-Host "  \"responderAppClientId\": \"$appId\","
+    Write-Host "  \"responderAppIdUri\": \"$uri\""
     Write-Host ''
     Write-Host "Next: Grant-AppRoles.ps1 -ResponderAppClientId $appId (gives the Logic App identity $roleValue)."
     return $result

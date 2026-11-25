@@ -14,7 +14,7 @@
 
     JSON property names are kept as they are (camelCase). .NET configuration binding is case-insensitive.
 
-    Excluded: $schema, client and network (deploy-time only; Bicep reads network from the bicepparam).
+    Excluded: $schema, client, network and deployment (deploy-time only; Bicep reads them through the bicepparam).
 
     Secret check: config holds IDs, never secrets (DESIGN.md 12). The script fails, naming the key but never
     printing the value, when:
@@ -42,7 +42,7 @@
 .OUTPUTS
     An ordered hashtable of name -> string, sorted by name, or a JSON string with -AsJson.
 .EXAMPLE
-    pwsh scripts/ConvertTo-AppSettings.ps1 -Client contoso -AsJson > soar-app-settings.json
+    pwsh scripts/ConvertTo-AppSettings.ps1 -Client <client> -AsJson > soar-app-settings.json
 #>
 [CmdletBinding(DefaultParameterSetName = 'Path')]
 [OutputType([System.Collections.Specialized.OrderedDictionary], [string])]
@@ -60,7 +60,7 @@ param(
     [ValidatePattern('^[A-Za-z][A-Za-z0-9]*$')]
     [string] $Prefix = 'Soar',
 
-    [string[]] $Exclude = @('$schema', 'client', 'network'),
+    [string[]] $Exclude = @('$schema', 'client', 'network', 'deployment'),
 
     [switch] $AsJson
 )

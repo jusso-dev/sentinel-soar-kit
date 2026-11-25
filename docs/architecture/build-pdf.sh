@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds docs/architecture.pdf, docs/extending.pdf, samples/phishing-starter/DESIGN.pdf and docs/architecture-diagrams.pdf from the markdown and the PNGs in docs/architecture/img.
+# Builds docs/architecture.pdf, docs/extending.pdf, docs/threat-model.pdf, samples/phishing-starter/DESIGN.pdf and docs/architecture-diagrams.pdf from the markdown and the PNGs in docs/architecture/img.
 # Needs pandoc and weasyprint (brew install pandoc weasyprint). Run render.py first if the diagrams changed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -21,6 +21,16 @@ pandoc extending.md \
   --output architecture/.extending.html
 weasyprint --base-url . architecture/.extending.html extending.pdf
 rm -f architecture/.extending.html
+
+# Threat model, same style.
+pandoc threat-model.md \
+  --from gfm --to html5 --standalone \
+  --metadata title="Sentinel SOAR kit: threat model" --metadata pagetitle="Sentinel SOAR kit: threat model" \
+  --variable title="" \
+  --css architecture/pdf.css --embed-resources --resource-path=. \
+  --output architecture/.threat-model.html
+weasyprint --base-url . architecture/.threat-model.html threat-model.pdf
+rm -f architecture/.threat-model.html
 
 # Phishing starter design, same style. Its images are relative to samples/phishing-starter.
 pandoc ../samples/phishing-starter/DESIGN.md \
@@ -47,4 +57,4 @@ rm -f architecture/.starter.html
 } > architecture/.diagrams.html
 weasyprint --base-url . architecture/.diagrams.html architecture-diagrams.pdf
 rm -f architecture/.diagrams.html
-echo "Wrote docs/architecture.pdf, docs/extending.pdf, samples/phishing-starter/DESIGN.pdf and docs/architecture-diagrams.pdf"
+echo "Wrote docs/architecture.pdf, docs/extending.pdf, docs/threat-model.pdf, samples/phishing-starter/DESIGN.pdf and docs/architecture-diagrams.pdf"

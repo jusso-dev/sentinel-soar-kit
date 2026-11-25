@@ -3,6 +3,23 @@
   "client": "template",
   "tenantId": "00000000-0000-0000-0000-000000000000",
   "mode": "DryRun",
+  "deployment": {
+    "location": "australiaeast",
+    "sentinelWorkspaceResourceId": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/REPLACE-rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/REPLACE-law-sentinel",
+    "responderAppClientId": "00000000-0000-0000-0000-000000000000",
+    "responderAppIdUri": "",
+    "teamsTeamId": "00000000-0000-0000-0000-000000000000",
+    "teamsChannelId": "19:REPLACE-ME@thread.tacv2",
+    "priorityChannelId": "",
+    "onCallOwnerObjectId": "",
+    "breakGlassAccounts": [
+      "REPLACE-breakglass01@client.example"
+    ],
+    "deployPrincipalObjectId": "",
+    "deployVaultWriterRoleId": "",
+    "sentinelAutomationPrincipalObjectId": "",
+    "alertEmailAddresses": []
+  },
   "actions": {
     "IsolateDevice": {
       "enabled": true
@@ -26,7 +43,7 @@
   },
   "allowlist": {
     "domains": [
-      "example.com"
+      "REPLACE.example.com"
     ],
     "ipRanges": [],
     "fileHashes": []

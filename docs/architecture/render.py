@@ -582,3 +582,102 @@ with diagram("18-starter-flow", "Phishing starter: one run, step by step", direc
     s5 >> Edge(label="DryRun: would delete N", style="dashed") >> s7
     s2 >> Edge(label="none", style="dashed") >> none
     s4 >> Edge(label="Reject / timeout", style="dashed") >> rej
+
+
+# 19. Threat model: data flow with threats -----------------------------------------------------------------------
+# Threat IDs match docs/threat-model.md section 4. Red edges cross the public internet or a Microsoft
+# multi-tenant service; green stay private; blue dashed carry a token.
+THREAT = {"bgcolor": "#fdecea", "pencolor": "#d13438", "style": "rounded,dashed", "fontsize": "15", "fontname": "Helvetica Bold"}
+
+with diagram("19-threat-model-dfd", "Threat model: data flows, trust boundaries and threat IDs (docs/threat-model.md)"):
+    with Cluster("External actors", graph_attr=THREAT):
+        attacker = Users("Attacker\nphish sender, malicious\nOAuth app, internet scanner")
+        insider = Users("Malicious or careless\ninsider: SOC user,\nrepo contributor")
+
+    with Cluster("B3  Microsoft multi-tenant services", graph_attr=MS):
+        sentinel = Sentinel("Sentinel automation\n(AzureSentinel tag)")
+        teams = Teams("Teams\napproval card")
+        apis = AppRegistrations("Graph, Defender,\nARM")
+
+    with Cluster("B2  GitHub", graph_attr=EXT):
+        repo = Github("Repo, releases,\nclients/<client>/")
+
+    with Cluster("B4  Client tenant", graph_attr=TENANT):
+        groups = Groups("SOAR-Protected-Identities\nSOAR-Approvers")
+        with Cluster("B5  Client SOAR VNet", graph_attr=VNET):
+            logic = LogicApps("Logic App\nonly public inbound")
+            func = FunctionApps("Responder\nprivate endpoint only")
+            data = KeyVaults("Key Vault, storage\n(Durable state, idempotency)")
+            runner = VMLinux("Deploy runner")
+        audit = LogAnalyticsWorkspaces("SoarAudit_CL\nSentinel workspace")
+
+    attacker >> Edge(label="TM-01 crafted alert\n(entity values)", **PUBLIC) >> sentinel
+    attacker >> Edge(label="TM-02 forged trigger\n(scan, replay)", **PUBLIC) >> logic
+    sentinel >> Edge(label="SAS trigger", **PUBLIC) >> logic
+    logic >> Edge(label="TM-03 MI token\nEasy Auth + code check", **PRIVATE) >> func
+    func >> Edge(label="card", constraint="false") >> logic
+    logic >> Edge(label="TM-04 card + response") >> teams
+    insider >> Edge(label="TM-05 approve own /\nforged approval") >> teams
+    func >> Edge(label="TM-06 live re-check", **PRIVATE) >> groups
+    func >> Edge(label="TM-07 response actions\n(blast radius)", **TOKEN) >> apis
+    func >> Edge(**PRIVATE) >> data
+    func >> Edge(label="TM-09 audit row") >> audit
+    insider >> Edge(label="TM-10 config or\npipeline change") >> repo
+    repo >> Edge(label="TM-11 OIDC deploy", **TOKEN) >> runner
+    runner >> Edge(label="deploy", **PRIVATE) >> func
+    attacker >> Edge(label="TM-08 exfiltrate\nURLs / state", style="dashed", color="#d13438") >> data
+
+
+# 20. Threat model: attack paths and the control that stops each -------------------------------------------------
+with diagram("20-threat-model-attack-paths", "Threat model: attack paths and the controls in the way", direction="LR"):
+    with Cluster("Attacker goal: make the kit act against the tenant", graph_attr=THREAT):
+        a1 = Users("A1  Crafted alert names\nthe CEO / a DC")
+        a2 = Users("A2  Call the responder\ndirectly")
+        a3 = Users("A3  Approve a card\nwithout the right")
+        a4 = Users("A4  Flood incidents\n(runaway automation)")
+        a5 = Users("A5  Push a config or\npipeline change")
+
+    with Cluster("Controls, in the order an attack meets them", graph_attr=VNET):
+        c_valid = Policy("EntityValidator\nformat checks, KQL let-binding")
+        c_guard = ConditionalAccess("Guards (fail closed)\nprotected group, roles,\nUPN patterns, device tags")
+        c_net = PrivateEndpoints("No public inbound\nprivate endpoint only")
+        c_auth = EntraManagedIdentities("Easy Auth + CallerAuthorizer\ntid, appid, oid,\nResponder.Invoke")
+        c_appr = Groups("ApprovalValidator\nlive group check,\nno self-approval, 3 rounds")
+        c_caps = Policy("Fan-out caps 5/10/20\nidempotency, one\norchestration per incident")
+        c_det = Sentinel("Kit detections\nrunaway, protected\ntarget, failures")
+        c_gh = GithubActions("main-only environments,\nrequired reviewers,\nschema + placeholder check")
+        c_rel = Github("Release-tag infra,\nSHA256SUMS,\nSHA-pinned actions")
+
+    stop = Defender("Action runs only if\nevery control passes,\nor DryRun / Off stops it")
+
+    a1 >> c_valid >> c_guard >> stop
+    a2 >> c_net >> c_auth >> stop
+    a3 >> c_appr >> stop
+    a4 >> c_caps >> c_det >> stop
+    a5 >> c_gh >> c_rel >> stop
+
+
+# 21. Threat model: blast radius of each identity if compromised -------------------------------------------------
+with diagram("21-threat-model-blast-radius", "Threat model: what each identity could do if compromised", direction="TB"):
+    with Cluster("Highest impact: can change the tenant", graph_attr=THREAT):
+        responder = EntraManagedIdentities("id-soar-responder\nrevoke, disable, isolate,\nblock, soft delete\n(per quick win only)")
+        admin = EntraPrivlegedIdentityManagement("Client admin (PIM)\nAppRoleAssignment\n.ReadWrite.All while active")
+    with Cluster("Medium: can change the SOAR resource group", graph_attr=MSP):
+        deploy = AppRegistrations("gh-deploy-<client>\nContributor on rg-soar,\nconditioned RBAC admin\nno secret read")
+        msp = AzureLighthouse("MSP engineer (PIM)\nSentinel / Logic App\nContributor, eligible")
+    with Cluster("Low: can start or shape a run, not act", graph_attr=RG):
+        logic = EntraManagedIdentities("la-soar MI\nResponder.Invoke only")
+        teams_acct = Users("svc-soar-teams\npost to SOC channel")
+        sas = KeyVaults("Workflow SAS URL\npost a card")
+
+    with Cluster("What limits each one", graph_attr=VNET):
+        lim_resp = ConditionalAccess("No inbound internet path,\nguards in every action,\nkill switch, audit, detections")
+        lim_admin = EntraPrivlegedIdentityManagement("PIM: MFA, justification,\ntime-bound, logged")
+        lim_deploy = GithubActions("Environment reviewers,\nmain only, runner in VNet,\nCA for workload ID (optional)")
+        lim_low = Groups("Responder re-checks\neverything; card text is\nnever trusted")
+
+    responder >> lim_resp
+    admin >> lim_admin
+    msp >> lim_admin
+    deploy >> lim_deploy
+    [logic, teams_acct, sas] >> lim_low

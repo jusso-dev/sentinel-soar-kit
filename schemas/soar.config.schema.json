@@ -11,12 +11,21 @@
     "mode",
     "protectedIdentities",
     "approvals",
-    "network"
+    "network",
+    "deployment"
   ],
   "$defs": {
     "guid": {
       "type": "string",
       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "guidOrEmpty": {
+      "type": "string",
+      "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "teamsChannelIdOrEmpty": {
+      "type": "string",
+      "pattern": "^$|^19:[^\\s@]+@thread\\.(tacv2|skype)$"
     },
     "machineIdOrName": {
       "type": "string",
@@ -496,6 +505,83 @@
           "items": {
             "type": "string"
           }
+        }
+      }
+    },
+    "deployment": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Every client-specific value the Bicep deployment needs, in one place. The params.<env>.bicepparam files read it, so they never need editing. Deploy-time only: ConvertTo-AppSettings.ps1 leaves it out of the app settings. IDs only, never secrets.",
+      "required": [
+        "sentinelWorkspaceResourceId",
+        "responderAppClientId",
+        "teamsTeamId",
+        "teamsChannelId"
+      ],
+      "properties": {
+        "location": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+$",
+          "description": "Azure region, the Sentinel workspace's region (DESIGN.md 10.2). Default australiaeast."
+        },
+        "sentinelWorkspaceResourceId": {
+          "type": "string",
+          "pattern": "^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]+/providers/Microsoft\\.OperationalInsights/workspaces/[^/]+$",
+          "description": "Resource ID of the client's Sentinel (Log Analytics) workspace."
+        },
+        "responderAppClientId": {
+          "$ref": "#/$defs/guid",
+          "description": "Client ID of soar-responder-<client>, printed by New-ResponderAppRegistration.ps1."
+        },
+        "responderAppIdUri": {
+          "type": "string",
+          "pattern": "^$|^api://\\S+$",
+          "description": "Application ID URI of the responder app. Empty means api://soar-responder-<client>."
+        },
+        "teamsTeamId": {
+          "$ref": "#/$defs/guid",
+          "description": "Teams team (group) ID that holds the SOC channel."
+        },
+        "teamsChannelId": {
+          "type": "string",
+          "pattern": "^19:[^\\s@]+@thread\\.(tacv2|skype)$",
+          "description": "SOC channel ID, 19:...@thread.tacv2."
+        },
+        "priorityChannelId": {
+          "$ref": "#/$defs/teamsChannelIdOrEmpty",
+          "description": "Channel for break-glass and other priority cards. Empty means the SOC channel."
+        },
+        "onCallOwnerObjectId": {
+          "$ref": "#/$defs/guidOrEmpty",
+          "description": "Entra object ID of the on-call owner for High incidents (7.3). Empty: tag only."
+        },
+        "breakGlassAccounts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 3
+          },
+          "description": "Break-glass account UPNs or object IDs (7.7)."
+        },
+        "deployPrincipalObjectId": {
+          "$ref": "#/$defs/guidOrEmpty",
+          "description": "Object ID of the gh-deploy-<client> service principal. Empty skips its Key Vault writer role."
+        },
+        "deployVaultWriterRoleId": {
+          "$ref": "#/$defs/guidOrEmpty",
+          "description": "Output roleDefinitionId of infra/onboarding/secretWriterRole.bicep."
+        },
+        "sentinelAutomationPrincipalObjectId": {
+          "$ref": "#/$defs/guidOrEmpty",
+          "description": "Object ID of the Azure Security Insights service principal in the client tenant. Empty: a client admin grants it in the portal."
+        },
+        "alertEmailAddresses": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "email"
+          },
+          "description": "MSP on-call action group addresses (DESIGN.md 15)."
         }
       }
     }

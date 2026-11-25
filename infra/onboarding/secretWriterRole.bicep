@@ -3,7 +3,7 @@
 //
 // Creates "SOAR Key Vault Secret Writer": can set secrets but not read them. The deploy pipeline uses it to write
 // the two Logic App callback URLs to the SOAR vault, so the deploy identity still can't read Key Vault secrets
-// (DESIGN.md 10.9). Pass the output roleDefinitionId to main.bicep as deployVaultWriterRoleId.
+// (DESIGN.md 10.9). Put the output roleDefinitionId in soar.config.json as deployment.deployVaultWriterRoleId.
 //
 //   az deployment sub create -l <region> -f infra/onboarding/secretWriterRole.bicep -p soarResourceGroupName=rg-soar-prod
 

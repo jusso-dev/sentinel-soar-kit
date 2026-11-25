@@ -67,8 +67,8 @@ Describe 'ConvertTo-AppSettings' {
         $s['Soar__noiseReduction__knownBenign__0__at'] | Should -BeExactly '2026-11-17T01:00:00Z'
     }
 
-    It 'excludes $schema, client and network by default' {
-        $s = Convert-Json '{"$schema":"x","client":"c","network":{"tier":"strict"},"mode":"Off"}'
+    It 'excludes $schema, client, network and deployment by default' {
+        $s = Convert-Json '{"$schema":"x","client":"c","network":{"tier":"strict"},"deployment":{"teamsTeamId":"t"},"mode":"Off"}'
         $s.Keys | Should -Be @('Soar__mode')
     }
 
@@ -99,10 +99,10 @@ Describe 'ConvertTo-AppSettings' {
         $s['Soar__mode'] | Should -BeExactly 'Off'
     }
 
-    It 'flattens the kit template without error and never emits client or network settings' {
+    It 'flattens the kit template without error and never emits client, network or deployment settings' {
         $s = & $script:Script -ConfigPath (Join-Path $script:RepoRoot 'clients/_template/soar.config.json')
         $s['Soar__mode'] | Should -Not -BeNullOrEmpty
-        @($s.Keys | Where-Object { $_ -match '^Soar__(client|network)(__|$)' }) | Should -BeNullOrEmpty
+        @($s.Keys | Where-Object { $_ -match '^Soar__(client|network|deployment)(__|$)' }) | Should -BeNullOrEmpty
     }
 
     Context 'secret-looking keys and values' {

@@ -27,7 +27,7 @@
 .PARAMETER AsJson
     Emit the result as JSON.
 .EXAMPLE
-    ./scripts/New-ProtectedGroups.ps1 -TenantId <guid> -ProtectedMembers breakglass1@contoso.com,svc-soar-teams@contoso.com -WhatIf
+    ./scripts/New-ProtectedGroups.ps1 -TenantId <guid> -ProtectedMembers breakglass01@<domain>,svc-soar-teams@<domain> -WhatIf
 #>
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Operator-facing console output; data goes to the pipeline.')]
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]

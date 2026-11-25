@@ -22,16 +22,17 @@ Run in this order. Every script supports `-WhatIf`; run with it first.
 Connect-MgGraph -TenantId <tenant> -Scopes Application.ReadWrite.All, AppRoleAssignment.ReadWrite.All, Group.ReadWrite.All
 
 # a. Groups: SOAR-Protected-Identities and SOAR-Approvers. Put the IDs into soar.config.json.
-./scripts/New-ProtectedGroups.ps1 -TenantId <tenant> -ProtectedMembers breakglass01@client.com -ApproverMembers soc1@client.com
+./scripts/New-ProtectedGroups.ps1 -TenantId <tenant> -ProtectedMembers breakglass01@<domain> -ApproverMembers soc1@<domain>
 
-# b. Responder app registration with the Responder.Invoke app role. Put the client ID and URI into the bicepparam.
+# b. Responder app registration with the Responder.Invoke app role. Put the client ID and URI into
+#    soar.config.json under "deployment".
 ./scripts/New-ResponderAppRegistration.ps1 -Client <client> -TenantId <tenant>
 ```
 
 ```sh
 # c. Set-only Key Vault role for the deploy identity (subscription scope, needs roleDefinitions/write).
 az deployment sub create -l australiaeast -f infra/onboarding/secretWriterRole.bicep -p soarResourceGroupName=rg-soar-prod
-# Put the output roleDefinitionId into the bicepparam as deployVaultWriterRoleId.
+# Put the output roleDefinitionId into soar.config.json as deployment.deployVaultWriterRoleId.
 ```
 
 Also by hand (DESIGN.md 18 checklist): the Lighthouse offer (`infra/lighthouse/delegation.bicep`), the `gh-deploy-<client>` app registration with a GitHub OIDC federated credential, the resource group, the Teams service account, attack disruption exclusions for break-glass accounts, and GitHub environments `<client>-pilot` and `<client>-prod`, each with variables `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID` and `RESOURCE_GROUP` and required reviewers. No secrets.
@@ -46,11 +47,44 @@ Give each environment a deployment branch rule that allows `main` only (Settings
 cp -r clients/_template clients/<client>
 ```
 
-- `soar.config.json`: groups, allowlists, protected devices, quick wins, licence flags, business hours, network tier and address space. `client` must equal the folder name. Leave `mode` as `DryRun`.
-- `params.prod.bicepparam` and `params.pilot.bicepparam`: every value marked `REPLACE`. They read quick wins and network settings from `soar.config.json`.
-- `VERSION`: the release this client runs.
+**Every client value lives in one file: `clients/<client>/soar.config.json`.** The `params.*.bicepparam` files read it and never need editing. Fill in the file, then run the check, which lists every template value you haven't replaced yet:
 
-Check locally: `pwsh scripts/Test-ClientConfig.ps1` and `az bicep build-params --file clients/<client>/params.prod.bicepparam`.
+```sh
+pwsh scripts/Test-ClientConfig.ps1 -Client <client>
+#   FAIL  clients/acme/soar.config.json
+#         4 template value(s) still to fill in:
+#           tenantId = '00000000-0000-0000-0000-000000000000' (the all-zero GUID)
+#           deployment.teamsChannelId = '19:REPLACE-ME@thread.tacv2' (a REPLACE marker)
+#           ...
+```
+
+CI and the deploy job run the same check, so a config with a leftover placeholder (the all-zero GUID, `REPLACE`, `contoso` or `example.com`) can't deploy.
+
+| Key in `soar.config.json` | Where it comes from |
+|---|---|
+| `client` | The folder name |
+| `tenantId` | The client's Entra tenant ID |
+| `mode` | Leave as `DryRun` |
+| `protectedIdentities.groupId`, `approvals.approverGroupId` | `New-ProtectedGroups.ps1` output (section 1a) |
+| `protectedIdentities.upnPatterns`, `protectedDevices`, `allowlist` | Onboarding questionnaire (DESIGN.md 18) |
+| `deployment.location` | The Sentinel workspace's region |
+| `deployment.sentinelWorkspaceResourceId` | Workspace > Properties > Resource ID |
+| `deployment.responderAppClientId`, `deployment.responderAppIdUri` | `New-ResponderAppRegistration.ps1` output (section 1b). Leave the URI empty for `api://soar-responder-<client>` |
+| `deployment.teamsTeamId`, `deployment.teamsChannelId`, `deployment.priorityChannelId` | Teams > channel > Get link to channel (`groupId=` and the `19:...@thread.tacv2` part) |
+| `deployment.breakGlassAccounts` | The client's break-glass UPNs |
+| `deployment.onCallOwnerObjectId` | Optional. Object ID of the on-call owner for High incidents |
+| `deployment.deployPrincipalObjectId` | Object ID of the `gh-deploy-<client>` service principal |
+| `deployment.deployVaultWriterRoleId` | `secretWriterRole.bicep` output (section 1c) |
+| `deployment.sentinelAutomationPrincipalObjectId` | Optional. Object ID of the "Azure Security Insights" service principal |
+| `deployment.alertEmailAddresses` | MSP on-call addresses |
+| `network.tier`, `network.addressSpace` | `standard` (/24) or `strict` (/23) |
+| `noiseReduction.knownBenign` | Delete the example rule or give it a real owner |
+
+`deployment` is deploy-time only: `ConvertTo-AppSettings.ps1` leaves it out of the Function app's settings. Like the rest of the file it holds IDs, never secrets.
+
+Also in the folder: `VERSION`, the release this client runs. Check the Bicep side locally with `az bicep build-params --file clients/<client>/params.prod.bicepparam`.
+
+A release tag made before this change has a schema without `deployment`, so deploy a release that includes it.
 
 The strict tier needs a /23 address space; standard fits in a /24.
 

@@ -2,7 +2,7 @@
 
 This is the reference for what the Sentinel SOAR kit deploys into a client tenant, which identity can do what, and where the trust boundaries sit. It describes the code and Bicep as built in `main` (Nov 2026). `DESIGN.md` has the reasoning and history behind each choice; this document only states the result.
 
-Sections 1 to 9 are the security reference: what is deployed, who can do what, and where the boundaries are. Sections 10 to 17 explain how it works inside: the responder's functions and layers, the orchestration, the action pipeline, each playbook, where state lives, observability, configuration and the local harness. Section 18 covers the phishing starter sample.
+Sections 1 to 9 are the security reference: what is deployed, who can do what, and where the boundaries are. Sections 10 to 17 explain how it works inside: the responder's functions and layers, the orchestration, the action pipeline, each playbook, where state lives, observability, configuration and the local harness. Section 18 covers the phishing starter sample. The threat model (STRIDE per data flow, attack paths, blast radius by identity, and every security control in one list) is in [threat-model.md](threat-model.md).
 
 PDFs: this document with every diagram, [architecture.pdf](architecture.pdf) (A4), and the diagrams alone at full size, [architecture-diagrams.pdf](architecture-diagrams.pdf) (A3 landscape, one per page).
 
@@ -33,6 +33,7 @@ Contents:
 15. [Observability and detections on the kit](#15-observability-and-detections-on-the-kit)
 16. [Configuration flow](#16-configuration-flow)
 17. [Local development harness](#17-local-development-harness)
+18. [Phishing starter sample](#18-phishing-starter-sample)
 
 ---
 
@@ -281,6 +282,8 @@ The Aspire AppHost (`src/Soar.AppHost`) is a local development harness only. It 
 
 ## 9. Residual risks and open items
 
+The full list, with threat IDs and recommended hardening, is in [threat-model.md section 8](threat-model.md#8-residual-risks-and-recommended-hardening).
+
 | Item | Why it remains | Mitigation |
 |---|---|---|
 | Logic App has a public endpoint | Sentinel calls the trigger from Microsoft's service, not the client VNet | Service tag restriction, SAS signature, no logic in the workflow, responder still requires its own token |
@@ -481,10 +484,10 @@ The weekly report (`WeeklyReportService`) is skipped when the mode is Off or `we
 
 ![Configuration flow](architecture/img/14-config-flow.png)
 
-Each client has one file, `clients/<client>/soar.config.json`, validated by `schemas/soar.config.schema.json` and `Test-ClientConfig.ps1` in CI. It holds IDs and switches, never secrets. Required keys: `client`, `tenantId`, `mode`, `protectedIdentities`, `approvals`, `network`. Others: `actions`, `allowlist`, `businessHours`, `callers`, `enrichment`, `fanOut`, `indicators`, `licences`, `noiseReduction`, `phishing`, `pilot`, `protectedDevices`, `quickWins`, `report`.
+Each client has one file, `clients/<client>/soar.config.json`, the only file to edit for a new client, validated by `schemas/soar.config.schema.json` and `Test-ClientConfig.ps1` in CI. It holds IDs and switches, never secrets. Required keys: `client`, `tenantId`, `mode`, `protectedIdentities`, `approvals`, `network`, `deployment`. Others: `actions`, `allowlist`, `businessHours`, `callers`, `enrichment`, `fanOut`, `indicators`, `licences`, `noiseReduction`, `phishing`, `pilot`, `protectedDevices`, `quickWins`, `report`.
 
-1. `params.<env>.bicepparam` loads the file with `loadJsonContent` for the infrastructure choices: client name, network tier and address space, quick wins (which decide app role grants, automation and analytics rules).
-2. `ConvertTo-AppSettings.ps1` flattens everything else into `Soar__*` app settings (`__` for nesting, `__0` for arrays), skips empty values so code defaults apply, and refuses any value that looks like a secret.
+1. `params.<env>.bicepparam` loads the file with `loadJsonContent` for the infrastructure choices: client name, network tier and address space, quick wins (which decide app role grants, automation and analytics rules), and every client-specific ID in `deployment` (workspace, responder app, Teams team and channels, break-glass accounts, deploy principal). The bicepparam files themselves are never edited. `Test-ClientConfig.ps1` refuses a config that still holds a template value.
+2. `ConvertTo-AppSettings.ps1` flattens everything else (not `client`, `network` or `deployment`) into `Soar__*` app settings (`__` for nesting, `__0` for arrays), skips empty values so code defaults apply, and refuses any value that looks like a secret.
 3. `infra/main.bicep` merges `union(defaults, soar settings, infra settings)`, so values only infra knows (tenant, identity client ID, workspace, DCE and DCR, table endpoint, the Logic App's client ID as the only allowed caller, Key Vault references) always win.
 4. At runtime `SoarOptions` binds `Soar` and `ClientOptions` binds `Soar:Clients`. A missing mode means `DryRun`; a missing quick win means on; `Soar__Actions__<Name>__Enabled=false` switches one action off. `Set-KillSwitch.ps1` changes the mode without a deployment.
 

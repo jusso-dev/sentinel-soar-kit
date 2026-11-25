@@ -37,7 +37,7 @@
 .PARAMETER AsJson
     Emit the plan and results as JSON.
 .EXAMPLE
-    ./scripts/Grant-AppRoles.ps1 -ConfigPath clients/contoso/soar.config.json `
+    ./scripts/Grant-AppRoles.ps1 -ConfigPath clients/<client>/soar.config.json `
         -ResponderPrincipalId <guid> -LogicAppPrincipalId <guid> -ResponderAppClientId <guid> -WhatIf
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
