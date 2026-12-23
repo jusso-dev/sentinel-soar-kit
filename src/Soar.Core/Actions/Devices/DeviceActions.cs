@@ -1,6 +1,7 @@
 using Soar.Core.Abstractions;
 using Soar.Core.Guards;
 using Soar.Core.Model;
+using Soar.Core.Validation;
 
 namespace Soar.Core.Actions.Devices;
 
@@ -18,12 +19,18 @@ public abstract class DeviceActionBase(ActionServices services, ProtectedDeviceG
     /// <summary>The MDE machine action type, used for the pending-action check.</summary>
     protected abstract string MachineActionType { get; }
 
+    /// <summary>
+    /// Skip when the same action type is already pending on the device. Off for actions a device can have
+    /// several of at once (one per file).
+    /// </summary>
+    protected virtual bool OnePerDevice => true;
+
     public override Task<GuardResult> CheckGuardsAsync(ActionRequest request, CancellationToken ct) =>
         guard.CheckAsync(request.TargetId, ct);
 
     protected sealed override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
     {
-        if (await Defender.HasPendingMachineActionAsync(request.TargetId, MachineActionType, ct).ConfigureAwait(false))
+        if (OnePerDevice && await Defender.HasPendingMachineActionAsync(request.TargetId, MachineActionType, ct).ConfigureAwait(false))
         {
             return ActionResult.Skipped($"A {MachineActionType} action is already pending on this device.", GuardCodes.AlreadyPending);
         }
@@ -51,6 +58,7 @@ public sealed class IsolateDeviceAction(ActionServices services, ProtectedDevice
     public const string IsolationTypeParameter = "isolationType";
 
     public override string Name => ActionNames.IsolateDevice;
+    public override bool CanUndo => true;
     public override ActionMode DefaultMode => ActionMode.RequiresApproval;
     protected override string MachineActionType => MachineActionTypes.Isolate;
 
@@ -91,4 +99,59 @@ public sealed class CollectPackageAction(ActionServices services, ProtectedDevic
 
     protected override Task<MachineActionResult> RunMachineActionAsync(ActionRequest request, string comment, CancellationToken ct) =>
         Defender.CollectInvestigationPackageAsync(request.TargetId, comment, ct);
+}
+
+/// <summary>
+/// Restrict app execution: only Microsoft-signed files run until it's lifted. Softer than isolation, because the
+/// device keeps its network. Always approval-gated. Rollback removes the restriction. Machine.RestrictExecution.
+/// </summary>
+public sealed class RestrictAppExecutionAction(ActionServices services, ProtectedDeviceGuard guard, IDefenderClient defender)
+    : DeviceActionBase(services, guard, defender)
+{
+    public override string Name => ActionNames.RestrictAppExecution;
+    public override bool CanUndo => true;
+    public override ActionMode DefaultMode => ActionMode.RequiresApproval;
+    protected override string MachineActionType => MachineActionTypes.RestrictCodeExecution;
+
+    protected override Task<MachineActionResult> RunMachineActionAsync(ActionRequest request, string comment, CancellationToken ct) =>
+        Defender.RestrictCodeExecutionAsync(request.TargetId, comment, ct);
+
+    protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
+    {
+        var action = await Defender.UnrestrictCodeExecutionAsync(record.TargetId, $"SOAR lift app restriction (correlation {record.CorrelationId})", ct).ConfigureAwait(false);
+        return ActionResult.Succeeded($"Removal of the app restriction submitted (status {action.Status}).", action.Id);
+    }
+}
+
+/// <summary>
+/// Stop a file on a device and quarantine it. Target is the device; parameter <c>sha1</c> is the file. Always
+/// approval-gated, and refused for a hash on the client's allowlist. Restoring a file is a manual step in the
+/// Defender portal, so there's no rollback. Machine.StopAndQuarantine.
+/// </summary>
+public sealed class QuarantineFileAction(ActionServices services, ProtectedDeviceGuard guard, AllowlistGuard allowlist, IDefenderClient defender)
+    : DeviceActionBase(services, guard, defender)
+{
+    public const string Sha1Parameter = "sha1";
+
+    public override string Name => ActionNames.QuarantineFile;
+    public override ActionMode DefaultMode => ActionMode.RequiresApproval;
+    protected override string MachineActionType => MachineActionTypes.StopAndQuarantineFile;
+    protected override bool OnePerDevice => false;
+
+    protected override string IdempotencyTarget(ActionRequest request) => $"{request.TargetId}|{request.GetParameter(Sha1Parameter)}";
+
+    public override async Task<GuardResult> CheckGuardsAsync(ActionRequest request, CancellationToken ct)
+    {
+        var sha1 = request.GetParameter(Sha1Parameter);
+        if (!EntityValidator.IsSha1(sha1))
+        {
+            return GuardResult.Deny(GuardCodes.InvalidTarget, "Missing or invalid file SHA-1.");
+        }
+
+        var allowed = allowlist.Check(IndicatorType.FileSha1, sha1!);
+        return allowed.Allowed ? await base.CheckGuardsAsync(request, ct).ConfigureAwait(false) : allowed;
+    }
+
+    protected override Task<MachineActionResult> RunMachineActionAsync(ActionRequest request, string comment, CancellationToken ct) =>
+        Defender.StopAndQuarantineFileAsync(request.TargetId, request.GetParameter(Sha1Parameter)!, comment, ct);
 }

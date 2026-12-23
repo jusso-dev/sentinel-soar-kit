@@ -1,0 +1,149 @@
+name: sync-playbooks
+
+# Publishes one client's JSON playbooks from main to its responder, without a deployment or a restart (docs/gitops.md).
+#
+# Runs on the client's own runner inside its VNet, with the client's deploy identity, like deploy-client.yml. It uses its
+# own GitHub environment, <client>-<environment>-playbooks, with the same variables. That's what lets you give playbook
+# changes a lighter approval than a full deployment: the pull request was already reviewed.
+#
+# The bundle is built by the soar tool from the release this client runs, not from main, so a playbook that needs a
+# newer release stops here with a reason.
+
+on:
+  workflow_dispatch:
+    inputs:
+      client:
+        description: Client short name (clients/<client>)
+        type: string
+        required: true
+      environment:
+        description: Environment
+        type: choice
+        options: [pilot, prod, dev]
+        default: pilot
+      version:
+        description: Release the client runs. Empty means the one in clients/<client>/release.json.
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      client:
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: playbooks-${{ inputs.client }}-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: playbooks ${{ inputs.client }}-${{ inputs.environment }}
+    runs-on: [soar-deploy, "${{ inputs.client }}"]
+    environment: ${{ inputs.client }}-${{ inputs.environment }}-playbooks
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Inputs reach scripts through env only, never interpolated into a script body.
+      CLIENT: ${{ inputs.client }}
+      DEPLOY_ENV: ${{ inputs.environment }}
+      VERSION_INPUT: ${{ inputs.version }}
+      RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check inputs
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Playbooks are only published from main."; exit 1
+          fi
+          if ! [[ "$CLIENT" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]]; then
+            echo "::error::client must be a short lower-case name"; exit 1
+          fi
+          case "$DEPLOY_ENV" in pilot|prod|dev) ;; *) echo "::error::environment must be pilot, prod or dev"; exit 1 ;; esac
+          if [ -z "$RESOURCE_GROUP" ]; then
+            echo "::error::Set RESOURCE_GROUP on the GitHub environment $CLIENT-$DEPLOY_ENV-playbooks (docs/gitops.md)."; exit 1
+          fi
+          version="$VERSION_INPUT"
+          if [ -z "$version" ]; then
+            # shellcheck disable=SC2016 # $env: is PowerShell, expanded by pwsh.
+            version=$(pwsh -NoProfile -Command '(Get-Content "clients/$env:CLIENT/release.json" -Raw | ConvertFrom-Json -AsHashtable).environments[$env:DEPLOY_ENV].version')
+          fi
+          if ! [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::No release for $CLIENT $DEPLOY_ENV. Set it in clients/$CLIENT/release.json."; exit 1
+          fi
+          echo "TAG=$version" >> "$GITHUB_ENV"
+          echo "AZURE_CONFIG_DIR=$RUNNER_TEMP/azure-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+
+      - name: Get the soar tool from the client's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dist="$RUNNER_TEMP/dist"
+          mkdir -p "$dist"
+          asset="soar-cli-${TAG#v}-linux-x64.zip"
+          if ! gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$dist" --clobber --pattern "$asset" --pattern SHA256SUMS; then
+            echo "::error::Release $TAG has no $asset, so it doesn't support JSON playbooks. Update this client first."; exit 1
+          fi
+          cd "$dist"
+          [ -f "$asset" ] || { echo "::error::Release $TAG has no $asset, so it doesn't support JSON playbooks. Update this client first."; exit 1; }
+          grep -E "^[0-9a-f]{64} [ *]$asset\$" SHA256SUMS > sum || { echo "::error::SHA256SUMS doesn't list $asset."; exit 1; }
+          if command -v sha256sum >/dev/null; then sha256sum --check --strict sum; else shasum -a 256 --check --strict sum; fi
+          python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$asset" "$dist/soar"
+          chmod +x "$dist/soar/soar"
+
+      - name: Azure login (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Install Microsoft.Graph.Authentication
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable Microsoft.Graph.Authentication | Where-Object Version -EQ ([version]'2.41.2'))) {
+            Install-PSResource -Name Microsoft.Graph.Authentication -Version 2.41.2 -Repository PSGallery -Scope CurrentUser -TrustRepository -Quiet
+          }
+
+      # A new playbook can need a role nobody has granted yet. Find out here, not from a failed action in an incident.
+      - name: Check Graph and Defender app roles
+        shell: pwsh
+        run: |
+          $app = ./scripts/Get-ClientApp.ps1 -Client $env:CLIENT -Environment $env:DEPLOY_ENV -ResourceGroup $env:RESOURCE_GROUP
+          "FUNCTION_APP=$($app.FunctionApp)" | Add-Content $env:GITHUB_ENV
+          $principal = az functionapp show -g $env:RESOURCE_GROUP -n $app.FunctionApp --query 'identity.userAssignedIdentities.*.principalId | [0]' -o tsv
+          if ($LASTEXITCODE -ne 0 -or -not $principal) { Write-Output "::error::Couldn't read the identity of $($app.FunctionApp)."; exit 1 }
+          & ./scripts/Test-AppRoles.ps1 -ConfigPath "clients/$env:CLIENT/soar.config.json" -ResponderPrincipalId $principal -UseAzCliToken
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output '::error::These playbooks need a Graph or Defender role this client has not granted. A client admin runs scripts/Grant-AppRoles.ps1 through PIM, then run this again.'
+            exit 1
+          }
+
+      - name: Publish
+        shell: pwsh
+        run: |
+          ./scripts/Publish-Playbooks.ps1 -Client $env:CLIENT -ResourceGroup $env:RESOURCE_GROUP -FunctionAppName $env:FUNCTION_APP `
+            -SoarTool "$env:RUNNER_TEMP/dist/soar/soar" -Commit $env:GITHUB_SHA -Confirm:$false *>&1 | Tee-Object -Variable lines
+          "### $env:CLIENT $env:DEPLOY_ENV`n`n$($lines | Select-Object -Last 1)" | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - name: Sign out and remove Azure CLI state
+        if: always()
+        run: |
+          az logout >/dev/null 2>&1 || true
+          if [ -n "${AZURE_CONFIG_DIR:-}" ]; then rm -rf "$AZURE_CONFIG_DIR"; fi

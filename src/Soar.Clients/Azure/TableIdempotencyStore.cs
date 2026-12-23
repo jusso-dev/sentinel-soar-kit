@@ -37,5 +37,8 @@ public sealed class TableIdempotencyStore(TableClient table) : IIdempotencyStore
         await table.UpsertEntityAsync(entity, TableUpdateMode.Replace, ct).ConfigureAwait(false);
     }
 
+    public async Task RemoveAsync(string key, CancellationToken ct) =>
+        await table.DeleteEntityAsync(Partition(key), key, ETag.All, ct).ConfigureAwait(false);
+
     private static string Partition(string key) => key[..2];
 }

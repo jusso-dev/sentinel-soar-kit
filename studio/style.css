@@ -1,0 +1,63 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9; --card: #ffffff; --text: #1b1f24; --muted: #5a6472; --line: #d5dae1;
+  --accent: #0b5cad; --on-accent: #ffffff; --bad: #a4262c; --bad-bg: #fdf0f0; --ok: #1a6b3c; --chip: #e8f0f9;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171b; --card: #1d2126; --text: #e8eaed; --muted: #a3adba; --line: #39414b;
+    --accent: #6cb2f7; --on-accent: #0c1a28; --bad: #ff9a9a; --bad-bg: #38201f; --ok: #7fd3a0; --chip: #24364a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+h1 { font-size: 1.4rem; margin: 0; }
+h2 { font-size: 1.05rem; margin: 0 0 .5rem; }
+p { margin: .25rem 0; }
+.top { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; align-items: center; padding: 1rem 1.5rem; background: var(--card); border-bottom: 1px solid var(--line); }
+.top p { color: var(--muted); max-width: 46rem; }
+main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(20rem, 2fr); gap: 1.5rem; max-width: 84rem; margin: 0 auto; padding: 1.5rem; align-items: start; }
+aside { position: sticky; top: 1rem; display: grid; gap: 1rem; max-height: calc(100vh - 2rem); overflow: auto; }
+section, .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.25rem; }
+section { margin-bottom: 1rem; }
+.hint, .optional { color: var(--muted); font-size: .9rem; }
+.optional { font-weight: normal; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.field { margin: .75rem 0; }
+label, .label { display: block; font-weight: 600; font-size: .92rem; margin-bottom: .2rem; }
+input:not([type=checkbox], [type=radio]), select, textarea { width: 100%; padding: .5rem .6rem; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+textarea { resize: vertical; min-height: 4.5rem; }
+textarea.code, pre { font: .85rem/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+pre { margin: .5rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button { font: inherit; padding: .45rem .9rem; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: inherit; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+button.small { padding: .15rem .5rem; font-size: .85rem; }
+.choices { display: flex; flex-wrap: wrap; gap: .4rem; border: 0; padding: 0; margin: 0; }
+.choices label { font-weight: normal; margin: 0; padding: .3rem .65rem; border: 1px solid var(--line); border-radius: 999px; display: flex; gap: .4rem; align-items: center; cursor: pointer; }
+.choices label:has(input:checked) { background: var(--chip); border-color: var(--accent); }
+.choices label:has(input:disabled) { opacity: .5; cursor: not-allowed; }
+fieldset.field { border: 0; padding: 0; margin: .75rem 0; min-width: 0; }
+legend { padding: 0; }
+#steps { list-style: none; margin: 0; padding: 0; }
+.step, .lookup { border: 1px solid var(--line); border-radius: 8px; padding: .75rem 1rem 1rem; margin: 0 0 1rem; }
+.step-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-bottom: .5rem; }
+.step-head strong { font-size: .95rem; }
+.condition { display: grid; grid-template-columns: 2fr 1.2fr 1.5fr auto; gap: .4rem; margin: .4rem 0; }
+.invalid { color: var(--bad); font-size: .9rem; margin: .4rem 0 0; }
+.step:has(.invalid), .lookup:has(.invalid) { border-color: var(--bad); }
+#problems { margin: 0; padding-left: 1.1rem; }
+#problems li { color: var(--bad); }
+#problems-card.ok h2 { color: var(--ok); }
+#explain ul, #explain ol { margin: .25rem 0 .75rem; padding-left: 1.3rem; }
+summary { cursor: pointer; font-weight: 600; }
+@media (max-width: 900px) {
+  main { grid-template-columns: minmax(0, 1fr); padding: 1rem; }
+  aside { position: static; max-height: none; }
+  .condition { grid-template-columns: 1fr 1fr; }
+}
+.card input + .row, .card .row + .hint { margin-top: .6rem; }
+.card button { margin-top: .4rem; }
+.card .row button { margin-top: 0; }

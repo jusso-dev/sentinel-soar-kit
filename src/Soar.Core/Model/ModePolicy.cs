@@ -29,6 +29,9 @@ public static class ModePolicy
         _ => StepExecution.Skip,
     };
 
+    /// <summary>The stricter of the client's mode and a playbook's own mode. A playbook can never loosen the client's mode.</summary>
+    public static SoarMode Cap(SoarMode mode, SoarMode? cap) => cap is { } c && c < mode ? c : mode;
+
     /// <summary>Whether an action with this mode needs a named approver before it can run under <paramref name="mode"/>.</summary>
     public static bool RequiresApprover(SoarMode mode, ActionMode actionMode) =>
         actionMode != ActionMode.Notify && (mode == SoarMode.ApprovalOnly || actionMode == ActionMode.RequiresApproval);

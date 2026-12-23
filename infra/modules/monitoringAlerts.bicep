@@ -2,10 +2,11 @@
 //   1. Logic App run failures (any).
 //   2. Function exceptions above a threshold.
 //   3. Zero responder invocations in 24 hours while incidents exist (broken wiring).
+//   4. A JSON playbook the responder can't run, or a bundle it can't read.
 // Approval timeouts aren't alerted here: the orchestration comments on the incident and pages on-call itself.
 //
 // 1 and 2 are metric alerts, so they work with the telemetry workspace and App Insights query access set to
-// private only. 3 is a log search alert on the client's Sentinel workspace (whose query access stays public),
+// private only. 3 and 4 are log search alerts on the client's Sentinel workspace (whose query access stays public),
 // reading the Function app's diagnostic logs that diagnostics.bicep sends there.
 
 param location string
@@ -133,6 +134,41 @@ let invocations = toscalar(union isfuzzy=true (datatable(TimeGenerated: datetime
     | count);
 print Incidents = incidents, Invocations = invocations, App = "__APP_NAME__"
 | where Incidents > 0 and Invocations == 0
+''', '__APP_NAME__', functionAppName)
+          timeAggregation: 'Count'
+          operator: 'GreaterThan'
+          threshold: 0
+          failingPeriods: { numberOfEvaluationPeriods: 1, minFailingPeriodsToAlert: 1 }
+        }
+      ]
+    }
+    actions: { actionGroups: [ actionGroup.id ] }
+  }
+}
+
+// A playbook that passed review but that this client's release can't run (for example it uses a newer action). The
+// others keep running, so without this nobody would notice the missing one. The text is logged by BlobPlaybookSource.
+// To verify: isolated worker logs reach FunctionAppLogs with this text in Message.
+resource playbookRejected 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = {
+  name: 'alert-${namePrefix}-playbook-rejected'
+  location: location
+  tags: tags
+  properties: {
+    displayName: 'SOAR responder: a JSON playbook was rejected'
+    description: 'The responder can\'t run one of this client\'s JSON playbooks, usually because it needs a newer release of the kit. Update the client, or switch the playbook off (docs/gitops.md).'
+    severity: 2
+    enabled: true
+    scopes: [ sentinelWorkspaceResourceId ]
+    evaluationFrequency: 'PT1H'
+    windowSize: 'PT1H'
+    autoMitigate: false
+    criteria: {
+      allOf: [
+        {
+          query: replace('''
+union isfuzzy=true (datatable(TimeGenerated: datetime, AppName: string, Message: string)[]), FunctionAppLogs
+| where AppName =~ "__APP_NAME__"
+| where Message has "JSON playbook rejected" or Message has "Keeping the playbooks from commit" or Message has "No JSON playbooks available"
 ''', '__APP_NAME__', functionAppName)
           timeAggregation: 'Count'
           operator: 'GreaterThan'

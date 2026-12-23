@@ -1,0 +1,262 @@
+{
+  "version": "Notebook/1.0",
+  "items": [
+    {
+      "type": 1,
+      "content": {
+        "json": "# SOAR operations\nWhat the kit did, who approved it, and what it would have done. Every row comes from `SoarAudit_CL`, which the kit writes for every action, including ones it refused."
+      },
+      "name": "intro"
+    },
+    {
+      "type": 9,
+      "content": {
+        "version": "KqlParameterItem/1.0",
+        "crossComponentResources": [
+          "__WORKSPACE_ID__"
+        ],
+        "parameters": [
+          {
+            "id": "0b7f1c52-6f0e-4a0e-9a35-3f5a8a4d1a01",
+            "version": "KqlParameterItem/1.0",
+            "name": "TimeRange",
+            "label": "Period",
+            "type": 4,
+            "isRequired": true,
+            "typeSettings": {
+              "selectableValues": [
+                {
+                  "durationMs": 86400000
+                },
+                {
+                  "durationMs": 604800000
+                },
+                {
+                  "durationMs": 2592000000
+                },
+                {
+                  "durationMs": 7776000000
+                }
+              ]
+            },
+            "value": {
+              "durationMs": 2592000000
+            }
+          },
+          {
+            "id": "0b7f1c52-6f0e-4a0e-9a35-3f5a8a4d1a02",
+            "version": "KqlParameterItem/1.0",
+            "name": "Playbook",
+            "type": 2,
+            "isRequired": true,
+            "multiSelect": true,
+            "quote": "'",
+            "delimiter": ",",
+            "query": "SoarAudit_CL | where Playbook != \"rollback\" | distinct Playbook | order by Playbook asc",
+            "crossComponentResources": [
+              "__WORKSPACE_ID__"
+            ],
+            "typeSettings": {
+              "additionalResourceOptions": [
+                "value::all"
+              ],
+              "selectAllValue": "*",
+              "showDefault": false
+            },
+            "timeContextFromParameter": "TimeRange",
+            "queryType": 0,
+            "resourceType": "microsoft.operationalinsights/workspaces",
+            "value": [
+              "value::all"
+            ]
+          }
+        ],
+        "style": "pills",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces"
+      },
+      "name": "filters"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let rows = SoarAudit_CL | where \"*\" in ({Playbook}) or Playbook in ({Playbook}) | where Action !in (\"notify-teams\", \"add-incident-task\", \"tag-incident\", \"assign-incident\", \"set-incident-severity\");\nunion\n  (rows | summarize Value = countif(Result == \"Succeeded\") | extend Measure = \"Actions taken\", Order = 1),\n  (rows | summarize Value = countif(Result == \"Succeeded\" and isnotempty(ApprovedBy)) | extend Measure = \"Approved by a person\", Order = 2),\n  (rows | summarize Value = countif(ErrorCode == \"denied\") | extend Measure = \"Denied\", Order = 3),\n  (rows | summarize Value = countif(ErrorCode == \"timed-out\") | extend Measure = \"Nobody answered\", Order = 4),\n  (rows | summarize Value = countif(ErrorCode == \"protected\") | extend Measure = \"Protected, so refused\", Order = 5),\n  (rows | summarize Value = countif(Result == \"Failed\") | extend Measure = \"Failed\", Order = 6),\n  (rows | summarize Value = countif(Result == \"DryRun\") | extend Measure = \"Would have done (DryRun)\", Order = 7),\n  (rows | summarize Value = countif(Action endswith \":rollback\" and Result == \"Succeeded\") | extend Measure = \"Undone\", Order = 8)\n| order by Order asc\n| project Measure, Value",
+        "size": 4,
+        "title": "At a glance",
+        "noDataMessage": "Nothing in this period.",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "crossComponentResources": [
+          "__WORKSPACE_ID__"
+        ],
+        "visualization": "tiles",
+        "tileSettings": {
+          "titleContent": {
+            "columnMatch": "Measure",
+            "formatter": 1
+          },
+          "leftContent": {
+            "columnMatch": "Value",
+            "formatter": 12,
+            "formatOptions": {
+              "palette": "none"
+            },
+            "numberFormat": {
+              "unit": 17,
+              "options": {
+                "maximumFractionDigits": 0,
+                "style": "decimal"
+              }
+            }
+          },
+          "showBorder": true
+        }
+      },
+      "customWidth": "100",
+      "name": "summary"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "SoarAudit_CL | where \"*\" in ({Playbook}) or Playbook in ({Playbook})\n| where Action !in (\"notify-teams\", \"add-incident-task\", \"tag-incident\", \"assign-incident\", \"set-incident-severity\")\n| extend Outcome = case(Result == \"Succeeded\" and isnotempty(ApprovedBy), \"Approved\", Result == \"Succeeded\", \"Automatic\", Result == \"DryRun\", \"DryRun\", Result == \"Failed\", \"Failed\", \"Not run\")\n| summarize Actions = count() by bin(TimeGenerated, 1d), Outcome",
+        "size": 0,
+        "title": "Actions per day",
+        "noDataMessage": "Nothing in this period.",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "crossComponentResources": [
+          "__WORKSPACE_ID__"
+        ],
+        "visualization": "barchart"
+      },
+      "customWidth": "60",
+      "name": "per-day"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let firstAction = SoarAudit_CL | where \"*\" in ({Playbook}) or Playbook in ({Playbook})\n| where Result == \"Succeeded\" and Action !in (\"notify-teams\", \"add-incident-task\", \"tag-incident\", \"assign-incident\", \"set-incident-severity\")\n| extend IncidentName = tolower(tostring(split(IncidentId, \"/\")[-1]))\n| summarize FirstAction = min(TimeGenerated) by IncidentName;\nSecurityIncident\n| summarize arg_max(TimeGenerated, *) by IncidentName\n| extend IncidentName = tolower(IncidentName)\n| join kind=inner firstAction on IncidentName\n| extend Minutes = datetime_diff(\"second\", FirstAction, CreatedTime) / 60.0\n| where Minutes >= 0\n| summarize Median = round(percentile(Minutes, 50), 1), Slowest10Percent = round(percentile(Minutes, 90), 1) by bin(CreatedTime, 1d)\n| order by CreatedTime asc",
+        "size": 0,
+        "title": "Minutes from incident to first action (median and slowest 10%)",
+        "noDataMessage": "Nothing in this period.",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "crossComponentResources": [
+          "__WORKSPACE_ID__"
+        ],
+        "visualization": "linechart"
+      },
+      "customWidth": "40",
+      "name": "time-to-act"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "SoarAudit_CL | where \"*\" in ({Playbook}) or Playbook in ({Playbook})\n| where Action !in (\"notify-teams\", \"add-incident-task\", \"tag-incident\", \"assign-incident\", \"set-incident-severity\") and Playbook != \"rollback\"\n| summarize Incidents = dcount(IncidentId), Automatic = countif(Result == \"Succeeded\" and isempty(ApprovedBy)), Approved = countif(Result == \"Succeeded\" and isnotempty(ApprovedBy)),\n    Denied = countif(ErrorCode == \"denied\"), TimedOut = countif(ErrorCode == \"timed-out\"), Failed = countif(Result == \"Failed\"), DryRun = countif(Result == \"DryRun\"), LastRun = max(TimeGenerated) by Playbook\n| order by Incidents desc",
+        "size": 0,
+        "title": "By playbook",
+        "noDataMessage": "Nothing in this period.",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "crossComponentResources": [
+          "__WORKSPACE_ID__"
+        ],
+        "visualization": "table"
+      },
+      "customWidth": "60",
+      "name": "by-playbook"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "SoarAudit_CL | where \"*\" in ({Playbook}) or Playbook in ({Playbook})\n| where Mode == \"DryRun\" and Action !in (\"notify-teams\", \"add-incident-task\", \"tag-incident\", \"assign-incident\", \"set-incident-severity\")\n| summarize Days = dcount(bin(TimeGenerated, 1d)), Incidents = dcount(IncidentId), WouldAct = countif(Result == \"DryRun\"), Refused = countif(Result == \"Skipped\"), Actions = make_set(Action, 10) by Playbook\n| extend Advice = case(Incidents < 5 or Days < 5, \"Keep watching\", Refused > 0, \"Read the refused rows first\", \"Looks ready for ApprovalOnly\")\n| order by Incidents desc",
+        "size": 0,
+        "title": "Ready to leave DryRun?",
+        "noDataMessage": "Nothing in this period.",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "crossComponentResources": [
+          "__WORKSPACE_ID__"
+        ],
+        "visualization": "table"
+      },
+      "customWidth": "40",
+      "name": "ready"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "SoarAudit_CL | where \"*\" in ({Playbook}) or Playbook in ({Playbook})\n| where isnotempty(ApprovedBy)\n| summarize Approved = countif(Result == \"Succeeded\"), Denied = countif(ErrorCode == \"denied\"), Incidents = dcount(IncidentId), Latest = max(TimeGenerated) by ApprovedBy\n| order by Approved desc",
+        "size": 0,
+        "title": "Who approves",
+        "noDataMessage": "Nothing in this period.",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "crossComponentResources": [
+          "__WORKSPACE_ID__"
+        ],
+        "visualization": "table"
+      },
+      "customWidth": "40",
+      "name": "approvals"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "SoarAudit_CL | where \"*\" in ({Playbook}) or Playbook in ({Playbook})\n| where ErrorCode in (\"protected\", \"guard-error\", \"misconfigured\") or Result == \"Failed\"\n| project TimeGenerated, Playbook, Action, Target, Result, ErrorCode, CorrelationId\n| order by TimeGenerated desc\n| take 200",
+        "size": 0,
+        "title": "Needs a look: protected targets and failures",
+        "noDataMessage": "Nothing in this period.",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "crossComponentResources": [
+          "__WORKSPACE_ID__"
+        ],
+        "visualization": "table"
+      },
+      "customWidth": "60",
+      "name": "attention"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "SoarAudit_CL | where \"*\" in ({Playbook}) or Playbook in ({Playbook})\n| project TimeGenerated, Playbook, Action, Target, Mode, Decision, Result, ApprovedBy, ErrorCode, DurationMs, CorrelationId, Release = substring(GitSha, 0, 7)\n| order by TimeGenerated desc\n| take 500",
+        "size": 2,
+        "title": "Every action",
+        "noDataMessage": "Nothing in this period.",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "crossComponentResources": [
+          "__WORKSPACE_ID__"
+        ],
+        "visualization": "table",
+        "showExportToExcel": true,
+        "gridSettings": {
+          "filter": true
+        }
+      },
+      "customWidth": "100",
+      "name": "all"
+    }
+  ],
+  "fallbackResourceIds": [
+    "__WORKSPACE_ID__"
+  ],
+  "$schema": "https://github.com/Microsoft/Application-Insights-Workbooks/blob/master/schema/workbook.json"
+}

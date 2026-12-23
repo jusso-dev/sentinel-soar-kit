@@ -16,13 +16,23 @@ public static class ActionNames
     public const string RevokeOAuthGrant = "revoke-oauth-grant";
     public const string CloseIncident = "close-incident";
     public const string NotifyTeams = "notify-teams";
+    public const string RestrictAppExecution = "restrict-app-execution";
+    public const string QuarantineFile = "quarantine-file";
+    public const string AddIncidentTask = "add-incident-task";
+    public const string TagIncident = "tag-incident";
+    public const string AssignIncident = "assign-incident";
+    public const string SetIncidentSeverity = "set-incident-severity";
 
     public static IReadOnlyList<string> All { get; } =
     [
         RevokeSessions, DisableUser, ConfirmCompromised, IsolateDevice, RunAvScan, CollectPackage,
         BlockIndicator, SoftDeleteEmail, ForcePasswordChange, DeleteInboxRule, RevokeOAuthGrant,
-        CloseIncident, NotifyTeams,
+        CloseIncident, NotifyTeams, RestrictAppExecution, QuarantineFile, AddIncidentTask, TagIncident,
+        AssignIncident, SetIncidentSeverity,
     ];
+
+    /// <summary>Actions that only tell people something or update the incident. They contain nothing, so they don't count as a response.</summary>
+    public static IReadOnlyList<string> NotAResponse { get; } = [NotifyTeams, AddIncidentTask, TagIncident, AssignIncident, SetIncidentSeverity];
 
     /// <summary>
     /// The app-setting key for a per-action switch: <c>isolate-device</c> becomes <c>IsolateDevice</c>,
@@ -48,12 +58,29 @@ public static class PlaybookTypes
     public const string RespondOAuthConsent = "respond-oauth-consent";
     public const string Notify = "notify";
 
+    /// <summary>
+    /// Route for JSON playbooks: the responder checks the incident against every playbook this client has
+    /// switched on and starts one run per match (docs/playbooks.md). Not a playbook itself.
+    /// </summary>
+    public const string RespondPlaybooks = "respond-playbooks";
+
+    /// <summary>
+    /// Undoes what the kit did on one incident, after approval. An analyst runs it by hand from the incident
+    /// page (Run playbook); no automation rule calls it.
+    /// </summary>
+    public const string RespondUndo = "respond-undo";
+
+    /// <summary>The playbooks written in C# (<see cref="Decisions.DecisionEngine"/>).</summary>
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         RespondUser, RespondDevice, RespondEmail, RespondIoc, RespondInboxRule, RespondOAuthConsent, Notify,
     };
 
     public static bool IsKnown(string? playbookType) => playbookType is not null && All.Contains(playbookType);
+
+    /// <summary>Names a JSON playbook can't use as its ID.</summary>
+    public static bool IsReserved(string id) =>
+        IsKnown(id) || id.StartsWith("respond-", StringComparison.Ordinal) || id is "rollback" or "catalog";
 }
 
 /// <summary>Quick-win keys (DESIGN.md 7), as used in <c>quickWins</c> in soar.config.json.</summary>
@@ -95,6 +122,13 @@ public static class IncidentLabels
     public const string BreakGlass = "soar-breakglass";
     public const string PrivilegedRole = "soar-privileged-role";
     public const string OAuthConsent = "soar-oauth-consent";
+
+    /// <summary>
+    /// The incident is about the kit itself: one of its audit rules raised it (protected target, runaway, failure).
+    /// JSON playbooks never run on these. A playbook refused on a protected account would otherwise raise an incident
+    /// with that account on it, run on that, be refused again, and so on for good.
+    /// </summary>
+    public const string RaisedByKit = "soar-audit";
 
     public const string Clean = "soar-clean";
     public const string Duplicate = "soar-duplicate";

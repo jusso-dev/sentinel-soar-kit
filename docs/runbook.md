@@ -17,7 +17,14 @@ Use `scripts/Set-KillSwitch.ps1` for all three levels. It shows the impact, asks
 ./scripts/Set-KillSwitch.ps1 -Client <client> -ResourceGroup rg-soar-prod -Level LogicApps -Mode Off         # level 3b
 ```
 
-A kill switch set this way lasts until the next deployment, which re-applies `mode` from `soar.config.json`. Change the config too if it should stick.
+**Without a terminal:** Actions > **Kill switch** > Run workflow. Choose the client, the environment and the mode. It takes effect in seconds once the run starts, and can only make things stricter. It needs the `<client>-<environment>-killswitch` environment ([gitops.md](gitops.md#set-it-up)).
+
+A level 1 kill switch blocks deployments to that environment, because a deployment re-applies `mode` from `soar.config.json` and would switch everything back on. The deployment stops with "The kill switch is on". To go back to normal, either:
+
+- run `Set-KillSwitch.ps1` with the mode that's in `soar.config.json` (or `-Action <Key> -Enabled $true`), or
+- run `deploy-client.yml` by hand with `clear_kill_switch` ticked.
+
+To make the change permanent, change `mode` in `soar.config.json` as well. Levels 3a and 3b don't block deployments: a deployment turns the automation rules and the Logic App back on.
 
 1. **App setting.** Set `Soar__Mode` on the Function app:
    - `Off`: nothing runs, no cards, no incident comments.
@@ -29,11 +36,17 @@ A kill switch set this way lasts until the next deployment, which re-applies `mo
 
    The mode is read on every action, so an orchestration already waiting for approval also stops: the approved action is recorded as `Disabled`.
 
-2. **One action only.** `Soar__Actions__<Key>__Enabled=false`, where `<Key>` is `RevokeSessions`, `DisableUser`, `ConfirmCompromised`, `ForcePasswordChange`, `IsolateDevice`, `RunAvScan`, `CollectPackage`, `BlockIndicator`, `SoftDeleteEmail`, `DeleteInboxRule`, `RevokeOauthGrant`, `CloseIncident` or `NotifyTeams`. To turn off a whole quick win, set it to `false` under `quickWins` in `soar.config.json` and redeploy.
+2. **One action only.** `Soar__Actions__<Key>__Enabled=false`, where `<Key>` is `RevokeSessions`, `DisableUser`, `ConfirmCompromised`, `ForcePasswordChange`, `IsolateDevice`, `RunAvScan`, `CollectPackage`, `BlockIndicator`, `SoftDeleteEmail`, `DeleteInboxRule`, `RevokeOauthGrant`, `CloseIncident`, `NotifyTeams`, `RestrictAppExecution`, `QuarantineFile`, `AddIncidentTask`, `TagIncident`, `AssignIncident` or `SetIncidentSeverity`. To turn off a whole quick win, set it to `false` under `quickWins` in `soar.config.json` and redeploy. To turn off one JSON playbook, set it to `Off` under `playbooks`: no deployment needed.
 
 3. **Disable the automation rules** in Sentinel, then **disable the Logic App workflows**.
 
-## Rolling back an action
+## Undo what the kit did
+
+On the incident in Sentinel: **Actions > Run playbook > `respond-undo`**. An approval card lists everything on that incident that can be reversed, newest first. When someone in `SOAR-Approvers` approves it, the kit reverses all of it, comments on the incident and tags it `soar-undone`. Nothing happens without an approval, and you can run it again later if more was done. It covers the built-in playbooks and the JSON ones.
+
+Only actions taken since the release that added this are listed. For anything else, or to reverse just one action, use the table below.
+
+## Rolling back one action by hand
 
 Each action's audit row in `SoarAudit_CL` has the target, the correlation ID and, where there is one, the external ID.
 
@@ -43,21 +56,26 @@ SoarAudit_CL
 | project TimeGenerated, Action, Target, Decision, Result, ApprovedBy, ErrorCode
 ```
 
+"Undo" below means `respond-undo` reverses it.
+
 | Action | Rollback |
 |---|---|
 | `revoke-sessions` | None. The user signs in again. |
-| `disable-user` | Re-enable the account (`accountEnabled: true`). |
-| `confirm-compromised` | Dismiss user risk once cleared. |
-| `isolate-device` | Release from isolation in the Defender portal, or the `unisolate` API. |
+| `disable-user` | Undo. Or re-enable the account (`accountEnabled: true`). |
+| `confirm-compromised` | Undo. Or dismiss user risk once cleared. |
+| `isolate-device` | Undo. Or release from isolation in the Defender portal, or the `unisolate` API. |
 | `run-av-scan`, `collect-package` | None needed. |
-| `block-indicator` | Delete the indicator by the ID in the audit row's result, or let it expire (default 30 days). |
-| `soft-delete-email` | Remediate again with `moveToInbox`. Also recoverable by the user and admin. |
-| `force-password-change` | None. The user sets a new password at next sign-in. |
+| `restrict-app-execution` | Undo. Or remove the app restriction on the device page in the Defender portal. |
+| `quarantine-file` | Restore it from quarantine: the file's page in the Defender portal, or `MpCmdRun.exe -Restore` on the device. |
+| `block-indicator` | Undo. Or delete the indicator by the ID in the audit row's result, or let it expire (default 30 days). |
+| `soft-delete-email` | Undo. Or remediate again with `moveToInbox`. Also recoverable by the user and admin. |
+| `force-password-change` | Undo, if the user hasn't changed it yet. |
 | `delete-inbox-rule` | Recreate it by hand. The deleted rule's definition is in the audit row's message. |
-| `revoke-oauth-grant` | Re-create the grant (the action's rollback does this from the audit row). |
+| `revoke-oauth-grant` | Undo. Re-creates the grant. |
 | `close-incident` | Reopen the incident in the portal. Noise-reduction closes say which known-benign rule matched. |
+| `add-incident-task`, `tag-incident`, `assign-incident`, `set-incident-severity` | Change it back on the incident. |
 
-Each action class also implements its rollback in code (`RollbackAsync`), audited as `<action>:rollback`. There's no operator trigger for it yet.
+An undone action is audited as `<action>:rollback`, with who approved it.
 
 ## Incident tags
 
@@ -66,6 +84,7 @@ Each action class also implements its rollback in code (`RollbackAsync`), audite
 | `soar-dryrun` | Ran in DryRun |
 | `soar-actioned` | At least one action succeeded |
 | `soar-approved-by:<upn>` | Who approved |
+| `soar-undone` | Something the kit did was reversed |
 | `soar-failed` | At least one action failed. Check the comment and `SoarAudit_CL`. |
 | `soar-skipped:protected` | A protected identity or device was hit. **Look now.** |
 | `soar-skipped:timed-out` | Nobody approved in time. No action taken. |
@@ -75,7 +94,9 @@ Each action class also implements its rollback in code (`RollbackAsync`), audite
 | `soar-skipped:allowlisted` | Indicator on the client allowlist |
 | `soar-skipped:already-pending` | The same Defender machine action was already pending |
 | `soar-clean` | Phishing report judged clean (7.1) and closed as false positive |
+| `soar-audit` | The kit raised this incident about itself: a protected target, runaway automation or a failed action. JSON playbooks skip these, so they can't set themselves off |
 | `soar-breakglass`, `soar-privileged-role`, `soar-oauth-consent` | Set by the 7.7, 7.8 and 7.9 analytics rules. Break-glass and privileged-role incidents get a priority card. |
+| `soar-skipped:already-owned` | A playbook would have assigned the incident, but someone owns it |
 | `soar-skipped:guard-error` / `misconfigured` | The guard couldn't complete, so the action was refused. Check Graph or Defender health and the config. |
 
 ## When a protected target is hit
@@ -99,6 +120,19 @@ The responder refuses the action and tags `soar-skipped:protected`. Treat it as 
 
 Each known-benign rule in `soar.config.json` needs an owner and a `reviewBy` date. A new rule only comments "would have closed" until `dryRunUntil` (default 14 days after `addedOn`). A rule past `reviewBy` stops closing anything and says so in the comment. Incidents involving a protected identity are never closed.
 
+## JSON playbooks
+
+How they work and how to change them is in [playbooks.md](playbooks.md). When something goes wrong:
+
+- **Stop one now:** set it to `Off` in the client's `playbooks` and merge. It stops within about a minute of being published. If that's too slow, use the kill switch.
+- **"A JSON playbook was rejected" alert:** the client's release can't run it, usually because it uses something newer. The other playbooks keep running. Update the client or switch that one off.
+- **"Keeping the playbooks from commit ..." in the log:** storage was down, or the published file couldn't be read. The last good playbooks still run. Run `sync-playbooks.yml` for the client.
+- **Every action suddenly needs approval:** the comment says the playbook has run too often this hour. Look at what it's matching before raising the limit.
+
+## SOAR operations workbook
+
+Azure Monitor > Workbooks, in the SOAR resource group. It shows what was done, by whom it was approved, how long it took, what was refused, and which playbooks look ready to leave DryRun. It reads `SoarAudit_CL`, so a viewer needs read access to the Sentinel workspace.
+
 ## Weekly report (7.11)
 
 Posted to Teams (and emailed if `report.emailTo` is set) on the `report.schedule` NCRONTAB, which is in UTC. If it stops arriving, check the Function app's `WeeklyReport` invocations and the post-card workflow's run history.
@@ -109,4 +143,5 @@ Posted to Teams (and emailed if `report.emailTo` is set) on the `report.schedule
 - Allowlists and protected device tags and groups
 - Indicators created by the kit that are about to expire or should be removed
 - Logic App Teams connection health (service account password and MFA)
-- Rules still in DryRun
+- Rules and JSON playbooks still in DryRun (the workbook lists them)
+- Updates paused in `clients/*/release.json`, and why

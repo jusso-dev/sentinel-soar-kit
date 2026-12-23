@@ -58,6 +58,47 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
             return true;
         }, ct);
 
+    /// <summary>PUT with a caller-chosen ID, so a retry updates the task instead of adding a second one.</summary>
+    public async Task AddTaskAsync(string incidentArmId, Guid taskId, string title, string description, CancellationToken ct)
+    {
+        var path = $"{Path(incidentArmId)}/tasks/{taskId}?api-version={apiVersion}";
+        using var _ = await SendJsonAsync(HttpMethod.Put, path, new { properties = new { title, description, status = "New" } }, ct).ConfigureAwait(false);
+    }
+
+    public async Task<bool> AssignIfUnownedAsync(string incidentArmId, DirectoryUser owner, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        var assigned = false;
+        await UpdateAsync(incidentArmId, props =>
+        {
+            assigned = string.IsNullOrEmpty((string?)props["owner"]?["objectId"]);
+            if (assigned)
+            {
+                props["owner"] = new JsonObject
+                {
+                    ["objectId"] = owner.Id,
+                    ["userPrincipalName"] = owner.UserPrincipalName,
+                    ["assignedTo"] = owner.DisplayName ?? owner.UserPrincipalName,
+                };
+            }
+
+            return assigned;
+        }, ct).ConfigureAwait(false);
+        return assigned;
+    }
+
+    public Task SetSeverityAsync(string incidentArmId, IncidentSeverity severity, CancellationToken ct) =>
+        UpdateAsync(incidentArmId, props =>
+        {
+            if (string.Equals((string?)props["severity"], severity.ToString(), StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            props["severity"] = severity.ToString();
+            return true;
+        }, ct);
+
     /// <summary>
     /// GET the incident, apply <paramref name="change"/> to a copy of its writable properties, and PUT it back
     /// with the ETag. A concurrent update (412 or 409) is retried with a fresh read. <paramref name="change"/>

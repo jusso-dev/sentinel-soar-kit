@@ -1,0 +1,73 @@
+{
+  "$schema": "../schemas/playbook.schema.json",
+  "id": "mfa-fatigue",
+  "name": "MFA fatigue",
+  "description": "Someone who already has the password is sending sign-in prompts until the user gives in. Signs the user out, counts the refused prompts, and asks to reset the password.",
+  "owner": "SOC team",
+  "trigger": {
+    "titleContains": ["MFA fatigue", "MFA spam", "MFA prompt", "reported suspicious activity", "denied MFA"],
+    "mustHave": ["account"]
+  },
+  "lookups": [
+    {
+      "name": "refused",
+      "source": "sentinel",
+      "query": [
+        "SigninLogs",
+        "| where tolower(UserPrincipalName) in (accounts)",
+        "| where ResultType == \"500121\"",
+        "| summarize Prompts = count(), LastPrompt = max(TimeGenerated)"
+      ],
+      "lookbackHours": 24
+    }
+  ],
+  "steps": [
+    {
+      "do": "revoke-sessions",
+      "because": "Repeated MFA prompts for {{user.name}}"
+    },
+    {
+      "do": "force-password-change",
+      "because": "The attacker must know the password to send prompts ({{lookup.refused.Prompts}} refused in 24 hours)"
+    },
+    {
+      "do": "confirm-compromised",
+      "when": { "fact": "lookup.refused.Prompts", "atLeast": 10 },
+      "ifUnknown": "ask",
+      "approval": "required",
+      "because": "10 or more refused MFA prompts in 24 hours"
+    },
+    {
+      "do": "add-incident-task",
+      "with": {
+        "title": "Call the user",
+        "description": "Ring {{user.name}} on a known number. Ask whether they approved any prompt they didn't start. If they did, treat the account as compromised: check recent sign-ins, inbox rules and registered MFA methods."
+      }
+    }
+  ],
+  "tests": [
+    {
+      "name": "Many refused prompts",
+      "incident": { "title": "Possible MFA fatigue attack", "severity": "Medium", "accounts": ["alice@contoso.com"] },
+      "given": { "lookup.refused.Prompts": 25 },
+      "expect": { "automatic": ["revoke-sessions", "add-incident-task"], "approval": ["force-password-change", "confirm-compromised"] }
+    },
+    {
+      "name": "A couple of prompts isn't proof",
+      "incident": { "title": "User reported suspicious activity", "accounts": ["alice@contoso.com"] },
+      "given": { "lookup.refused.Prompts": 2 },
+      "expect": { "automatic": ["revoke-sessions", "add-incident-task"], "approval": ["force-password-change"] }
+    },
+    {
+      "name": "If the count fails, a person decides",
+      "incident": { "title": "Possible MFA fatigue attack", "accounts": ["alice@contoso.com"] },
+      "given": { "lookup.refused.Prompts": null },
+      "expect": { "automatic": ["revoke-sessions", "add-incident-task"], "approval": ["force-password-change", "confirm-compromised"] }
+    },
+    {
+      "name": "Ignores other sign-in alerts",
+      "incident": "identity-high",
+      "expect": { "runs": false }
+    }
+  ]
+}

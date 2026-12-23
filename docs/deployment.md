@@ -39,6 +39,8 @@ Also by hand (DESIGN.md 18 checklist): the Lighthouse offer (`infra/lighthouse/d
 
 Give each environment a deployment branch rule that allows `main` only (Settings > Environments > Deployment branches and tags; the `dev` environment also needs the `v*.*.*` tag pattern for `release.yml`). `deploy-client.yml` takes `infra/`, `scripts/`, `schemas/` and `tests/fixtures/` from the release tag, but `clients/` and the workflow file itself come from the dispatched ref, so without the rule anyone who can push a branch could deploy their own client config or pipeline changes.
 
+**After the first deployment, you don't have to deploy by hand.** [gitops.md](gitops.md) sets up deployments on merge, automatic updates and playbook publishing.
+
 ## 2. Client folder
 
 `clients/_template/` is the starter template for a client. Copy it:
@@ -82,7 +84,7 @@ CI and the deploy job run the same check, so a config with a leftover placeholde
 
 `deployment` is deploy-time only: `ConvertTo-AppSettings.ps1` leaves it out of the Function app's settings. Like the rest of the file it holds IDs, never secrets.
 
-Also in the folder: `VERSION`, the release this client runs. Check the Bicep side locally with `az bicep build-params --file clients/<client>/params.prod.bicepparam`.
+Also in the folder: `release.json`, the release each environment runs and how it gets updates ([gitops.md](gitops.md#automatic-updates)). Leave its versions empty until the first deployment works. `playbooks` in `soar.config.json` lists the client's JSON playbooks ([playbooks.md](playbooks.md)). Check the Bicep side locally with `az bicep build-params --file clients/<client>/params.prod.bicepparam`.
 
 A release tag made before this change has a schema without `deployment`, so deploy a release that includes it.
 
@@ -102,17 +104,18 @@ The runner registers with `--no-default-labels` and the labels `soar-deploy,<cli
 
 ## 4. Deploy (`deploy-client.yml`)
 
-Manual dispatch with `client`, `environment` and `version`. The job:
+Started by `gitops.yml` when something changes, or by hand with `client`, `environment` and `version` (empty means the one in `release.json`). It stops if the kill switch is on ([runbook.md](runbook.md#kill-switch)). The job:
 
-1. Validates the config, downloads the release assets and checks their SHA256 sums.
+1. Validates the client's config, downloads the release assets and checks their SHA256 sums.
 2. Signs in with GitHub OIDC.
 3. Flattens `soar.config.json` into `Soar__*` app settings (`scripts/ConvertTo-AppSettings.ps1`, which refuses anything that looks like a secret).
 4. **Pass 1:** deploys `main.json` with the compiled bicepparam, `soarAppSettings`, `gitSha` and `deployAutomationRules=false`. `seedWorkflowUrlSecrets` is `true` only when the Logic App has no `approval` workflow yet (a new environment), so a redeploy doesn't reset the real callback URLs to the placeholder. On a brand-new Logic App, pass 1 can fail with `ResourceNotFound` reading the app's system identity; the job retries once after 60 seconds.
 5. Publishes the Function package with the Flex Consumption publish API (`/api/publish?type=zip` on the SCM host) and zip-deploys the Logic App workflows.
 6. **Pass 2:** the same deployment with `deployAutomationRules=true` (and `seedWorkflowUrlSecrets=false`). Sentinel checks that a rule's playbook exists, so rules go on only after the workflows are loaded. The job warns if the `teams` or `office365` connection isn't authorised yet (see below).
 7. Reads the `approval` and `post-card` workflow callback URLs and writes them to Key Vault (`approval-workflow-url`, `post-card-workflow-url`), masked. Then it refreshes the Function app's Key Vault references (`config/configreferences/appsettings/refresh`), restarts the app and fails unless both references report `Resolved`. A restart alone left the reference on the old value in the dev tenant.
-8. Runs `Test-AppRoles.ps1` and fails on drift.
-9. Smoke test: posts a fixture to `/api/incidents/notify` from inside the VNet. It only runs while the client is in `DryRun` or `Off`.
+8. Publishes the client's JSON playbooks (`Publish-Playbooks.ps1`), built by the `soar` tool from the release. On a first deployment this waits up to 5 minutes for the deploy identity's new role on the container.
+9. Runs `Test-AppRoles.ps1` and fails on drift.
+10. Smoke test: posts a fixture to `/api/incidents/notify` from inside the VNet. It only runs while the client is in `DryRun` or `Off`.
 
 `az deployment group create` can't take a `.bicepparam` together with `main.json`, so the job compiles the bicepparam to JSON first (`az bicep build-params`) and adds the overrides after it.
 
@@ -147,6 +150,8 @@ Then authorise the `teams` and `office365` API connections once, in the portal, 
 | enrichmentComment | IdentityRiskyUser.Read.All (not needed if ReadWrite is granted) | Machine.Read.All |
 | severityNotify, breakGlassPage, privilegedRoleOutsidePim, noiseReduction, weeklyReport | none | none |
 
+JSON playbooks add what their own actions and facts need, whatever the quick wins say. `quarantine-file` is the only action with a permission no quick win uses: WindowsDefenderATP `Machine.StopAndQuarantine`. `Get-PermissionMap.ps1 -ConfigPath <file>` lists a client's permissions with the reason for each.
+
 Azure roles (Log Analytics Reader, Sentinel Responder, Monitoring Metrics Publisher, Key Vault Secrets User, storage data roles) are assigned by Bicep.
 
 ## 6. Go live
@@ -155,7 +160,7 @@ DESIGN.md 13.1: at least a week in `DryRun`, then `ApprovalOnly` with a pilot gr
 
 ## Releases (`release.yml`)
 
-Tag `vX.Y.Z` on `main`. The workflow builds and tests, publishes `soar-responder-<v>.zip`, `main.json`, `soar-workflows-<v>.zip`, `release-manifest.json` (with the commit SHA) and `SHA256SUMS` as a GitHub release. If `DEV_ENABLED=true`, it deploys to `dev` first and blocks the release if that fails.
+Tag `vX.Y.Z` on `main`. The workflow builds and tests, publishes `soar-responder-<v>.zip`, `main.json`, `soar-workflows-<v>.zip`, `soar-cli-<v>-linux-x64.zip`, `release-manifest.json` (with the commit SHA) and `SHA256SUMS` as a GitHub release. If `DEV_ENABLED=true`, it deploys to `dev` first and blocks the release if that fails.
 
 ## To verify in the dev tenant
 

@@ -1,0 +1,128 @@
+# GitOps: how changes go live, and how clients stay up to date
+
+What's on `main` is what every client should be running. You change files, someone approves the pull request, and GitHub Actions does the rest.
+
+```text
+ issue form ─┐
+ builder ────┼─► pull request ─► checks + plain-English review ─► merge to main
+ editor ─────┤                                                        │
+ auto-update ┘                                          gitops.yml compares main with what's live
+                                                         │                                │
+                                          only playbooks changed            release or settings changed
+                                                         │                                │
+                                             sync-playbooks.yml                  deploy-client.yml
+                                             live in a minute                 waits for its reviewers
+```
+
+## What you change, and what happens
+
+| You change | Where | What happens after merging |
+|---|---|---|
+| A playbook, or which ones are on | `playbooks/`, `clients/<client>/playbooks/`, `playbooks` in `soar.config.json` | Published to each client that uses it. No deployment, no restart |
+| A client's settings | The rest of `clients/<client>/soar.config.json` | A full deployment for that client |
+| Which release a client runs | `clients/<client>/release.json` | A full deployment for that client |
+
+`gitops.yml` runs on every merge, and every 4 hours to pick up anything that was missed. It doesn't react to events: it compares `main` with the commit of the last successful deployment, which GitHub records for each environment. So it's safe to run at any time, and a run that failed halfway is finished by the next one. It leaves an environment alone while a deployment there is running or waiting for approval, and it doesn't retry a deployment that failed until something changes.
+
+To see the plan without waiting, run **Actions > gitops > Run workflow**. The summary has one line for each environment, with the reason.
+
+## Automatic updates
+
+Each client says how it wants new releases of the kit, in `clients/<client>/release.json`:
+
+```json
+{
+  "$schema": "../../schemas/release.schema.json",
+  "updates": { "automatic": true, "allow": "minor", "waitDays": 3, "merge": "review", "pause": "" },
+  "environments": {
+    "pilot": { "version": "v1.4.0", "since": "2026-12-01" },
+    "prod": { "version": "v1.3.0", "since": "2026-11-20", "follows": "pilot", "soakDays": 7 }
+  }
+}
+```
+
+Every night, `auto-update.yml` opens a pull request for each environment that's ready for a newer release. In this example:
+
+- **pilot** gets the newest `v1.x` release once it's 3 days old.
+- **prod** only gets what pilot is running, after 7 days there and only if pilot's last deployment worked.
+
+| Setting | Meaning |
+|---|---|
+| `automatic` | `false` stops the pull requests. You can still change the version by hand |
+| `allow` | The biggest step: `patch` (fixes), `minor` (new features) or `major` (anything) |
+| `waitDays` | How long a release must have been out |
+| `merge` | `review`: a person merges. `automatic`: it merges once the required checks pass. Either way, the environment's reviewers still approve the deployment |
+| `pause` | Any text stops updates for this client, for example `"change freeze until 10 January"` |
+| `follows`, `soakDays` | Only take a release that has run in that environment for this many days |
+
+**To go back**, set the version to the earlier release (`scripts/Set-ClientRelease.ps1` does it) and merge. Also set `pause`, or the update comes back the next night.
+
+The kit's own dependencies are kept up to date by Dependabot. They reach clients in the next release, which you still make by pushing a `vX.Y.Z` tag.
+
+## Safety
+
+- **Nobody can push past review.** Everything comes from `main`. Protect it: require a pull request, one approval, and the `ci` checks.
+- **Deployments keep their own gate.** Give `<client>-<environment>` required reviewers.
+- **The kill switch wins.** While it's on, deployments to that environment stop with a message, so an automatic update can't switch things back on during an incident. See [runbook.md](runbook.md#kill-switch).
+- **Playbooks are checked by the release that runs them.** Each release carries the `soar` tool. A playbook that needs something newer stops before it's published.
+- **A bad file can't stop the good ones.** The responder keeps the last good playbooks if storage is down or a new file can't be read, refuses a file made for another tenant, and leaves out only the playbook that's broken. An alert says so.
+- **Every change can be traced.** The incident comment names the Git commit its playbook came from.
+
+## Set it up
+
+Nothing here runs until you do this. Until then the new workflows skip themselves, and `deploy-client.yml` works by hand as before.
+
+### Once for the repository
+
+1. **Settings > Actions > General**: allow GitHub Actions to create and approve pull requests.
+2. **Settings > Branches**: protect `main`. Require a pull request and the `ci` checks. Turn on auto-merge if any client uses `"merge": "automatic"`.
+3. **Settings > Secrets and variables > Actions > Variables**: add `GITOPS_ENABLED` = `true`.
+4. Create the label `soar-change` for the issue form.
+
+### Once for each client
+
+1. Deploy a release that supports JSON playbooks, by hand, the usual way ([deployment.md](deployment.md)).
+2. Copy `clients/_template/release.json` into the client's folder and fill in the version each environment runs now, and today's date as `since`.
+3. Create the extra GitHub environments. Each needs the same four variables as the main one (`AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID`, `RESOURCE_GROUP`) and a deployment branch rule of `main` only:
+
+   | Environment | For | Reviewers |
+   |---|---|---|
+   | `<client>-<environment>` | Full deployments | Required, as now |
+   | `<client>-<environment>-playbooks` | Publishing playbooks | Your choice. None means live a minute after merging, because the pull request was the review |
+   | `<client>-<environment>-killswitch` | The kill switch button | None, so it works at 2 am |
+
+4. Add a federated credential for each new environment to the client's `gh-deploy-<client>` app registration, with the subject `repo:<owner>/<repo>:environment:<environment name>`.
+5. The deploy identity gives itself **Storage Blob Data Contributor** on the playbook container during the deployment. If its Role Based Access Control Administrator role has a condition listing the roles it can assign, add that one.
+
+`clients/dev` has no `release.json`, so GitOps leaves it alone.
+
+### Permissions
+
+A playbook can need a Graph or Defender permission the client hasn't granted. The publish stops and says which. A client admin runs `Grant-AppRoles.ps1` through PIM ([deployment.md section 5](deployment.md#5-grant-api-permissions-client-admin-through-pim)), then run the workflow again. To see what a client needs, and why:
+
+```powershell
+./scripts/Get-PermissionMap.ps1 -ConfigPath clients/<client>/soar.config.json | Format-Table
+```
+
+## How it fits together
+
+| File | Does |
+|---|---|
+| `gitops.yml` | Plans, then calls the two below. `scripts/Get-GitOpsPlan.ps1` decides |
+| `deploy-client.yml` | A full deployment. Publishes playbooks too |
+| `sync-playbooks.yml` | Publishes playbooks only. `scripts/Publish-Playbooks.ps1` |
+| `auto-update.yml` | Opens update pull requests. `scripts/Get-UpdatePlan.ps1` decides |
+| `change-request.yml` | Turns a SOAR change issue into a pull request. `scripts/Set-SoarConfig.ps1` makes the change |
+| `review.yml` | Comments on pull requests in plain English. `tools/soar review` |
+| `kill-switch.yml` | The kill switch button. `scripts/Set-KillSwitch.ps1` |
+
+The playbooks a client has switched on are built into one file, `soar-content/playbooks.json`, in that client's own storage account. Only the deploy identity can write that container, apart from the responder's own identity. The responder checks it once a minute and only downloads it when it has changed.
+
+## To verify in a real tenant
+
+Built and tested locally, including on a real Functions host with a storage emulator. These need GitHub and Azure to confirm:
+
+- The deploy identity's upload to the private storage account from the client's runner.
+- `gitops.yml`, `auto-update.yml` and `change-request.yml` running on GitHub.
+- The `playbook-rejected` alert reads the responder's log text from `FunctionAppLogs`.
+- **Run playbook** lists the Logic App Standard workflow `respond-undo` on an incident.

@@ -12,6 +12,8 @@ on:
   push:
     branches: [main]
   workflow_call:
+  # auto-update.yml and change-request.yml start it on the branches they push, which don't start it by themselves.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -35,12 +37,25 @@ jobs:
       # One coverage file per project: with --solution they'd overwrite each other.
       - name: Test with coverage
         run: |
-          for t in Core Clients Responder; do
+          for t in Core Clients Responder Cli; do
             dotnet test --project tests/Soar.$t.Tests --no-build -c Release \
               --coverage --coverage-output-format cobertura --coverage-output $t.cobertura.xml
           done
           # The phishing starter sample (samples/phishing-starter) is built by the solution; test it too.
           dotnet test --project samples/phishing-starter/tests --no-build -c Release
+
+      # The same reader and planner the responder uses. Mistakes show up on the file in the pull request.
+      - name: Check playbooks
+        run: |
+          dotnet tools/soar/bin/Release/net10.0/soar.dll check
+          dotnet tools/soar/bin/Release/net10.0/soar.dll catalog --check
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+
+      - name: Test the playbook builder page
+        run: node --test studio/logic.test.js
 
       - name: Upload coverage
         if: always()

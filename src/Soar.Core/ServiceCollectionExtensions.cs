@@ -14,6 +14,7 @@ using Soar.Core.Approvals;
 using Soar.Core.Audit;
 using Soar.Core.Decisions;
 using Soar.Core.Guards;
+using Soar.Core.Playbooks;
 using Soar.Core.Security;
 using Soar.Core.Workflow;
 
@@ -23,7 +24,8 @@ public static class ServiceCollectionExtensions
 {
     /// <summary>
     /// Registers guards, actions, the decision engine and workflow services. The caller registers the
-    /// API clients (<c>Soar.Clients</c>), <see cref="State.IIdempotencyStore"/> and <see cref="IAuditSink"/>.
+    /// API clients (<c>Soar.Clients</c>), <see cref="State.IIdempotencyStore"/>, <see cref="State.IActionHistory"/>,
+    /// <see cref="State.IRunLimiter"/>, <see cref="IPlaybookSource"/> and <see cref="IAuditSink"/>.
     /// Everything here is transient because it depends on typed HTTP clients, which must not be captured
     /// by singletons. The objects are cheap to build.
     /// </summary>
@@ -51,6 +53,13 @@ public static class ServiceCollectionExtensions
         services.AddTransient<IResponseAction, CloseIncidentAction>();
         services.AddTransient<IResponseAction, NotifyTeamsAction>();
 
+        services.AddTransient<IResponseAction, RestrictAppExecutionAction>();
+        services.AddTransient<IResponseAction, QuarantineFileAction>();
+        services.AddTransient<IResponseAction, AddIncidentTaskAction>();
+        services.AddTransient<IResponseAction, TagIncidentAction>();
+        services.AddTransient<IResponseAction, AssignIncidentAction>();
+        services.AddTransient<IResponseAction, SetIncidentSeverityAction>();
+
         services.AddTransient<IEnrichmentSource, ProtectedAccountSource>();
         services.AddTransient<IEnrichmentSource, ThreatIntelEnrichmentSource>();
         services.AddTransient<IEnrichmentSource, UserEnrichmentSource>();
@@ -64,6 +73,10 @@ public static class ServiceCollectionExtensions
         services.AddTransient<WeeklyReportService>();
         services.AddTransient<IActionCatalog, ActionCatalog>();
 
+        services.AddTransient<PlaybookPlanner>();
+        services.AddTransient<PlaybookLookupRunner>();
+        services.AddTransient<JsonPlaybookService>();
+        services.AddTransient<UndoPlanner>();
         services.AddTransient<DecisionEngine>();
         services.AddTransient<ApprovalValidator>();
         services.AddTransient<CallerAuthorizer>();

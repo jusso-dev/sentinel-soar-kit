@@ -381,6 +381,8 @@ var infraSettings = {
   Soar__Clients__AuditEndpoint: audit.outputs.dceEndpoint
   Soar__Clients__AuditRuleId: audit.outputs.dcrImmutableId
   Soar__Clients__StateTableEndpoint: storage.outputs.funcTableEndpoint
+  // Written by GitOps (sync-playbooks.yml), read by the responder every minute. No file yet means no JSON playbooks.
+  Soar__Clients__PlaybookBundleUrl: '${storage.outputs.contentContainerUrl}/playbooks.json'
   // Managed identity tokens carry the identity's client (application) ID in appid (v1) or azp (v2); the object
   // ID never appears there. CallerAuthorizer reads azp, then appid.
   Soar__Callers__AllowedAppIds__0: logicApp.outputs.clientId
@@ -502,6 +504,7 @@ module rbac 'modules/rbac.bicep' = {
     responderPrincipalId: identity.outputs.principalId
     logicAppPrincipalId: logicApp.outputs.principalId
     funcStorageName: storage.outputs.funcName
+    contentContainerName: storage.outputs.contentContainerName
     keyVaultName: keyVault.outputs.name
     appInsightsName: monitoring.outputs.appInsightsName
     deployPrincipalObjectId: deployPrincipalObjectId
@@ -551,6 +554,7 @@ module automationRules 'modules/sentinelAutomationRules.bicep' = if (deployAutom
     breakGlassRuleId: analyticsRules.outputs.breakGlassRuleId
     privilegedRoleRuleId: analyticsRules.outputs.privilegedRoleRuleId
     oauthConsentRuleId: analyticsRules.outputs.oauthConsentRuleId
+    auditRuleIds: analyticsRules.outputs.auditRuleIds
   }
 }
 
@@ -568,6 +572,16 @@ module alerts 'modules/monitoringAlerts.bicep' = {
     appInsightsId: monitoring.outputs.appInsightsId
     sentinelWorkspaceResourceId: sentinelWorkspaceResourceId
     alertEmailAddresses: alertEmailAddresses
+    tags: allTags
+  }
+}
+
+module workbook 'modules/workbook.bicep' = {
+  name: 'soar-workbook'
+  params: {
+    location: location
+    displayName: 'SOAR operations: ${clientName}${envSuffix}'
+    sentinelWorkspaceResourceId: sentinelWorkspaceResourceId
     tags: allTags
   }
 }
@@ -647,6 +661,13 @@ output auditDcrImmutableId string = audit.outputs.dcrImmutableId
 output auditDceEndpoint string = audit.outputs.dceEndpoint
 
 // Extra outputs.
+@description('Storage account and container for the JSON playbook bundle (read by sync-playbooks.yml).')
+output contentStorageAccountName string = storage.outputs.funcName
+output contentContainerName string = storage.outputs.contentContainerName
+
+@description('The SOAR operations workbook.')
+output workbookId string = workbook.outputs.id
+
 @description('Logic App system-assigned identity client ID (the appid in its tokens).')
 output logicAppClientId string = logicApp.outputs.clientId
 

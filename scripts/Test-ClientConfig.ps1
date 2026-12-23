@@ -9,6 +9,7 @@
       - a template value left in a client config: the all-zero GUID, the word REPLACE, or a contoso or
         example.com address. Each one is listed by its JSON path, so a new client sees everything left to fill
         in at once. clients/_template is exempt (it is the placeholder file).
+    Also checks clients/*/release.json against schemas/release.schema.json.
 .PARAMETER Root
     Repo root. Defaults to the parent of this script's folder.
 .PARAMETER Client
@@ -104,6 +105,33 @@ foreach ($file in $files) {
         Write-Host "FAIL  $($file.FullName)"
         $problems | ForEach-Object { Write-Host "      $_" }
     }
+}
+
+# Which release each client runs (docs/gitops.md). Optional: a client without the file is deployed by hand.
+$releaseSchema = Join-Path $Root 'schemas/release.schema.json'
+foreach ($file in @(Get-ChildItem -Path $searchRoot -Filter 'release.json' -Recurse)) {
+    $errors = $null
+    $json = Get-Content -Path $file.FullName -Raw
+    $problems = @()
+    if (-not (Test-Json -Json $json -SchemaFile $releaseSchema -ErrorVariable errors -ErrorAction SilentlyContinue)) {
+        $problems += @($errors | ForEach-Object { "$_" })
+    }
+    else {
+        $environments = ($json | ConvertFrom-Json -AsHashtable).environments
+        foreach ($name in $environments.Keys) {
+            $follows = $environments[$name]['follows']
+            if ($follows -and ($follows -eq $name -or -not $environments.Contains($follows))) {
+                $problems += "$name follows '$follows', which isn't another environment in this file"
+            }
+            if ($environments[$name].version -and -not (Test-Path -LiteralPath (Join-Path $file.Directory.FullName "params.$name.bicepparam"))) {
+                $problems += "$name has a version but there's no params.$name.bicepparam"
+            }
+        }
+    }
+    if ($problems.Count -eq 0) { Write-Host "ok    $($file.FullName)"; continue }
+    $failed++
+    Write-Host "FAIL  $($file.FullName)"
+    $problems | ForEach-Object { Write-Host "      $_" }
 }
 
 if ($files.Count -eq 0) {

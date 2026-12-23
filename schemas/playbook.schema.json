@@ -1,0 +1,1431 @@
+{
+  "type": "object",
+  "description": "A SOAR playbook. Guide: docs/playbooks.md",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "maxLength": 50,
+      "description": "Lower-case words joined with hyphens. Must match the file name."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Short name people will see in Teams and on incidents.",
+      "maxLength": 100
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What it does and why, in a sentence or two.",
+      "maxLength": 1000
+    },
+    "owner": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The person or team to ask about it.",
+      "maxLength": 200
+    },
+    "trigger": {
+      "type": "object",
+      "description": "Which incidents it runs for. Every field you fill in must match; within a field, any one value is enough.",
+      "additionalProperties": false,
+      "properties": {
+        "everyIncident": {
+          "type": "boolean",
+          "description": "Run on every new incident. Use instead of the other fields."
+        },
+        "titleContains": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 3
+          },
+          "description": "Words or phrases in the incident's title. Capitals don't matter."
+        },
+        "severity": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "Informational",
+              "Low",
+              "Medium",
+              "High"
+            ],
+            "description": "Severity"
+          },
+          "description": "Incident severity."
+        },
+        "products": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "anyOf": [
+              {
+                "enum": [
+                  "Microsoft Defender for Endpoint",
+                  "Microsoft Defender for Office 365",
+                  "Microsoft Defender for Cloud Apps",
+                  "Microsoft Defender for Identity",
+                  "Microsoft Entra ID Protection",
+                  "App Governance",
+                  "Microsoft Defender for Cloud",
+                  "Microsoft Sentinel",
+                  "Microsoft Defender XDR",
+                  "Microsoft Purview Data Loss Prevention"
+                ],
+                "description": "Product"
+              },
+              {
+                "type": "string",
+                "minLength": 1
+              }
+            ]
+          },
+          "description": "Microsoft product that raised the alert."
+        },
+        "tactics": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "Reconnaissance",
+              "ResourceDevelopment",
+              "InitialAccess",
+              "Execution",
+              "Persistence",
+              "PrivilegeEscalation",
+              "DefenseEvasion",
+              "CredentialAccess",
+              "Discovery",
+              "LateralMovement",
+              "Collection",
+              "Exfiltration",
+              "CommandAndControl",
+              "Impact",
+              "PreAttack",
+              "ImpairProcessControl",
+              "InhibitResponseFunction"
+            ],
+            "description": "MITRE ATT&CK tactic"
+          },
+          "description": "MITRE ATT&CK tactics on the incident."
+        },
+        "mustHave": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "account",
+              "device",
+              "ip",
+              "domain",
+              "url",
+              "file",
+              "email",
+              "app"
+            ],
+            "description": "Entity"
+          },
+          "description": "Things the incident must have on it. It needs all of these."
+        },
+        "tagged": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Tag"
+          },
+          "description": "The incident has one of these tags."
+        },
+        "notTagged": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Tag"
+          },
+          "description": "The incident has none of these tags."
+        }
+      }
+    },
+    "lookups": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "description": "A read-only KQL query.",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][A-Za-z0-9]{0,29}$",
+            "description": "Use it in steps as lookup.<name>.rows or lookup.<name>.<Column>."
+          },
+          "source": {
+            "enum": [
+              "defender",
+              "sentinel"
+            ],
+            "description": "defender is Advanced Hunting. sentinel is the client's Log Analytics workspace."
+          },
+          "query": {
+            "description": "KQL, as one string or a list of lines. Filled in from the incident: accounts, accountIds, devices, deviceNames, ips, domains, urls, files, senders, messageIds.",
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "lookbackHours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 720,
+            "default": 24,
+            "description": "How far back to look."
+          },
+          "show": {
+            "type": "boolean",
+            "default": true,
+            "description": "Show the first rows in the incident comment."
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "query"
+        ]
+      },
+      "description": "Optional KQL queries to run first. Steps can use the results."
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "$ref": "#/definitions/step"
+      },
+      "description": "What to do, in order."
+    },
+    "limits": {
+      "type": "object",
+      "description": "Safety limits.",
+      "additionalProperties": false,
+      "properties": {
+        "maxRunsPerHour": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 25,
+          "description": "After this many runs in an hour, everything needs approval."
+        },
+        "approvalMinutes": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 1440,
+          "description": "How long approvers have. Leave out to use the client's setting."
+        }
+      }
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "description": "An example incident and what should happen.",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What this checks.",
+            "maxLength": 150
+          },
+          "incident": {
+            "description": "The incident, or the name of a sample in tests/fixtures/incidents.",
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "object",
+                "description": "A made-up incident.",
+                "additionalProperties": false,
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Incident title."
+                  },
+                  "severity": {
+                    "enum": [
+                      "Informational",
+                      "Low",
+                      "Medium",
+                      "High"
+                    ],
+                    "description": "Default Medium."
+                  },
+                  "products": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Products that raised it."
+                  },
+                  "tactics": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "MITRE tactics."
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Tags on it."
+                  },
+                  "accounts": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Sign-in names, for example alice@contoso.com."
+                  },
+                  "devices": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Device names."
+                  },
+                  "ips": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "IP addresses."
+                  },
+                  "domains": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Domains."
+                  },
+                  "urls": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "URLs."
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "SHA-1 or SHA-256 hashes."
+                  },
+                  "emails": {
+                    "type": "array",
+                    "description": "Reported emails.",
+                    "items": {
+                      "type": "object",
+                      "description": "An email.",
+                      "additionalProperties": false,
+                      "properties": {
+                        "from": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Sender."
+                        },
+                        "to": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Recipient."
+                        },
+                        "subject": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Subject."
+                        },
+                        "verdict": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Defender's verdict, for example Phish."
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "title"
+                ]
+              }
+            ]
+          },
+          "given": {
+            "type": "object",
+            "description": "Facts to pretend, for example { \"user.riskLevel\": \"high\" }. null means \"couldn't be looked up\". Anything not listed is unknown.",
+            "propertyNames": {
+              "$ref": "#/definitions/fact"
+            }
+          },
+          "expect": {
+            "type": "object",
+            "description": "What should happen.",
+            "additionalProperties": false,
+            "properties": {
+              "runs": {
+                "type": "boolean",
+                "default": true,
+                "description": "The trigger matches."
+              },
+              "automatic": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "revoke-sessions",
+                    "disable-user",
+                    "confirm-compromised",
+                    "force-password-change",
+                    "delete-inbox-rule",
+                    "revoke-oauth-grant",
+                    "isolate-device",
+                    "restrict-app-execution",
+                    "run-av-scan",
+                    "collect-package",
+                    "quarantine-file",
+                    "block-indicator",
+                    "soft-delete-email",
+                    "notify-teams",
+                    "add-incident-task",
+                    "tag-incident",
+                    "assign-incident",
+                    "set-incident-severity",
+                    "close-incident"
+                  ],
+                  "description": "Action"
+                },
+                "description": "Actions it does on its own, including Teams cards."
+              },
+              "approval": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "revoke-sessions",
+                    "disable-user",
+                    "confirm-compromised",
+                    "force-password-change",
+                    "delete-inbox-rule",
+                    "revoke-oauth-grant",
+                    "isolate-device",
+                    "restrict-app-execution",
+                    "run-av-scan",
+                    "collect-package",
+                    "quarantine-file",
+                    "block-indicator",
+                    "soft-delete-email",
+                    "notify-teams",
+                    "add-incident-task",
+                    "tag-incident",
+                    "assign-incident",
+                    "set-incident-severity",
+                    "close-incident"
+                  ],
+                  "description": "Action"
+                },
+                "description": "Actions it asks for."
+              }
+            }
+          }
+        },
+        "required": [
+          "name",
+          "incident",
+          "expect"
+        ]
+      },
+      "description": "Examples of incidents and what should happen. CI runs them on every change."
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "description",
+    "owner",
+    "trigger",
+    "steps"
+  ],
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/jusso-dev/sentinel-soar-kit/schemas/playbook.schema.json",
+  "title": "Sentinel SOAR kit: playbook",
+  "definitions": {
+    "fact": {
+      "anyOf": [
+        {
+          "enum": [
+            "incident.title",
+            "incident.severity",
+            "incident.products",
+            "incident.tags",
+            "incident.tactics",
+            "incident.number",
+            "incident.accountCount",
+            "incident.deviceCount",
+            "incident.relatedCount",
+            "incident.repeatCount",
+            "incident.threatIntelMatch",
+            "incident.involvesProtectedIdentity",
+            "incident.usersWhoClickedCount",
+            "time.businessHours",
+            "user.name",
+            "user.riskLevel",
+            "user.department",
+            "user.jobTitle",
+            "user.enabled",
+            "user.isAdmin",
+            "user.roles",
+            "signIns.count",
+            "signIns.failures",
+            "signIns.countryCount",
+            "signIns.countries",
+            "device.name",
+            "device.riskScore",
+            "device.exposure",
+            "device.os",
+            "device.health",
+            "device.group",
+            "device.tags",
+            "indicator.type",
+            "indicator.value",
+            "indicator.threatIntelMatch",
+            "email.sender",
+            "email.senderDomain",
+            "email.subject",
+            "email.threats",
+            "email.isMalicious"
+          ],
+          "enumDescriptions": [
+            "The incident's title.",
+            "The incident's severity.",
+            "Microsoft products that raised the alerts.",
+            "Tags on the incident when it arrived.",
+            "MITRE ATT&CK tactics on the incident.",
+            "The incident number shown in Sentinel.",
+            "How many accounts are on the incident.",
+            "How many devices are on the incident.",
+            "Other recent incidents that share a user, device, indicator or title.",
+            "Other recent incidents with the same title.",
+            "Any indicator or email sender on the incident is in the client's threat intelligence.",
+            "Any account on the incident is protected (break-glass, admin or in the protected group).",
+            "How many people reached a link in the emails on this incident.",
+            "It's inside the client's business hours (soar.config.json, businessHours).",
+            "The user's sign-in name.",
+            "Entra ID Protection's risk level for the user. Needs Entra ID P2.",
+            "The user's department in Entra ID.",
+            "The user's job title in Entra ID.",
+            "The account is enabled.",
+            "The user holds any Entra directory role.",
+            "Entra directory roles the user holds, active or eligible.",
+            "Sign-ins in the last 7 days.",
+            "Failed sign-ins in the last 7 days.",
+            "How many countries the user signed in from in the last 7 days.",
+            "Countries the user signed in from in the last 7 days (two-letter codes).",
+            "The device's name.",
+            "Defender for Endpoint's risk score for the device.",
+            "Defender's exposure level for the device.",
+            "Operating system, as Defender names it.",
+            "Sensor health, for example Active or Inactive.",
+            "Defender device group.",
+            "Defender device tags.",
+            "What the indicator is: ip, domain, url or file.",
+            "The IP address, domain, URL or file hash.",
+            "The indicator is in the client's threat intelligence.",
+            "The sender's address.",
+            "The part of the sender's address after the @.",
+            "The email's subject.",
+            "Defender's verdicts on the email, for example Phish or Malware.",
+            "Defender says the email is phishing or malware."
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^lookup\\.[a-z][A-Za-z0-9]{0,29}\\.[A-Za-z_][A-Za-z0-9_]*$"
+        }
+      ],
+      "description": "What to check, for example user.riskLevel."
+    },
+    "value": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ]
+    },
+    "valueOrList": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/value"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/value"
+          }
+        }
+      ]
+    },
+    "condition": {
+      "type": "object",
+      "description": "One check. Use fact with one comparison, or group checks with anyOf, allOf or not.",
+      "additionalProperties": false,
+      "properties": {
+        "fact": {
+          "$ref": "#/definitions/fact"
+        },
+        "is": {
+          "$ref": "#/definitions/valueOrList"
+        },
+        "isNot": {
+          "$ref": "#/definitions/valueOrList"
+        },
+        "contains": {
+          "$ref": "#/definitions/valueOrList"
+        },
+        "doesNotContain": {
+          "$ref": "#/definitions/valueOrList"
+        },
+        "atLeast": {
+          "$ref": "#/definitions/value"
+        },
+        "atMost": {
+          "$ref": "#/definitions/value"
+        },
+        "anyOf": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/condition"
+          },
+          "description": "At least one of these is true."
+        },
+        "allOf": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/condition"
+          },
+          "description": "All of these are true."
+        },
+        "not": {
+          "$ref": "#/definitions/conditions"
+        }
+      }
+    },
+    "conditions": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/condition"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/condition"
+          }
+        }
+      ]
+    },
+    "step": {
+      "type": "object",
+      "description": "One thing to do.",
+      "additionalProperties": false,
+      "properties": {
+        "do": {
+          "enum": [
+            "revoke-sessions",
+            "disable-user",
+            "confirm-compromised",
+            "force-password-change",
+            "delete-inbox-rule",
+            "revoke-oauth-grant",
+            "isolate-device",
+            "restrict-app-execution",
+            "run-av-scan",
+            "collect-package",
+            "quarantine-file",
+            "block-indicator",
+            "soft-delete-email",
+            "notify-teams",
+            "add-incident-task",
+            "tag-incident",
+            "assign-incident",
+            "set-incident-severity",
+            "close-incident"
+          ],
+          "enumDescriptions": [
+            "Sign the user out everywhere. Revokes the user's sign-in sessions. They sign in again; nothing is lost.",
+            "Disable the account. Blocks sign-in until someone enables the account again. Always needs approval.",
+            "Mark the user as compromised. Sets the user to high risk in Entra ID Protection, so risk-based Conditional Access applies. Needs Entra ID P2.",
+            "Force a password change. The user must set a new password at next sign-in. Always needs approval.",
+            "Delete suspicious inbox rules. Deletes inbox rules that forward mail outside or hide replies. The rule's definition is kept in the audit row. Always needs approval.",
+            "Revoke risky app consents. Removes a user's consent to an app that can read mail or files. Always needs approval.",
+            "Isolate the device. Cuts the device off the network, except from Defender. Always needs approval.",
+            "Restrict app execution. Only Microsoft-signed files can run. Softer than isolation: the device keeps its network. Always needs approval.",
+            "Run an antivirus scan. Microsoft Defender Antivirus quick scan.",
+            "Collect evidence. Defender gathers an investigation package to download from the device page. Changes nothing on the device.",
+            "Stop and quarantine the file. Stops the file running on the device and quarantines it. Needs the file's SHA-1 on the incident. Always needs approval.",
+            "Block the indicator. Adds a Block indicator in Defender with an expiry. Runs on its own only for a URL or file hash that matches threat intelligence; anything else asks first.",
+            "Remove the email from mailboxes. Moves the email out of every mailbox it reached. Recoverable. Runs on its own only when Defender says it's malicious; anything else asks first.",
+            "Post to Teams. Posts a card to the SOC channel, and optionally emails people. Changes nothing, so it runs in DryRun too.",
+            "Add a task for the analyst. Puts a step on the incident's task list, so whoever picks it up knows what to do.",
+            "Tag the incident. Adds tags to the incident.",
+            "Assign the incident. Gives the incident an owner, only if it doesn't have one.",
+            "Change the severity. Raises or lowers the incident's severity.",
+            "Close the incident. Closes the incident with a classification. Never runs when a protected identity is involved."
+          ],
+          "description": "The action."
+        },
+        "to": {
+          "enum": [
+            "accounts",
+            "usersWhoClicked",
+            "suspiciousInboxRules",
+            "riskyAppConsents",
+            "devices",
+            "filesOnDevices",
+            "indicators",
+            "emails",
+            "incident"
+          ],
+          "description": "What to act on. Leave out for the usual target."
+        },
+        "when": {
+          "$ref": "#/definitions/conditions"
+        },
+        "approval": {
+          "enum": [
+            "automatic",
+            "required"
+          ],
+          "description": "automatic: just do it. required: ask in Teams first. Disruptive actions always ask."
+        },
+        "ifUnknown": {
+          "enum": [
+            "skip",
+            "ask"
+          ],
+          "description": "What to do when the \"when\" can't be checked, for example a lookup failed. skip is the default."
+        },
+        "because": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The reason approvers and the audit log see. Can use {{facts}}.",
+          "maxLength": 500
+        },
+        "with": {
+          "type": "object",
+          "description": "Settings for the action."
+        }
+      },
+      "required": [
+        "do"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "revoke-sessions"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "accounts",
+                  "usersWhoClicked"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for revoke-sessions.",
+                "additionalProperties": false,
+                "properties": {}
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "disable-user"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "accounts",
+                  "usersWhoClicked"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for disable-user.",
+                "additionalProperties": false,
+                "properties": {}
+              },
+              "approval": {
+                "enum": [
+                  "required"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "confirm-compromised"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "accounts",
+                  "usersWhoClicked"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for confirm-compromised.",
+                "additionalProperties": false,
+                "properties": {}
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "force-password-change"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "accounts",
+                  "usersWhoClicked"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for force-password-change.",
+                "additionalProperties": false,
+                "properties": {}
+              },
+              "approval": {
+                "enum": [
+                  "required"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "delete-inbox-rule"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "suspiciousInboxRules"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for delete-inbox-rule.",
+                "additionalProperties": false,
+                "properties": {}
+              },
+              "approval": {
+                "enum": [
+                  "required"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "revoke-oauth-grant"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "riskyAppConsents"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for revoke-oauth-grant.",
+                "additionalProperties": false,
+                "properties": {}
+              },
+              "approval": {
+                "enum": [
+                  "required"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "isolate-device"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "devices"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for isolate-device.",
+                "additionalProperties": false,
+                "properties": {
+                  "isolationType": {
+                    "enum": [
+                      "Full",
+                      "Selective"
+                    ],
+                    "description": "Full (default), or Selective to keep Outlook and Teams working."
+                  }
+                }
+              },
+              "approval": {
+                "enum": [
+                  "required"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "restrict-app-execution"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "devices"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for restrict-app-execution.",
+                "additionalProperties": false,
+                "properties": {}
+              },
+              "approval": {
+                "enum": [
+                  "required"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "run-av-scan"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "devices"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for run-av-scan.",
+                "additionalProperties": false,
+                "properties": {}
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "collect-package"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "devices"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for collect-package.",
+                "additionalProperties": false,
+                "properties": {}
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "quarantine-file"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "filesOnDevices"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for quarantine-file.",
+                "additionalProperties": false,
+                "properties": {}
+              },
+              "approval": {
+                "enum": [
+                  "required"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "block-indicator"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "indicators"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for block-indicator.",
+                "additionalProperties": false,
+                "properties": {}
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "soft-delete-email"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "emails"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for soft-delete-email.",
+                "additionalProperties": false,
+                "properties": {}
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "notify-teams"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "incident"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for notify-teams.",
+                "additionalProperties": false,
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "What to say. Can use {{facts}}."
+                  },
+                  "priority": {
+                    "type": "boolean",
+                    "description": "Post to the priority channel."
+                  },
+                  "emailTo": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Also email these addresses."
+                  }
+                },
+                "required": [
+                  "message"
+                ]
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "add-incident-task"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "incident"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for add-incident-task.",
+                "additionalProperties": false,
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Short name for the task. Can use {{facts}}."
+                  },
+                  "description": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "What to do, in full sentences. Can use {{facts}}."
+                  }
+                },
+                "required": [
+                  "title"
+                ]
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "tag-incident"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "incident"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for tag-incident.",
+                "additionalProperties": false,
+                "properties": {
+                  "tags": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^(?![sS][oO][aA][rR]-)[^,]{1,100}$"
+                    },
+                    "description": "Tags to add. They can't start with soar-."
+                  }
+                },
+                "required": [
+                  "tags"
+                ]
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "assign-incident"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "incident"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for assign-incident.",
+                "additionalProperties": false,
+                "properties": {
+                  "owner": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Sign-in name or object ID of the owner."
+                  }
+                },
+                "required": [
+                  "owner"
+                ]
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "set-incident-severity"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "incident"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for set-incident-severity.",
+                "additionalProperties": false,
+                "properties": {
+                  "severity": {
+                    "enum": [
+                      "Informational",
+                      "Low",
+                      "Medium",
+                      "High"
+                    ],
+                    "description": "The new severity."
+                  }
+                },
+                "required": [
+                  "severity"
+                ]
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "close-incident"
+              }
+            },
+            "required": [
+              "do"
+            ]
+          },
+          "then": {
+            "properties": {
+              "to": {
+                "enum": [
+                  "incident"
+                ]
+              },
+              "with": {
+                "type": "object",
+                "description": "Settings for close-incident.",
+                "additionalProperties": false,
+                "properties": {
+                  "classification": {
+                    "enum": [
+                      "BenignPositive",
+                      "FalsePositive"
+                    ],
+                    "description": "Why it's being closed."
+                  },
+                  "comment": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The closing comment. Can use {{facts}}."
+                  }
+                },
+                "required": [
+                  "classification",
+                  "comment"
+                ]
+              }
+            },
+            "required": [
+              "with"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

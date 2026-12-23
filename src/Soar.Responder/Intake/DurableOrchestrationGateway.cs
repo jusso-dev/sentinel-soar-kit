@@ -7,10 +7,10 @@ namespace Soar.Responder.Intake;
 
 public sealed class DurableOrchestrationGateway(DurableTaskClient client) : IOrchestrationGateway
 {
-    public async Task<bool> StartIfNewAsync(string instanceId, WorkflowInput input, CancellationToken ct)
+    public async Task<bool> StartIfNewAsync(string instanceId, WorkflowInput input, CancellationToken ct, bool again = false)
     {
         var existing = await client.GetInstanceAsync(instanceId, ct).ConfigureAwait(false);
-        if (existing is not null && !CanRestart(existing.RuntimeStatus))
+        if (existing is not null && !CanRestart(existing.RuntimeStatus) && !(again && existing.RuntimeStatus == OrchestrationRuntimeStatus.Completed))
         {
             return false;
         }
@@ -31,7 +31,8 @@ public sealed class DurableOrchestrationGateway(DurableTaskClient client) : IOrc
     /// <summary>
     /// A failed or terminated run can be started again (same instance ID) by a re-trigger, so one transient
     /// failure doesn't block the incident for good. Idempotency keys stop finished actions running twice.
-    /// Completed runs stay done: re-running them would only repeat the comment.
+    /// Completed runs stay done: re-running them would only repeat the comment. The undo playbook is the exception,
+    /// because an analyst starts it by hand and may need it again.
     /// </summary>
     internal static bool CanRestart(OrchestrationRuntimeStatus status) =>
         status is OrchestrationRuntimeStatus.Failed or OrchestrationRuntimeStatus.Terminated;

@@ -92,6 +92,7 @@ public static class SentinelIncidentParser
             Severity = ParseSeverity(GetString(props, "severity")),
             ProductNames = GetStringArray(props, "additionalData", "alertProductNames"),
             Labels = GetLabels(props),
+            Tactics = GetStringArray(props, "additionalData", "tactics"),
             Accounts = DistinctBy(accounts, a => (a.ObjectId ?? a.Upn)!.ToUpperInvariant()),
             Hosts = DistinctBy(hosts, h => (h.MachineId ?? h.HostName ?? "").ToUpperInvariant()),
             Indicators = DistinctBy(indicators, i => $"{i.Type}|{i.Value.ToUpperInvariant()}"),

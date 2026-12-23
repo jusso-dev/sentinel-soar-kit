@@ -29,12 +29,21 @@ public sealed record IncidentEnrichment
     /// </summary>
     public IReadOnlyList<string> ProtectedAccounts { get; init; } = [];
 
+    /// <summary>Results of a JSON playbook's own KQL lookups (docs/playbooks.md).</summary>
+    public IReadOnlyList<LookupResult> Lookups { get; init; } = [];
+
     /// <summary>Which sources ran, for the comment.</summary>
     public IReadOnlyList<string> Sources { get; init; } = [];
 
     /// <summary>Soft failures and caveats, for example "Sign-ins unavailable: HttpRequestException".</summary>
     public IReadOnlyList<string> Notes { get; init; } = [];
 }
+
+/// <summary>
+/// One playbook lookup: how many rows came back, the first row's columns (what <c>lookup.name.Column</c> facts
+/// read), and a few rows as text for the incident comment.
+/// </summary>
+public sealed record LookupResult(string Name, int Rows, IReadOnlyDictionary<string, string> First, IReadOnlyList<string> Samples);
 
 public sealed record UserEnrichment(
     string TargetId,

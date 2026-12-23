@@ -18,7 +18,9 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
     public int Order => 50;
 
     public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
-        playbook == PlaybookTypes.RespondEmail && config.IsQuickWinEnabled(QuickWins.Phishing) && incident.MailMessages.Count > 0;
+        playbook == PlaybookTypes.RespondEmail && config.IsQuickWinEnabled(QuickWins.Phishing) && CanRun(incident, config);
+
+    public bool CanRun(IncidentContext incident, SoarOptions config) => incident.MailMessages.Count > 0;
 
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
@@ -117,7 +119,9 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
     public int Order => 60;
 
     public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
-        playbook == PlaybookTypes.RespondInboxRule && config.IsQuickWinEnabled(QuickWins.InboxRules) && incident.Accounts.Count > 0;
+        playbook == PlaybookTypes.RespondInboxRule && config.IsQuickWinEnabled(QuickWins.InboxRules) && CanRun(incident, config);
+
+    public bool CanRun(IncidentContext incident, SoarOptions config) => incident.Accounts.Count > 0;
 
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
@@ -225,7 +229,9 @@ public sealed class OAuthGrantEnrichmentSource(IOAuthGrantClient grants, IUserDi
     public int Order => 70;
 
     public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
-        playbook == PlaybookTypes.RespondOAuthConsent && config.IsQuickWinEnabled(QuickWins.RiskyOAuthConsent) && incident.Applications.Count > 0;
+        playbook == PlaybookTypes.RespondOAuthConsent && config.IsQuickWinEnabled(QuickWins.RiskyOAuthConsent) && CanRun(incident, config);
+
+    public bool CanRun(IncidentContext incident, SoarOptions config) => incident.Applications.Count > 0;
 
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
@@ -297,7 +303,9 @@ public sealed class ProtectedAccountSource(ProtectedIdentityGuard guard, IOption
     public int Order => 1;
 
     public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
-        playbook == PlaybookTypes.Notify && config.IsQuickWinEnabled(QuickWins.NoiseReduction) && incident.Accounts.Count > 0;
+        playbook == PlaybookTypes.Notify && config.IsQuickWinEnabled(QuickWins.NoiseReduction) && CanRun(incident, config);
+
+    public bool CanRun(IncidentContext incident, SoarOptions config) => incident.Accounts.Count > 0;
 
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {

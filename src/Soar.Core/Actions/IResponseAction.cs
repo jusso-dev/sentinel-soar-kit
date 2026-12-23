@@ -12,6 +12,9 @@ public interface IResponseAction
 
     TargetKind TargetKind { get; }
 
+    /// <summary>True when <see cref="RollbackAsync"/> can really undo the action, so it's offered by the undo playbook.</summary>
+    bool CanUndo { get; }
+
     /// <summary>The mode for this specific request. Most actions return <see cref="DefaultMode"/>.</summary>
     ActionMode ModeFor(ActionRequest request);
 
@@ -20,7 +23,8 @@ public interface IResponseAction
     /// <summary>Runs the full pipeline: switches, idempotency, guards, approval, DryRun, API call, audit.</summary>
     Task<ActionResult> ExecuteAsync(ActionRequest request, CancellationToken ct);
 
-    Task<ActionResult> RollbackAsync(ActionRecord record, CancellationToken ct);
+    /// <summary>Undoes the action. The caller has already checked <paramref name="approvedBy"/>; it's recorded in the audit row.</summary>
+    Task<ActionResult> RollbackAsync(ActionRecord record, CancellationToken ct, string? approvedBy = null);
 }
 
 /// <summary>Finds actions by name.</summary>

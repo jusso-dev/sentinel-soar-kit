@@ -33,6 +33,7 @@ public sealed class DisableUserAction(ActionServices services, ProtectedIdentity
     : UserActionBase(services, guard)
 {
     public override string Name => ActionNames.DisableUser;
+    public override bool CanUndo => true;
     public override ActionMode DefaultMode => ActionMode.RequiresApproval;
 
     protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
@@ -59,6 +60,7 @@ public sealed class ConfirmCompromisedAction(
     IUserDirectory directory) : UserActionBase(services, guard)
 {
     public override string Name => ActionNames.ConfirmCompromised;
+    public override bool CanUndo => true;
     public override ActionMode DefaultMode => ActionMode.Auto;
 
     protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
@@ -99,6 +101,7 @@ public sealed class ForcePasswordChangeAction(ActionServices services, Protected
     : UserActionBase(services, guard)
 {
     public override string Name => ActionNames.ForcePasswordChange;
+    public override bool CanUndo => true;
     public override ActionMode DefaultMode => ActionMode.RequiresApproval;
 
     protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)

@@ -32,6 +32,9 @@ public enum NotifyKind
     Severity,
     BreakGlass,
     PrivilegedRole,
+
+    /// <summary>A card a JSON playbook asked for, with its own message.</summary>
+    Playbook,
 }
 
 /// <summary>Builds the kit's Teams cards (DESIGN.md 5.5, 6.6, 7.3, 7.7, 7.8, 7.11).</summary>
@@ -81,8 +84,12 @@ public static class SoarCards
         return card.Build();
     }
 
-    /// <summary>Notify card for 7.3 (severity), 7.7 (break-glass) and 7.8 (privileged role).</summary>
-    public static JsonObject Notify(IncidentContext incident, NotifyKind kind, IReadOnlyList<string> notes)
+    /// <summary>
+    /// Notify card for 7.3 (severity), 7.7 (break-glass), 7.8 (privileged role) and JSON playbooks.
+    /// <paramref name="message"/> and <paramref name="playbook"/> are untrusted text and go in TextRuns.
+    /// </summary>
+    public static JsonObject Notify(IncidentContext incident, NotifyKind kind, IReadOnlyList<string> notes,
+        string? message = null, string? playbook = null, bool priority = false)
     {
         ArgumentNullException.ThrowIfNull(incident);
         ArgumentNullException.ThrowIfNull(notes);
@@ -90,18 +97,26 @@ public static class SoarCards
         {
             NotifyKind.BreakGlass => ("PRIORITY: break-glass account sign-in", "Attention"),
             NotifyKind.PrivilegedRole => ("PRIORITY: privileged role assigned outside PIM", "Attention"),
+            NotifyKind.Playbook when priority => ($"PRIORITY: {incident.Severity} incident", "Attention"),
             _ => ($"{incident.Severity} incident", incident.Severity == IncidentSeverity.High ? "Attention" : "Warning"),
         };
+        var pagesSomeone = kind is NotifyKind.BreakGlass or NotifyKind.PrivilegedRole;
 
         var card = new AdaptiveCardBuilder()
-            .Heading(heading, color, kind == NotifyKind.Severity ? "Medium" : "Large")
-            .Text(incident.Title, max: 300)
+            .Heading(heading, color, pagesSomeone || priority ? "Large" : "Medium")
+            .Text(incident.Title, max: 300);
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            card.Text(message, max: 1000);
+        }
+
+        card.Fact("Playbook", playbook)
             .Fact("Incident", incident.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? Tail(incident.IncidentArmId))
             .Fact("Products", string.Join(", ", incident.ProductNames))
             .Fact("Accounts", string.Join(", ", incident.Accounts.Select(a => a.Upn ?? a.ObjectId).Take(5)))
             .Fact("Devices", string.Join(", ", incident.Hosts.Select(h => h.HostName ?? h.MachineId).Take(5)));
 
-        if (kind != NotifyKind.Severity)
+        if (pagesSomeone)
         {
             card.Text("The kit takes no action on this account. Someone needs to look now.", color: "Attention");
         }
@@ -173,14 +188,28 @@ public static class SoarCards
             + (report.Notes.Count > 0 ? "<ul>" + string.Concat(report.Notes.Select(n => $"<li>{E(n)}</li>")) + "</ul>" : "");
     }
 
+    /// <summary>Plain HTML for a playbook's email. Every value is HTML-encoded.</summary>
+    public static string NotifyHtml(IncidentContext incident, string? message, string? playbook)
+    {
+        ArgumentNullException.ThrowIfNull(incident);
+        static string E(string? v) => System.Net.WebUtility.HtmlEncode(v ?? "");
+        return $"<h2>{E(incident.Severity.ToString())} incident: {E(incident.Title)}</h2><p>{E(message)}</p><table>"
+            + $"<tr><th align=\"left\">Incident</th><td>{E(incident.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? Tail(incident.IncidentArmId))}</td></tr>"
+            + $"<tr><th align=\"left\">Playbook</th><td>{E(playbook)}</td></tr>"
+            + $"<tr><th align=\"left\">Accounts</th><td>{E(string.Join(", ", incident.Accounts.Select(a => a.Upn ?? a.ObjectId).Take(5)))}</td></tr>"
+            + $"<tr><th align=\"left\">Devices</th><td>{E(string.Join(", ", incident.Hosts.Select(h => h.HostName ?? h.MachineId).Take(5)))}</td></tr></table>"
+            + (incident.IncidentUrl is null ? "" : $"<p><a href=\"{E(incident.IncidentUrl)}\">Open incident</a></p>");
+    }
+
     public static string DescribeStep(PlannedStep step)
     {
         ArgumentNullException.ThrowIfNull(step);
-        var detail = step.Parameters is { Count: > 0 } p
-            ? " (" + string.Join(", ", p.Where(kv => kv.Key != "summary").Select(kv => $"{kv.Key}: {kv.Value}")) + ")"
-            : "";
+        var shown = step.Parameters?.Where(kv => kv.Key != "summary").Select(kv => $"{kv.Key}: {kv.Value}").ToList() ?? [];
+        var detail = shown.Count > 0 ? $" ({string.Join(", ", shown)})" : "";
         var summary = step.Parameters?.GetValueOrDefault("summary");
-        return $"{step.ActionName} on {step.TargetId}{detail}. {step.Reason}" + (summary is null ? "" : $". {summary}");
+        // The incident's ARM ID means nothing to an approver.
+        var target = step.TargetKind == TargetKind.Incident ? "this incident" : step.TargetId;
+        return $"{step.Describe()} on {target}{detail}. {step.Reason}" + (summary is null ? "" : $". {summary}");
     }
 
     private static void AddEnrichment(AdaptiveCardBuilder card, IncidentEnrichment e)

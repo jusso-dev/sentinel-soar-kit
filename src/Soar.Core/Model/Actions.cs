@@ -9,7 +9,8 @@ public sealed record ActionRequest(
     string CorrelationId,
     string Playbook = "",
     IReadOnlyDictionary<string, string>? Parameters = null,
-    IncidentContext? Incident = null)
+    IncidentContext? Incident = null,
+    SoarMode? ModeCap = null)
 {
     public string? GetParameter(string name) =>
         Parameters is not null && Parameters.TryGetValue(name, out var value) ? value : null;
@@ -24,14 +25,19 @@ public sealed record ActionResult(ActionStatus Status, string Message, string? E
     public static ActionResult DryRun(string message) => new(ActionStatus.DryRun, message);
 }
 
-/// <summary>What is needed to undo an action that already ran. <see cref="ExternalId"/> comes from the audit row.</summary>
+/// <summary>
+/// What is needed to undo an action that already ran. Kept per incident in <see cref="State.IActionHistory"/>.
+/// <see cref="Key"/> is the idempotency key, cleared on undo so the action can run again later.
+/// </summary>
 public sealed record ActionRecord(
     string IncidentArmId,
     string ActionName,
     string TargetId,
     string? ExternalId,
     string CorrelationId,
-    IReadOnlyDictionary<string, string>? Parameters = null);
+    IReadOnlyDictionary<string, string>? Parameters = null,
+    string? Key = null,
+    DateTimeOffset? At = null);
 
 public sealed record GuardResult(bool Allowed, string? Code = null, string? Reason = null)
 {
@@ -54,4 +60,5 @@ public static class GuardCodes
     public const string NotApprover = "not-approver";
     public const string Misconfigured = "misconfigured";
     public const string TimedOut = "timed-out";
+    public const string AlreadyOwned = "already-owned";
 }

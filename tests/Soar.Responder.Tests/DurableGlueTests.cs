@@ -46,6 +46,12 @@ public class DurableGlueTests
             Arg.Any<TaskName>(), Arg.Any<object?>(), Arg.Any<StartOrchestrationOptions?>(), Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData(OrchestrationRuntimeStatus.Completed, true)]
+    [InlineData(OrchestrationRuntimeStatus.Running, false)]
+    public async Task A_playbook_people_run_by_hand_can_start_again_once_finished(OrchestrationRuntimeStatus status, bool starts) =>
+        Assert.Equal(starts, await new DurableOrchestrationGateway(Client(status)).StartIfNewAsync("inst", Input, default, again: true));
+
     [Fact]
     public async Task Losing_a_start_race_counts_as_already_started()
     {

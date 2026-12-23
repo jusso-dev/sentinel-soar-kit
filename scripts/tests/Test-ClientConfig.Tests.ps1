@@ -7,7 +7,7 @@ BeforeAll {
         param([string] $Client = 'acme', [scriptblock] $Edit)
         $root = Join-Path $TestDrive ([guid]::NewGuid())
         New-Item -ItemType Directory -Path (Join-Path $root 'schemas'), (Join-Path $root "clients/$Client") -Force | Out-Null
-        Copy-Item (Join-Path $script:RepoRoot 'schemas/soar.config.schema.json') (Join-Path $root 'schemas')
+        Copy-Item (Join-Path $script:RepoRoot 'schemas/*.schema.json') (Join-Path $root 'schemas')
         Copy-Item -Recurse (Join-Path $script:RepoRoot 'clients/_template') (Join-Path $root 'clients')
         $config = Get-Content (Join-Path $script:RepoRoot 'clients/_template/soar.config.json') -Raw | ConvertFrom-Json -AsHashtable
         $config.client = $Client
@@ -83,5 +83,19 @@ Describe 'Test-ClientConfig' {
         $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c; $c.client = 'other' }
         & $script:Script -Root $root | Out-Null
         $LASTEXITCODE | Should -Be 1
+    }
+
+    It 'checks release.json: <What>' -ForEach @(
+        @{ What = 'a good one'; Json = '{ "updates": { "automatic": true }, "environments": { "pilot": { "version": "v1.0.0" }, "prod": { "version": "v1.0.0", "follows": "pilot" } } }'; Exit = 0 }
+        @{ What = 'a bad version'; Json = '{ "updates": { "automatic": true }, "environments": { "prod": { "version": "latest" } } }'; Exit = 1 }
+        @{ What = 'a typo'; Json = '{ "updates": { "automatic": true, "alow": "patch" }, "environments": { "prod": { "version": "" } } }'; Exit = 1 }
+        @{ What = 'following an environment it does not have'; Json = '{ "updates": { "automatic": true }, "environments": { "prod": { "version": "", "follows": "pilot" } } }'; Exit = 1 }
+        @{ What = 'a version for an environment with no parameters'; Json = '{ "updates": { "automatic": true }, "environments": { "dev": { "version": "v1.0.0" } } }'; Exit = 1 }
+    ) {
+        $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c }
+        Copy-Item (Join-Path $script:RepoRoot 'clients/_template/params.*.bicepparam') (Join-Path $root 'clients/acme')
+        Set-Content (Join-Path $root 'clients/acme/release.json') $Json
+        & $script:Script -Root $root -Client acme | Out-Null
+        $LASTEXITCODE | Should -Be $Exit
     }
 }

@@ -2,7 +2,7 @@
 
 **Owner:** Justin Middler
 **Clients:** the MSP's Microsoft-only clients. A reusable kit, deployed once per client tenant.
-**Status:** Draft v0.6, 18 Nov 2026. Kit fully built and tested locally (section 11.6). Not yet deployed to any tenant: phase K0 (dev tenant) is next.
+**Status:** Draft v0.7, 23 Dec 2026. Kit fully built and tested locally (section 11.6). Not yet deployed to any tenant: phase K0 (dev tenant) is next.
 **Repo:** `jusso-dev/sentinel-soar-kit` (private)
 
 **Changelog**
@@ -11,6 +11,7 @@
 - v0.2, 17 Nov 2026: Justin's decisions D1 to D7, default quick wins, Microsoft-only threat intel, multi-client kit structure.
 - v0.3, 17 Nov 2026: made provider-neutral (no MSP branding), repo moved to `jusso-dev/sentinel-soar-kit`.
 - v0.4, 17 Nov 2026: network isolation and hardening (section 10), Logic App Standard instead of Consumption, standard and strict network tiers, private deployment path, updated costs.
+- v0.7, 23 Dec 2026: JSON playbooks, GitOps and automatic updates (decisions D10 to D13), an operator trigger for undo, six more actions, and the operations workbook. How they work is in `docs/architecture.md` section 19; how to use them in `docs/playbooks.md` and `docs/gitops.md`.
 - v0.6, 18 Nov 2026: rest of the kit built: Bicep (`infra/`), Logic App Standard workflows, Teams adaptive cards, quick wins 7.2, 7.3 and 7.6 to 7.11, the rest of the phishing flow (7.1), PowerShell onboarding scripts with Pester tests, and release and deploy pipelines. Section 11.6 rewritten with build status, the decisions the code made (C1 to C26) and deviations from this design (V1 to V14). Section 19 updated with what the dev tenant must confirm.
 - v0.5, 17 Nov 2026: responder code built (`src/`, `tests/`), with 313 unit tests. New section 11.6 lists what's built and the decisions the code made where the design was open or inconsistent. Section 11.2 structure updated to match the code. Section 13.2 notes the CI runner choice. Section 19 updated.
 
@@ -34,6 +35,13 @@ Also decided on 17 Nov 2026:
 - **D7 Default quick wins.** The kit ships a default set of low-risk automations enabled for every client, phishing first (section 7). All start in DryRun.
 - **D8 Provider-neutral (17 Nov 2026).** The design carries no MSP branding and lives in its own private repo, `jusso-dev/sentinel-soar-kit`.
 - **D9 Locked-down networking (17 Nov 2026).** Managed identity is the start, not the whole answer. Every client deployment is network-isolated: Function app private-only, Logic App Standard calling it over the VNet, private endpoints for storage, Key Vault and telemetry, restricted egress, and deployment from a runner inside the client's VNet. Two tiers per client: standard and strict (section 10).
+
+Decided on 23 Dec 2026, when Justin asked for a kit less technical security teams can run:
+
+- **D10 Playbooks in JSON.** New playbooks are JSON files, not C#. This changes goal 2: the *actions, guards, approval and audit* stay in unit-tested C#, and JSON only chooses which actions run on what, and when. JSON can't loosen any of the C# rules. The seven built-in playbooks stay in C#.
+- **D11 GitOps.** What's merged on `main` is what clients run. Playbook changes are published without a deployment; settings and release changes deploy. Client environments keep their reviewers.
+- **D12 Automatic updates by pull request.** Clients choose how far and how fast they follow releases, production can follow a pilot, and a person merges by default.
+- **D13 A builder page, not a portal.** `studio/` is a static page that writes a playbook file and opens GitHub. This narrows the "no UI" non-goal: there's still no hosted app, no sign-in and nothing that reaches a tenant.
 
 ## 1. Purpose and scope
 
@@ -64,7 +72,7 @@ Out of scope:
 ### Goals
 
 1. Contain the common incident types (compromised user, compromised device, phishing, known-bad indicator) within minutes, with a human approving anything disruptive.
-2. All response logic in version-controlled, unit-tested C#. No business logic in Logic App designers.
+2. Every action, guard and approval rule in version-controlled, unit-tested C#. Playbooks in C# or in reviewed, tested JSON (D10). No business logic in Logic App designers.
 3. Least privilege. One managed identity per role, no client secrets, no stored passwords.
 4. Every automated action is logged to Sentinel with who, what, why and the result.
 5. Automation can never disable a break-glass or admin account, or isolate a protected server.
@@ -75,7 +83,7 @@ Out of scope:
 
 - Replacing Defender XDR AIR or attack disruption. Those stay on and do the endpoint and email work they already do well.
 - Fully autonomous response for high-impact actions. Version 1 keeps a human in the loop for isolation, account disable and user escalation. The one exception is soft deleting email that Defender has already judged malicious (quick win 7.1), which is recoverable.
-- A UI. Analysts work in the Defender portal and Teams.
+- A hosted UI. Analysts work in the Defender portal and Teams. The playbook builder is a static page (D13).
 - A shared multi-tenant runtime. Each client gets its own deployment in its own tenant, and nothing runs across clients.
 - Third-party or free external threat intel feeds (decision D6).
 
@@ -919,9 +927,11 @@ As built, two steps moved: the fan-out cap is applied by the decision engine whe
 
 ### 11.6 Build status, decisions and deviations (v0.6)
 
+*v0.7 adds JSON playbooks, GitOps, automatic updates, undo, six actions and the workbook. The README has current test counts.*
+
 **Built and tested locally:** everything in sections 5 to 9 and 10 to 13, as listed in the README. That covers the responder (13 actions, guards, decision engine for all seven playbook types, enrichment, cards, weekly report), `infra/` (both network tiers, every module in section 12, Logic App workflows, automation and analytics rules, Lighthouse), `scripts/` (section 12 list plus `ConvertTo-AppSettings.ps1`, `New-ResponderAppRegistration.ps1` and a shared permission map), and `ci.yml`, `release.yml` and `deploy-client.yml`. Checks: 536 .NET tests, 133 Pester tests, zero build, Bicep, PSScriptAnalyzer or actionlint warnings, and a local Functions host run through every playbook including the approval round trip.
 
-**Not built:** an operator trigger for rollback (each action has `RollbackAsync`, but nothing calls it yet); the connector and Logic App connection health section of the weekly report (7.11); the optional later phases (PowerShell sender block, C# Teams bot, MFA fatigue template). **Done:** a dev-tenant deployment without Defender licences, tested with Sentinel-made incidents (`docs/dev-testing.md`). Section 19 lists what still needs a tenant with Defender.
+**Not built:** the connector and Logic App connection health section of the weekly report (7.11); the optional later phases (PowerShell sender block, C# Teams bot). The MFA fatigue template now ships as the JSON playbook `mfa-fatigue`. **Done:** a dev-tenant deployment without Defender licences, tested with Sentinel-made incidents (`docs/dev-testing.md`). Section 19 lists what still needs a tenant with Defender.
 
 **Decisions the code made.** These need Justin's confirmation; each is one place in `DecisionEngine` or `ModePolicy` to change.
 
@@ -1109,7 +1119,7 @@ The repo is private, and all jobs use self-hosted runners registered to this rep
 4. Run `scripts/Test-AppRoles.ps1` (read-only) and fail if the Graph and Defender grants don't match the release. Granting is done by a client admin through PIM with `Grant-AppRoles.ps1`, never by the pipeline (section 10.9).
 5. Smoke test: post a fixture incident with DryRun forced and check the audit row arrives in that client's workspace.
 
-A matrix job can roll a release out to several clients, but each client is a separate job with its own environment approval. Clients can sit on different versions; `clients/<name>/VERSION` records which release each one runs.
+A matrix job can roll a release out to several clients, but each client is a separate job with its own environment approval. Clients can sit on different versions; `clients/<name>/release.json` says which release each environment runs (D11, D12).
 
 Self-hosted runners need the .NET SDK, Azure CLI with Bicep, PowerShell 7 and the Functions Core Tools. They must not keep cached Azure credentials between jobs. The general runner never deploys to a client; only the client's own runner does.
 

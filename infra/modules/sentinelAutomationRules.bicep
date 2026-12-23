@@ -1,8 +1,8 @@
 // Sentinel automation rules (DESIGN.md 5.1, 7, 9.4). Deployed at the Sentinel workspace's resource group.
 //
 // Order (rules with the same trigger run sequentially; later rules see changes made by earlier ones):
-//   1   Labels for the kit's own analytics rules (soar-breakglass, soar-privileged-role, soar-oauth-consent),
-//       so they're on the incident before any playbook reads it.
+//   1   Labels for the kit's own analytics rules (soar-breakglass, soar-privileged-role, soar-oauth-consent, and
+//       soar-audit for the rules about the kit itself), so they're on the incident before any playbook reads it.
 //   2   Every new incident runs notify (enrichment comment 7.2, Teams cards 7.3, 7.7, 7.8, noise 7.10).
 //   10  High: assign the on-call owner, tag sev-high (7.3).
 //   20  Medium: tag sev-medium (7.3). Business-hours logic for the card is in code.
@@ -12,6 +12,8 @@
 //   53  Known-bad indicator     respond-ioc            (always on; no quick-win key gates it in code)
 //   54  Inbox rule              respond-inbox-rule     (inboxRules; MDO or MDCA)
 //   55  OAuth consent           respond-oauth-consent  (riskyOAuthConsent; label or MDCA app governance)
+//   90  JSON playbooks          respond-playbooks      (always on; the responder matches each playbook's own trigger)
+// respond-undo has no rule: an analyst runs it by hand from an incident (Actions > Run playbook).
 // Update trigger (separate queue, runs after all create rules):
 //   10  Severity raised to High: assign on-call, tag sev-high. Excludes soar-* tagged incidents (9.4).
 //
@@ -48,6 +50,9 @@ param onCallOwnerType string = 'User'
 param breakGlassRuleId string
 param privilegedRoleRuleId string
 param oauthConsentRuleId string
+
+@description('The kit\'s rules about itself (protected target, runaway, failures). Their incidents are labelled so JSON playbooks skip them.')
+param auditRuleIds array
 
 param displayPrefix string = 'SOAR'
 
@@ -149,6 +154,15 @@ var createRules = [
     enabled: qw(quickWins, 'riskyOAuthConsent')
     conditions: [ prop('IncidentRelatedAnalyticRuleIds', 'Contains', [ oauthConsentRuleId ]) ]
     actions: [ label(1, 'soar-oauth-consent') ]
+  }
+  {
+    // Stops a loop: a JSON playbook refused on a protected account raises an incident with that account on it.
+    name: 'label-audit'
+    displayName: 'Label: raised by the SOAR kit about itself'
+    order: 1
+    enabled: true
+    conditions: [ prop('IncidentRelatedAnalyticRuleIds', 'Contains', auditRuleIds) ]
+    actions: [ label(1, 'soar-audit') ]
   }
   {
     name: 'notify'
@@ -270,6 +284,17 @@ var createRules = [
       ])
     ]
     actions: [ playbook(logicAppId, tenant().tenantId, 'respond-oauth-consent') ]
+  }
+  {
+    // Every new incident, always on. Which JSON playbooks run is decided by the client's list in Git, which changes
+    // without a deployment, so this rule can't depend on it. With none switched on the responder accepts and stops.
+    // Last, so tags added by the rules above are there for "tagged" and "notTagged".
+    name: 'respond-playbooks'
+    displayName: 'Respond: JSON playbooks'
+    order: 90
+    enabled: true
+    conditions: []
+    actions: [ playbook(logicAppId, tenant().tenantId, 'respond-playbooks') ]
   }
 ]
 

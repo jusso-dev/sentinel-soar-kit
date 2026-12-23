@@ -8,6 +8,7 @@ using Soar.Clients;
 using Soar.Core;
 using Soar.Core.Audit;
 using Soar.Core.Options;
+using Soar.Core.Playbooks;
 using Soar.ServiceDefaults;
 
 var builder = FunctionsApplication.CreateBuilder(args);
@@ -30,6 +31,11 @@ builder.Services.AddSoarClients(builder.Configuration);
 if (builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Soar:Clients:Offline"))
 {
     Soar.Responder.Local.OfflineClients.Register(builder.Services);
+    if (builder.Configuration["Soar:Clients:PlaybooksFolder"] is { Length: > 0 } folder)
+    {
+        builder.Services.AddSingleton<IPlaybookSource>(sp => new Soar.Responder.Local.FolderPlaybookSource(folder,
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Soar.Responder.Local.FolderPlaybookSource>>()));
+    }
 }
 
 builder.Build().Run();

@@ -5,6 +5,7 @@ using Soar.Core.Cards;
 using Soar.Core.Guards;
 using Soar.Core.Model;
 using Soar.Core.Parsing;
+using Soar.Core.Validation;
 
 namespace Soar.Core.Actions.Incidents;
 
@@ -52,13 +53,19 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
     public const string KindParameter = "kind";
     public const string PriorityParameter = "priority";
     public const string NotesParameter = "notes";
+    public const string MessageParameter = "message";
+    public const string EmailToParameter = "emailTo";
 
     public override string Name => ActionNames.NotifyTeams;
     public override ActionMode DefaultMode => ActionMode.Notify;
     public override TargetKind TargetKind => TargetKind.Incident;
     protected override bool ExecutesInDryRun => true;
 
-    protected override string IdempotencyTarget(ActionRequest request) => $"{request.TargetId}|{request.GetParameter(KindParameter)}";
+    // Several playbooks, or several steps in one, can each post their own message on the same incident.
+    protected override string IdempotencyTarget(ActionRequest request) =>
+        request.GetParameter(KindParameter) == nameof(NotifyKind.Playbook)
+            ? $"{request.TargetId}|{request.GetParameter(KindParameter)}|{request.Playbook}|{request.GetParameter(MessageParameter)}"
+            : $"{request.TargetId}|{request.GetParameter(KindParameter)}";
 
     public override Task<GuardResult> CheckGuardsAsync(ActionRequest request, CancellationToken ct) =>
         Task.FromResult(
@@ -66,16 +73,26 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
                 ? GuardResult.Deny(GuardCodes.InvalidTarget, "Notify needs the incident being handled.")
             : !Enum.TryParse<NotifyKind>(request.GetParameter(KindParameter), out _)
                 ? GuardResult.Deny(GuardCodes.InvalidTarget, "Missing or unknown notify kind.")
+            : !EmailTo(request).All(EntityValidator.IsEmailAddress)
+                ? GuardResult.Deny(GuardCodes.InvalidTarget, "An emailTo address isn't valid.")
             : GuardResult.Allow());
+
+    private static string[] EmailTo(ActionRequest request) =>
+        (request.GetParameter(EmailToParameter) ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
     {
         var kind = Enum.Parse<NotifyKind>(request.GetParameter(KindParameter)!);
         var notes = DecodeNotes(request.GetParameter(NotesParameter));
-        var card = SoarCards.Notify(request.Incident!, kind, notes);
         var priority = string.Equals(request.GetParameter(PriorityParameter), "true", StringComparison.OrdinalIgnoreCase);
-        await notifications.PostCardAsync(card, priority, null, ct).ConfigureAwait(false);
-        return ActionResult.Succeeded($"Teams card posted ({kind}{(priority ? ", priority" : "")}).");
+        var message = request.GetParameter(MessageParameter);
+        var playbook = kind == NotifyKind.Playbook ? request.Playbook : null;
+        var card = SoarCards.Notify(request.Incident!, kind, notes, message, playbook, priority);
+        var to = EmailTo(request);
+        var email = to.Length == 0 ? null
+            : new CardEmail(to, $"SOAR: {request.Incident!.Severity} incident: {CardText.Safe(request.Incident.Title, 150)}", SoarCards.NotifyHtml(request.Incident, message, playbook));
+        await notifications.PostCardAsync(card, priority, email, ct).ConfigureAwait(false);
+        return ActionResult.Succeeded($"Teams card posted ({kind}{(priority ? ", priority" : "")}{(to.Length > 0 ? $", emailed {to.Length}" : "")}).");
     }
 
     public static string EncodeNotes(IEnumerable<string> notes) => JsonSerializer.Serialize(notes.Take(10).ToArray());

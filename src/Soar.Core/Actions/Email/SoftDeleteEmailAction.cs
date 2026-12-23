@@ -15,6 +15,7 @@ public sealed class SoftDeleteEmailAction(ActionServices services, IEmailRemedia
     public const string RecipientsParameter = "recipients";
 
     public override string Name => ActionNames.SoftDeleteEmail;
+    public override bool CanUndo => true;
     public override ActionMode DefaultMode => ActionMode.Auto;
     public override TargetKind TargetKind => TargetKind.Email;
 

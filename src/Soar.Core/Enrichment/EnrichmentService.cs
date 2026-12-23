@@ -16,6 +16,13 @@ public interface IEnrichmentSource
 
     bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config);
 
+    /// <summary>
+    /// Whether the source has anything to look up on this incident with this client's licences. A JSON playbook that
+    /// depends on the source runs it whenever this is true, whatever <see cref="AppliesTo"/> says about playbook
+    /// names and quick wins.
+    /// </summary>
+    bool CanRun(IncidentContext incident, SoarOptions config) => AppliesTo(incident, "", config);
+
     Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct);
 }
 
@@ -29,7 +36,8 @@ public sealed class EnrichmentService(
     TimeProvider time,
     ILogger<EnrichmentService> logger)
 {
-    public async Task<IncidentContext> EnrichAsync(IncidentContext incident, string playbook, CancellationToken ct)
+    /// <param name="needed">Source names a JSON playbook depends on, run in addition to the ones that apply anyway.</param>
+    public async Task<IncidentContext> EnrichAsync(IncidentContext incident, string playbook, CancellationToken ct, IReadOnlySet<string>? needed = null)
     {
         ArgumentNullException.ThrowIfNull(incident);
         var config = options.CurrentValue;
@@ -37,7 +45,7 @@ public sealed class EnrichmentService(
 
         foreach (var source in sources.OrderBy(s => s.Order))
         {
-            if (!source.AppliesTo(current, playbook, config))
+            if (!source.AppliesTo(current, playbook, config) && !(needed?.Contains(source.Name) == true && source.CanRun(current, config)))
             {
                 continue;
             }

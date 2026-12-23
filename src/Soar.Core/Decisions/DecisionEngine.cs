@@ -13,13 +13,21 @@ using Soar.Core.Options;
 namespace Soar.Core.Decisions;
 
 /// <summary>One planned action against one target.</summary>
+/// <param name="ModeCap">The playbook's own mode, when stricter than the client's. The action pipeline applies it.</param>
+/// <param name="Undo">Set when the step undoes an earlier action instead of running one.</param>
 public sealed record PlannedStep(
     string ActionName,
     TargetKind TargetKind,
     string TargetId,
     ActionMode Mode,
     string Reason,
-    IReadOnlyDictionary<string, string>? Parameters = null);
+    IReadOnlyDictionary<string, string>? Parameters = null,
+    SoarMode? ModeCap = null,
+    ActionRecord? Undo = null)
+{
+    /// <summary>For cards and comments: the action name, or "undo" and the action name.</summary>
+    public string Describe() => Undo is null ? ActionName : $"undo {ActionName}";
+}
 
 public sealed record ResponsePlan(
     string Playbook,
@@ -28,6 +36,12 @@ public sealed record ResponsePlan(
 {
     /// <summary>Labels to add whatever the step outcomes (for example <c>soar-duplicate</c>, <c>soar-clean</c>).</summary>
     public IReadOnlyList<string> Labels { get; init; } = [];
+
+    /// <summary>
+    /// A JSON playbook whose conditions were all checked and none applied. It writes no comment: several broad
+    /// playbooks would otherwise bury every incident in "no actions".
+    /// </summary>
+    public bool Quiet { get; init; }
 
     public IEnumerable<PlannedStep> AutoSteps => Steps.Where(s => s.Mode == ActionMode.Auto);
     public IEnumerable<PlannedStep> ApprovalSteps => Steps.Where(s => s.Mode == ActionMode.RequiresApproval);
@@ -532,7 +546,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
                 [NotifyTeamsAction.NotesParameter] = NotifyTeamsAction.EncodeNotes(notes),
             });
 
-    private static List<PlannedStep> ApplyFanOutCap(List<PlannedStep> steps, List<string> notes, FanOutOptions caps)
+    internal static List<PlannedStep> ApplyFanOutCap(List<PlannedStep> steps, List<string> notes, FanOutOptions caps)
     {
         var result = steps;
         foreach (var (kind, cap) in new[]

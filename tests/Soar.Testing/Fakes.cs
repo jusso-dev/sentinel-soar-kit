@@ -125,6 +125,15 @@ public sealed class FakeDefenderClient : IDefenderClient
     public Task<MachineActionResult> CollectInvestigationPackageAsync(string machineId, string comment, CancellationToken ct) =>
         Action($"collect:{machineId}");
 
+    public Task<MachineActionResult> RestrictCodeExecutionAsync(string machineId, string comment, CancellationToken ct) =>
+        Action($"restrict:{machineId}");
+
+    public Task<MachineActionResult> UnrestrictCodeExecutionAsync(string machineId, string comment, CancellationToken ct) =>
+        Action($"unrestrict:{machineId}");
+
+    public Task<MachineActionResult> StopAndQuarantineFileAsync(string machineId, string sha1, string comment, CancellationToken ct) =>
+        Action($"quarantine:{sha1}:{machineId}");
+
     public Task<string> SubmitIndicatorAsync(IndicatorSubmission indicator, CancellationToken ct)
     {
         Indicators.Add(indicator);
@@ -162,6 +171,32 @@ public sealed class FakeIncidentWriter : IIncidentWriter
     public List<(string Incident, IReadOnlyCollection<string> Labels)> Labels { get; } = [];
     public List<(string Incident, Soar.Core.Model.IncidentClassification Classification, string Comment)> Closed { get; } = [];
     public Exception? ThrowOnLabels { get; set; }
+    public List<(string Incident, Guid Id, string Title, string Description)> Tasks { get; } = [];
+    public List<(string Incident, Soar.Core.Model.IncidentSeverity Severity)> Severities { get; } = [];
+    public DirectoryUser? Owner { get; set; }
+
+    public Task AddTaskAsync(string incidentArmId, Guid taskId, string title, string description, CancellationToken ct)
+    {
+        Tasks.Add((incidentArmId, taskId, title, description));
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> AssignIfUnownedAsync(string incidentArmId, DirectoryUser owner, CancellationToken ct)
+    {
+        if (Owner is not null)
+        {
+            return Task.FromResult(false);
+        }
+
+        Owner = owner;
+        return Task.FromResult(true);
+    }
+
+    public Task SetSeverityAsync(string incidentArmId, Soar.Core.Model.IncidentSeverity severity, CancellationToken ct)
+    {
+        Severities.Add((incidentArmId, severity));
+        return Task.CompletedTask;
+    }
 
     public Task CloseAsync(string incidentArmId, Soar.Core.Model.IncidentClassification classification, string comment, CancellationToken ct)
     {

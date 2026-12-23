@@ -21,6 +21,9 @@ param isPrivate bool
 @description('Blob container for the Flex Consumption deployment package.')
 param deploymentContainerName string = 'app-package'
 
+@description('Blob container for JSON playbooks (Soar:Clients:PlaybookBundleUrl). GitOps writes one file here; the responder reads it.')
+param contentContainerName string = 'soar-content'
+
 @description('Idempotency table (Soar:Clients:IdempotencyTableName).')
 param idempotencyTableName string = 'SoarIdempotency'
 
@@ -77,6 +80,12 @@ resource deploymentContainer 'Microsoft.Storage/storageAccounts/blobServices/con
   properties: { publicAccess: 'None' }
 }
 
+resource contentContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2024-01-01' = {
+  parent: funcBlob
+  name: contentContainerName
+  properties: { publicAccess: 'None' }
+}
+
 resource funcTables 'Microsoft.Storage/storageAccounts/tableServices@2024-01-01' = {
   parent: func
   name: 'default'
@@ -125,6 +134,8 @@ output funcName string = func.name
 output funcBlobEndpoint string = func.properties.primaryEndpoints.blob
 output funcTableEndpoint string = func.properties.primaryEndpoints.table
 output deploymentContainerUrl string = '${func.properties.primaryEndpoints.blob}${deploymentContainerName}'
+output contentContainerName string = contentContainer.name
+output contentContainerUrl string = '${func.properties.primaryEndpoints.blob}${contentContainerName}'
 output logicId string = logic.id
 output logicName string = logic.name
 output logicBlobEndpoint string = logic.properties.primaryEndpoints.blob

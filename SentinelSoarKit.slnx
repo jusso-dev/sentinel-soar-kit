@@ -13,12 +13,16 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Soar.AppHost.Tests/Soar.AppHost.Tests.csproj" />
+    <Project Path="tests/Soar.Cli.Tests/Soar.Cli.Tests.csproj" />
     <Project Path="tests/Soar.Clients.Tests/Soar.Clients.Tests.csproj" />
     <Project Path="tests/Soar.Core.Tests/Soar.Core.Tests.csproj" />
     <Project Path="tests/Soar.Responder.Tests/Soar.Responder.Tests.csproj" />
     <Project Path="tests/Soar.Testing/Soar.Testing.csproj" />
   </Folder>
   <Folder Name="/tools/" />
+  <Folder Name="/tools/soar/">
+    <Project Path="tools/soar/Soar.Cli.csproj" />
+  </Folder>
   <Folder Name="/tools/replay/">
     <Project Path="tools/replay/Replay.csproj" />
   </Folder>

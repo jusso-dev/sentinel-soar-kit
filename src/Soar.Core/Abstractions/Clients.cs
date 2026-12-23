@@ -65,6 +65,8 @@ public static class MachineActionTypes
     public const string Unisolate = "Unisolate";
     public const string RunAntiVirusScan = "RunAntiVirusScan";
     public const string CollectInvestigationPackage = "CollectInvestigationPackage";
+    public const string RestrictCodeExecution = "RestrictCodeExecution";
+    public const string StopAndQuarantineFile = "StopAndQuarantineFile";
 }
 
 [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<IsolationType>))]
@@ -91,6 +93,9 @@ public interface IDefenderClient
     Task<MachineActionResult> UnisolateAsync(string machineId, string comment, CancellationToken ct);
     Task<MachineActionResult> RunAntiVirusScanAsync(string machineId, string comment, CancellationToken ct);
     Task<MachineActionResult> CollectInvestigationPackageAsync(string machineId, string comment, CancellationToken ct);
+    Task<MachineActionResult> RestrictCodeExecutionAsync(string machineId, string comment, CancellationToken ct);
+    Task<MachineActionResult> UnrestrictCodeExecutionAsync(string machineId, string comment, CancellationToken ct);
+    Task<MachineActionResult> StopAndQuarantineFileAsync(string machineId, string sha1, string comment, CancellationToken ct);
 
     /// <summary>Creates a block indicator and returns its ID.</summary>
     Task<string> SubmitIndicatorAsync(IndicatorSubmission indicator, CancellationToken ct);
@@ -117,7 +122,7 @@ public interface IEmailRemediationClient
         CancellationToken ct);
 }
 
-/// <summary>Sentinel incident write-back (comments and labels).</summary>
+/// <summary>Sentinel incident write-back.</summary>
 public interface IIncidentWriter
 {
     Task AddCommentAsync(string incidentArmId, string message, CancellationToken ct);
@@ -125,6 +130,14 @@ public interface IIncidentWriter
 
     /// <summary>Sets status Closed with a classification and comment, keeping everything else (ETag retry).</summary>
     Task CloseAsync(string incidentArmId, IncidentClassification classification, string comment, CancellationToken ct);
+
+    /// <summary>Adds a task to the incident's checklist. The same <paramref name="taskId"/> updates rather than duplicates it.</summary>
+    Task AddTaskAsync(string incidentArmId, Guid taskId, string title, string description, CancellationToken ct);
+
+    /// <summary>Assigns the incident to a user, only if nobody owns it yet. Returns false when it already has an owner.</summary>
+    Task<bool> AssignIfUnownedAsync(string incidentArmId, DirectoryUser owner, CancellationToken ct);
+
+    Task SetSeverityAsync(string incidentArmId, IncidentSeverity severity, CancellationToken ct);
 }
 
 /// <summary>

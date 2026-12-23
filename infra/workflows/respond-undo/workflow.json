@@ -1,0 +1,81 @@
+{
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "triggers": {
+      "Microsoft_Sentinel_incident": {
+        "type": "ApiConnectionWebhook",
+        "inputs": {
+          "host": {
+            "connection": {
+              "referenceName": "azuresentinel"
+            }
+          },
+          "body": {
+            "callback_url": "@{listCallbackUrl()}"
+          },
+          "path": "/incident-creation"
+        }
+      }
+    },
+    "actions": {
+      "Call_responder": {
+        "type": "Http",
+        "runAfter": {},
+        "inputs": {
+          "method": "POST",
+          "uri": "@{parameters('responderBaseUrl')}/api/incidents/respond-undo",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": "@triggerBody()",
+          "authentication": {
+            "type": "ManagedServiceIdentity",
+            "audience": "@parameters('responderAudience')"
+          }
+        },
+        "operationOptions": "DisableAsyncPattern"
+      },
+      "Fail_unless_accepted": {
+        "type": "If",
+        "runAfter": {
+          "Call_responder": [
+            "Succeeded",
+            "Failed",
+            "TimedOut"
+          ]
+        },
+        "expression": {
+          "and": [
+            {
+              "not": {
+                "equals": [
+                  "@outputs('Call_responder')?['statusCode']",
+                  202
+                ]
+              }
+            }
+          ]
+        },
+        "actions": {
+          "Terminate_failed": {
+            "type": "Terminate",
+            "runAfter": {},
+            "inputs": {
+              "runStatus": "Failed",
+              "runError": {
+                "code": "@{coalesce(string(outputs('Call_responder')?['statusCode']), 'NoResponse')}",
+                "message": "Responder did not accept the respond-undo incident (expected 202)."
+              }
+            }
+          }
+        },
+        "else": {
+          "actions": {}
+        }
+      }
+    },
+    "outputs": {}
+  },
+  "kind": "Stateful"
+}

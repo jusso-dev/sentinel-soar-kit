@@ -70,6 +70,45 @@
         weeklyReport             = @{}
     }
 
+    # What each action needs, for JSON playbooks: a client that switches on a playbook using quarantine-file needs its role
+    # whatever its quick wins say. Every action in playbooks/catalog.json is listed (Get-PermissionMap.Tests.ps1 checks).
+    Actions = @{
+        'revoke-sessions'        = @{ Graph = @('User.RevokeSessions.All') }
+        'disable-user'           = @{ Graph = @('User.EnableDisableAccount.All') }
+        'confirm-compromised'    = @{ Graph = @('IdentityRiskyUser.ReadWrite.All') }
+        'force-password-change'  = @{ Graph = @('User-PasswordProfile.ReadWrite.All') }
+        'delete-inbox-rule'      = @{ Graph = @('MailboxSettings.ReadWrite') }
+        'revoke-oauth-grant'     = @{ Graph = @('DelegatedPermissionGrant.ReadWrite.All') }
+        'soft-delete-email'      = @{ Graph = @('SecurityAnalyzedMessage.ReadWrite.All') }
+        # Machine.Read.All: the protected-device guard looks the machine up before every device action.
+        'isolate-device'         = @{ WindowsDefenderATP = @('Machine.Isolate', 'Machine.Read.All') }
+        'restrict-app-execution' = @{ WindowsDefenderATP = @('Machine.RestrictExecution', 'Machine.Read.All') }
+        'run-av-scan'            = @{ WindowsDefenderATP = @('Machine.Scan', 'Machine.Read.All') }
+        'collect-package'        = @{ WindowsDefenderATP = @('Machine.CollectForensics', 'Machine.Read.All') }
+        'quarantine-file'        = @{ WindowsDefenderATP = @('Machine.StopAndQuarantine', 'Machine.Read.All') }  # StopAndQuarantineFile
+        'block-indicator'        = @{ WindowsDefenderATP = @('Ti.ReadWrite.All') }
+        # Sentinel only: covered by the Microsoft Sentinel Responder Azure role.
+        'notify-teams'           = @{}
+        'add-incident-task'      = @{}
+        'tag-incident'           = @{}
+        'assign-incident'        = @{}
+        'set-incident-severity'  = @{}
+        'close-incident'         = @{}
+    }
+
+    # What each enrichment source needs beyond Always, for the facts JSON playbooks use.
+    Sources = @{
+        'users'                = @{ Graph = @('IdentityRiskyUser.Read.All') }
+        'devices'              = @{ WindowsDefenderATP = @('Machine.Read.All') }
+        'inbox rules'          = @{ Graph = @('MailboxSettings.Read') }
+        'oauth grants'         = @{ Graph = @('Application.Read.All') }
+        'sign-ins'             = @{}  # ThreatHunting.Read.All
+        'email'                = @{}  # ThreatHunting.Read.All
+        'threat intel'         = @{}  # Log Analytics Reader (Azure role)
+        'related incidents'    = @{}  # Log Analytics Reader (Azure role)
+        'protected identities' = @{}  # User.Read.All, GroupMember.Read.All, RoleManagement.Read.Directory
+    }
+
     # Extra roles switched on by a setting, only when the named quick win is also enabled. Setting is a dotted path
     # in soar.config.json; the first path that exists is used.
     Conditional = @(
@@ -89,6 +128,7 @@
     Supersedes = @{
         'IdentityRiskyUser.Read.All' = 'IdentityRiskyUser.ReadWrite.All'
         'Machine.Read.All'           = 'Machine.ReadWrite.All'
+        'MailboxSettings.Read'       = 'MailboxSettings.ReadWrite'
     }
 
     # The responder's own app registration and the role its callers need (DESIGN 8, Logic App MI row).

@@ -14,9 +14,12 @@
     Shows the current state and the change, then asks for confirmation (ConfirmImpact High); -WhatIf shows the
     change and makes none; -Confirm:$false skips the prompt for automation.
 
-    Note: a later deployment re-applies app settings from soar.config.json, so after an incident also set "mode"
-    in the config (or the deploy reverts the switch). Automation rule and Logic App state may also be reset by a
-    Bicep deployment.
+    The AppSetting level also leaves a marker, SOAR_KILL_SWITCH, on the Function app. deploy-client.yml refuses to
+    deploy while it's there, because a deployment re-applies soar.config.json and would switch everything back on
+    (an automatic update could do that in the middle of an incident). The marker goes when you set the mode back to
+    the one in soar.config.json, switch the action back on, or deploy with "clear_kill_switch".
+
+    Automation rule and Logic App state have no marker: a deployment turns them back on.
 
     Uses the Azure CLI (az login as the operator, through PIM). Needs Website Contributor on the Function app and
     Logic App and Microsoft Sentinel Contributor on the workspace for the automation-rules level.
@@ -30,6 +33,9 @@
     AppSetting (default), AutomationRules or LogicApps.
 .PARAMETER Mode
     Off, DryRun, ApprovalOnly or Enforce.
+.PARAMETER OnlyStricter
+    Refuse a mode that's looser than the current one. The Kill switch workflow uses this, so the button can stop
+    things but never start them.
 .PARAMETER Action
     Per-action switch key, for example IsolateDevice. Use with -Enabled. AppSetting level only.
 .PARAMETER Enabled
@@ -69,6 +75,9 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Mode')]
     [ValidateSet('Off', 'DryRun', 'ApprovalOnly', 'Enforce')]
     [string] $Mode,
+
+    [Parameter(ParameterSetName = 'Mode')]
+    [switch] $OnlyStricter,
 
     [Parameter(Mandatory, ParameterSetName = 'Action')]
     [ValidatePattern('^[A-Za-z][A-Za-z0-9]{1,63}$')]
@@ -136,9 +145,29 @@ switch ($Level) {
             $current = "$current".Trim()
         }
         $shown = $current ? $current : '(unset)'
+        $modes = 'Off', 'DryRun', 'ApprovalOnly', 'Enforce'
+        # The app's default is DryRun when the setting is missing (SoarOptions.Mode).
+        if ($OnlyStricter -and $modes.IndexOf($Mode) -gt $modes.IndexOf($current ? $current : 'DryRun')) {
+            throw "$FunctionAppName is in $shown, which is already stricter than $Mode. This only makes things stricter."
+        }
+
+        # Is this switching something off, or putting things back the way Git has them?
+        $marker = 'SOAR_KILL_SWITCH'
+        $hasMarker = $names -contains $marker
+        if ($PSCmdlet.ParameterSetName -eq 'Mode') {
+            $configPath = Join-Path $PSScriptRoot "../clients/$Client/soar.config.json"
+            $normal = (Test-Path -LiteralPath $configPath) ? (Read-SoarJson -Path $configPath)['mode'] : 'Enforce'
+            $restoring = $Mode -eq $normal
+        }
+        else { $restoring = $Enabled }
+
         if ($current -ceq $value) {
             Write-Host "$FunctionAppName $name is already $value."
             $result.Unchanged += $name
+            if ($restoring -and $hasMarker -and $PSCmdlet.ShouldProcess("$FunctionAppName ($Client)", 'Remove the kill switch marker, so deployments work again.')) {
+                $null = Invoke-SoarAzCli -Arguments (@('functionapp', 'config', 'appsettings', 'delete', '-g', $ResourceGroup, '-n', $FunctionAppName,
+                        '--setting-names', $marker, '-o', 'none') + $common)
+            }
             break
         }
 
@@ -154,8 +183,13 @@ switch ($Level) {
 
         if ($PSCmdlet.ShouldProcess("$FunctionAppName ($Client)", "Set $name from $shown to $value. $impact The app restarts.")) {
             $null = Invoke-SoarAzCli -Arguments (@('functionapp', 'config', 'appsettings', 'set', '-g', $ResourceGroup, '-n', $FunctionAppName,
-                    '--settings', "$name=$value", '-o', 'none') + $common)
-            Write-Host "$FunctionAppName $name set to $value. Also set it in clients/$Client/soar.config.json so the next deploy keeps it."
+                    '--settings', "$name=$value") + ($restoring ? @() : @("$marker=$name set to $value at $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm')) UTC")) + @('-o', 'none') + $common)
+            if ($restoring -and $hasMarker) {
+                $null = Invoke-SoarAzCli -Arguments (@('functionapp', 'config', 'appsettings', 'delete', '-g', $ResourceGroup, '-n', $FunctionAppName,
+                        '--setting-names', $marker, '-o', 'none') + $common)
+            }
+            Write-Host ("$FunctionAppName $name set to $value. " + ($restoring ? 'Deployments work as normal.'
+                    : "Deployments to this environment are blocked until it's put back. To keep it this way, also change clients/$Client/soar.config.json."))
             $result.Changed += $name
         }
     }

@@ -1,0 +1,48 @@
+{
+  "$schema": "../schemas/playbook.schema.json",
+  "id": "token-theft",
+  "name": "Stolen session token",
+  "description": "An attacker is using a copied session, often after an adversary-in-the-middle phishing page. Changing the password isn't enough, so this signs the user out first, then looks for what the attacker usually does next.",
+  "owner": "SOC team",
+  "trigger": {
+    "titleContains": ["anomalous token", "token theft", "stolen session", "session cookie", "AiTM", "adversary-in-the-middle", "token issuer anomaly"],
+    "mustHave": ["account"]
+  },
+  "steps": [
+    { "do": "revoke-sessions", "because": "Possible stolen session for {{user.name}}" },
+    { "do": "confirm-compromised", "when": { "fact": "incident.severity", "atLeast": "Medium" }, "because": "Token theft at {{incident.severity}} severity" },
+    { "do": "disable-user", "when": { "fact": "incident.severity", "is": "High" }, "because": "High severity token theft. Disable until the account is checked" },
+    { "do": "delete-inbox-rule", "because": "Attackers hide replies with inbox rules after stealing a session" },
+    {
+      "do": "add-incident-task",
+      "with": {
+        "title": "Check for MFA methods the attacker added",
+        "description": "In Entra ID, open {{user.name}} and look at Authentication methods. Remove anything the user doesn't recognise, then have them register again."
+      }
+    },
+    {
+      "do": "add-incident-task",
+      "with": {
+        "title": "Find the phishing page",
+        "description": "Look for the email or message the user clicked before the first odd sign-in. Search for other people who received it."
+      }
+    },
+    {
+      "do": "notify-teams",
+      "with": { "message": "Possible stolen session for {{user.name}}. They have been signed out. Check the approval card.", "priority": true }
+    }
+  ],
+  "limits": { "approvalMinutes": 30 },
+  "tests": [
+    {
+      "name": "High severity asks to disable the account",
+      "incident": { "title": "Anomalous Token involving one user", "severity": "High", "accounts": ["alice@contoso.com"] },
+      "expect": { "automatic": ["revoke-sessions", "confirm-compromised", "add-incident-task", "notify-teams"], "approval": ["disable-user", "delete-inbox-rule"] }
+    },
+    {
+      "name": "Low severity only signs out and checks",
+      "incident": { "title": "Token issuer anomaly", "severity": "Low", "accounts": ["alice@contoso.com"] },
+      "expect": { "automatic": ["revoke-sessions", "add-incident-task", "notify-teams"], "approval": ["delete-inbox-rule"] }
+    }
+  ]
+}

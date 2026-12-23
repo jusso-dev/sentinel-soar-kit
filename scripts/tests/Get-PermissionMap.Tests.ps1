@@ -115,3 +115,68 @@ Describe 'Get-PermissionMap' {
 }
 
 AfterAll { Remove-SoarTestGlobal }
+
+Describe 'Get-PermissionMap for JSON playbooks' {
+    BeforeAll {
+        $script:Catalog = Get-Content (Join-Path $script:RepoRoot 'playbooks/catalog.json') -Raw | ConvertFrom-Json -AsHashtable
+        $script:Map = & $script:Script
+    }
+
+    It 'knows every action and source a playbook can use' {
+        foreach ($action in $script:Catalog.actions) {
+            $script:Map.Actions.ContainsKey($action.name) | Should -BeTrue -Because $action.name
+            foreach ($source in @($action.sources) + @($action.targets | ForEach-Object { $_.sources })) { $script:Map.Sources.ContainsKey($source) | Should -BeTrue -Because "$source ($($action.name))" }
+        }
+        foreach ($fact in $script:Catalog.facts | Where-Object { $_.source }) { $script:Map.Sources.ContainsKey($fact.source) | Should -BeTrue -Because $fact.name }
+        $script:Map.Actions.Count | Should -Be $script:Catalog.actions.Count
+    }
+
+    It 'adds what a playbook''s actions and facts need, with the playbook as the reason' {
+        $roles = & $script:Script -ConfigPath (New-TestConfig -Extra @{ playbooks = @{ 'malicious-file' = 'DryRun'; 'password-spray' = 'Enforce' } })
+        Get-RoleValue $roles 'WindowsDefenderATP' | Should -Be @('Machine.Read.All', 'Machine.Scan', 'Machine.StopAndQuarantine', 'Ti.ReadWrite.All')
+        Get-RoleValue $roles 'Graph' | Should -Be @(($script:Always + 'IdentityRiskyUser.Read.All', 'User-PasswordProfile.ReadWrite.All', 'User.RevokeSessions.All') | Sort-Object)
+        ($roles | Where-Object Value -EQ 'Machine.StopAndQuarantine').Reasons | Should -Be @('playbooks.malicious-file')
+    }
+
+    It 'adds nothing for a playbook that is off' {
+        $roles = & $script:Script -ConfigPath (New-TestConfig -Extra @{ playbooks = @{ 'malicious-file' = 'Off' } })
+        Get-RoleValue $roles 'WindowsDefenderATP' | Should -Be @('Ti.ReadWrite.All')
+    }
+
+    It 'uses the client''s own copy when it has one' {
+        $path = New-TestConfig -Extra @{ playbooks = @{ 'malicious-file' = 'DryRun' } }
+        $null = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'playbooks') -Force
+        Set-Content (Join-Path $TestDrive 'playbooks/malicious-file.json') '{ "id": "malicious-file", "steps": [ { "do": "tag-incident", "when": { "fact": "user.isAdmin", "is": true } } ] }'
+        try {
+            $roles = & $script:Script -ConfigPath $path
+            Get-RoleValue $roles 'WindowsDefenderATP' | Should -Be @('Ti.ReadWrite.All')
+            Get-RoleValue $roles 'Graph' | Should -Contain 'IdentityRiskyUser.Read.All'
+        }
+        finally { Remove-Item (Join-Path $TestDrive 'playbooks') -Recurse -Force }
+    }
+
+    It 'warns about a playbook that doesn''t exist' {
+        $null = & $script:Script -ConfigPath (New-TestConfig -Extra @{ playbooks = @{ nope = 'DryRun' } }) -WarningVariable warnings -WarningAction SilentlyContinue
+        "$warnings" | Should -BeLike "*no playbook called 'nope'*"
+    }
+}
+
+Describe 'Playbook schema' {
+    # What an editor shows an author must agree with the reader CI and the responder use.
+    It 'accepts every playbook in the library (<_>)' -ForEach @(Get-ChildItem (Join-Path $PSScriptRoot '../../playbooks') -Filter '*.json' | Where-Object Name -NE 'catalog.json' | ForEach-Object Name) {
+        $json = Get-Content (Join-Path $script:RepoRoot "playbooks/$_") -Raw
+        Test-Json -Json $json -SchemaFile (Join-Path $script:RepoRoot 'schemas/playbook.schema.json') | Should -BeTrue
+    }
+
+    It 'refuses <What>' -ForEach @(
+        @{ What = 'an unknown action'; Step = '{ "do": "format-disk" }' }
+        @{ What = 'an unknown setting'; Step = '{ "do": "revoke-sessions", "wen": {} }' }
+        @{ What = 'automatic isolation'; Step = '{ "do": "isolate-device", "approval": "automatic" }' }
+        @{ What = 'a missing message'; Step = '{ "do": "notify-teams" }' }
+        @{ What = 'a reserved tag'; Step = '{ "do": "tag-incident", "with": { "tags": ["soar-clean"] } }' }
+        @{ What = 'an unknown fact'; Step = '{ "do": "revoke-sessions", "when": { "fact": "user.mood", "is": "bad" } }' }
+    ) {
+        $json = "{ `"id`": `"a-a`", `"name`": `"N`", `"description`": `"D`", `"owner`": `"O`", `"trigger`": { `"everyIncident`": true }, `"steps`": [ $Step ] }"
+        Test-Json -Json $json -SchemaFile (Join-Path $script:RepoRoot 'schemas/playbook.schema.json') -ErrorAction SilentlyContinue | Should -BeFalse
+    }
+}

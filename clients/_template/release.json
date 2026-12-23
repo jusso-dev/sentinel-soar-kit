@@ -1,0 +1,20 @@
+{
+  "$schema": "../../schemas/release.schema.json",
+  "updates": {
+    "automatic": true,
+    "allow": "minor",
+    "waitDays": 3,
+    "merge": "review",
+    "pause": ""
+  },
+  "environments": {
+    "pilot": {
+      "version": ""
+    },
+    "prod": {
+      "version": "",
+      "follows": "pilot",
+      "soakDays": 7
+    }
+  }
+}

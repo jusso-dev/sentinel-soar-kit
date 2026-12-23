@@ -2,6 +2,8 @@
 
 How to add a new automation (a playbook), a new response action or a new enrichment source, and where the starter templates are. Every step below was checked by adding a real example playbook (`respond-mfa-fatigue`) and action to a scratch copy of the repo and running the full build, .NET tests, Pester, PSScriptAnalyzer, `Test-Workflows.ps1`, `Test-ClientConfig.ps1` and the Bicep build until they were green.
 
+**Most new playbooks don't need any of this.** If the actions exist, write a JSON playbook instead: no code, no Bicep, no deployment ([playbooks.md](playbooks.md)). Use this guide to add a new *action* or *enrichment source*, which every JSON playbook can then use, or a built-in playbook with logic JSON can't express.
+
 ![Adding a playbook](architecture/img/16-extending.png)
 
 A PDF of this guide is at [extending.pdf](extending.pdf).
@@ -25,7 +27,7 @@ A PDF of this guide is at [extending.pdf](extending.pdf).
 ```text
 Is there a Sentinel incident type the kit ignores today?
   yes -> a new PLAYBOOK. Can it be handled with actions the kit already has?
-           yes -> playbook only (section 1)
+           yes -> a JSON playbook (playbooks.md), or section 1 if JSON can't express the logic
            no  -> playbook + new ACTION (sections 1 and 2)
   no  -> an existing playbook should do more:
            new API call         -> new ACTION, planned from the existing playbook (section 2)
@@ -33,7 +35,7 @@ Is there a Sentinel incident type the kit ignores today?
            different rules only -> edit that playbook's Plan method in DecisionEngine
 ```
 
-The 13 existing actions are listed in [architecture.md section 12](architecture.md#12-the-action-pipeline), and the 7 playbooks in [section 13](architecture.md#13-playbook-catalogue). A new playbook that only reuses existing actions needs no new Graph or Defender permissions beyond what those actions already have.
+The 19 existing actions are listed in [architecture.md section 12](architecture.md#12-the-action-pipeline), and the 7 playbooks in [section 13](architecture.md#13-playbook-catalogue). A new playbook that only reuses existing actions needs no new Graph or Defender permissions beyond what those actions already have.
 
 ### What you never write
 
@@ -201,13 +203,14 @@ In the dev tenant, add a route for the new tag to `playbookRoutes` in `infra/dev
 Use this when no existing action makes the API call you need.
 
 1. **Name.** Add a constant to `ActionNames` and to `ActionNames.All`, for example `public const string ExampleUserAction = "example-user-action";`. The name is used in plans, audit rows and the per-action switch `Soar__Actions__ExampleUserAction__Enabled`.
-2. **Class.** Copy [`templates/action/ExampleUserAction.cs`](../templates/action/ExampleUserAction.cs) to `src/Soar.Core/Actions/<Area>/`. Derive from `UserActionBase` (protected identity guard) or `DeviceActionBase` (protected device guard), or from `ResponseActionBase` with your own `CheckGuardsAsync`. Set `DefaultMode`, implement `ExecuteCoreAsync` with the one API call, and `RollbackCoreAsync` if the API can undo it. Don't add a mode check, an idempotency check or an audit write: the base class runs all of them around your method.
+2. **Class.** Copy [`templates/action/ExampleUserAction.cs`](../templates/action/ExampleUserAction.cs) to `src/Soar.Core/Actions/<Area>/`. Derive from `UserActionBase` (protected identity guard) or `DeviceActionBase` (protected device guard), or from `ResponseActionBase` with your own `CheckGuardsAsync`. Set `DefaultMode`, implement `ExecuteCoreAsync` with the one API call, and `RollbackCoreAsync` with `CanUndo => true` if the API can undo it. Don't add a mode check, an idempotency check or an audit write: the base class runs all of them around your method.
 3. **Client.** If the call isn't on an existing interface in `src/Soar.Core/Abstractions/Clients.cs`, add a method there and implement it in `src/Soar.Clients` (Graph, Defender or Sentinel), plus the fakes in `tests/Soar.Testing/Fakes.cs` and the offline stub in `src/Soar.Responder/Local/OfflineClients.cs`. Derive from `JsonApiClient` and use its helpers (`GetOrNullAsync`, `SendJsonAsync`, `SendForJsonAsync`) so it gets the token handler and the retry policy (POSTs are never retried on 5xx).
 4. **Register.** `services.AddTransient<IResponseAction, YourAction>()` in `src/Soar.Core/ServiceCollectionExtensions.cs`, and the same instance in the `ActionCatalog` list in `tests/Soar.Testing/Kit.cs`.
 5. **Schema.** Add the PascalCase key to the `actions` `patternProperties` regex in `schemas/soar.config.schema.json`. `Schema_action_keys_match_the_code` fails until you do.
-6. **Permissions.** Add the app role to the right quick win in `scripts/SoarPermissionMap.psd1`, with a comment naming the API call. Check the role name against the Microsoft Learn API reference; prefer the least-privileged role that allows the call. If no quick win fits, discuss it before adding to `Always`.
-7. **Plan it** from a playbook's Plan method (section 1.3).
-8. **Tests.** Copy [`templates/action/ExampleUserActionTests.cs`](../templates/action/ExampleUserActionTests.cs): it succeeds with an approver, refuses a protected target and calls nothing in DryRun. Add a rollback test if you implemented rollback, and client tests in `tests/Soar.Clients.Tests` for the HTTP call.
+6. **Offer it to JSON playbooks.** Add it to `PlaybookActions.All` in `src/Soar.Core/Playbooks/PlaybookActions.cs`, with its targets and settings, and teach `PlaybookPlanner.Targets` any new kind of target. `PlaybookVocabularyTests` fails until every action is listed and agrees with its class about approval and undo. Then run `dotnet run --project tools/soar -- catalog` to update the JSON schema, the builder page and the permission scripts, and add a row to the table in `playbooks.md`.
+7. **Permissions.** In `scripts/SoarPermissionMap.psd1`, add the app role under `Actions` (for JSON playbooks) and to the right quick win, with a comment naming the API call. Check the role name against the Microsoft Learn API reference; prefer the least-privileged role that allows the call. If no quick win fits, discuss it before adding to `Always`.
+8. **Plan it** from a playbook's Plan method (section 1.3).
+9. **Tests.** Copy [`templates/action/ExampleUserActionTests.cs`](../templates/action/ExampleUserActionTests.cs): it succeeds with an approver, refuses a protected target and calls nothing in DryRun. Add a rollback test if you implemented rollback, and client tests in `tests/Soar.Clients.Tests` for the HTTP call.
 
 Anything that crosses a Durable boundary must round-trip through System.Text.Json, and enums need `[JsonConverter(typeof(JsonStringEnumConverter<T>))]`; `SerializationContractTests` covers this.
 
@@ -220,7 +223,8 @@ Use this when a plan needs data the incident doesn't carry (a Graph lookup, a KQ
 3. Put what you find on `IncidentEnrichment` in `src/Soar.Core/Model/Enrichment.cs` (add a property if `Notes` isn't enough), so the plan, the card (`SoarCards`) and the comment (`IncidentCommentBuilder`) can use it.
 4. Register it with `services.AddTransient<IEnrichmentSource, YourSource>()` in `src/Soar.Core/ServiceCollectionExtensions.cs` and in the enrichment source list in `tests/Soar.Testing/Kit.cs`.
 5. Sources fail soft: an exception becomes a note and the playbook continues. Plan for missing data, and say so in a note rather than acting on a guess.
-6. KQL goes in `src/Soar.Core/Queries` and must use the escaping helpers in `Kql`; never concatenate entity values into a query.
+6. To let JSON playbooks use what it finds, override `CanRun`, add the source to `SourceNames` and its facts to `PlaybookFacts.All`, list its permissions under `Sources` in `SoarPermissionMap.psd1`, and run `soar catalog`. A fact the source couldn't supply must read as unknown, never as empty or false.
+7. KQL goes in `src/Soar.Core/Queries` and must use the escaping helpers in `Kql`; never concatenate entity values into a query.
 
 ## Checklist
 

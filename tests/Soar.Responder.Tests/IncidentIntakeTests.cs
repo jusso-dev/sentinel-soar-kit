@@ -22,8 +22,15 @@ public class IncidentIntakeTests
         public HashSet<string> Running { get; } = [];
         public List<(string Id, ApprovalDecision Decision)> Raised { get; } = [];
 
-        public Task<bool> StartIfNewAsync(string instanceId, WorkflowInput input, CancellationToken ct)
+        public List<string> Again { get; } = [];
+
+        public Task<bool> StartIfNewAsync(string instanceId, WorkflowInput input, CancellationToken ct, bool again = false)
         {
+            if (again)
+            {
+                Again.Add(instanceId);
+            }
+
             if (!Started.TryAdd(instanceId, input))
             {
                 return Task.FromResult(false);
@@ -50,7 +57,7 @@ public class IncidentIntakeTests
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 
-    private IncidentIntake Intake => new(new CallerAuthorizer(_kit.Options), _gateway, _kit.Options, new Env(_environment), NullLogger<IncidentIntake>.Instance);
+    private IncidentIntake Intake => new(new CallerAuthorizer(_kit.Options), _gateway, _kit.JsonPlaybooks, _kit.Options, new Env(_environment), NullLogger<IncidentIntake>.Instance);
 
     private static string Valid => Principals.LogicApp();
 
@@ -155,5 +162,92 @@ public class IncidentIntakeTests
         var started = await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondUser, Fixtures.Json("identity-high"), default);
         Assert.Equal(401, (await Intake.AcceptApprovalAsync(null, started.InstanceId!, new(true, Kit.ApproverUpn), default)).StatusCode);
         Assert.Empty(_gateway.Raised);
+    }
+
+    private const string Travel = """
+        { "id": "travel", "name": "Travel", "description": "d", "owner": "o", "trigger": { "titleContains": ["travel"] }, "steps": [ { "do": "revoke-sessions" } ] }
+        """;
+
+    [Fact]
+    public async Task Playbooks_route_starts_one_run_per_matching_playbook()
+    {
+        _kit.Use(Travel);
+        _kit.Use(Travel.Replace("\"travel\", \"name\"", "\"travel-two\", \"name\"", StringComparison.Ordinal));
+        _kit.Use(Travel.Replace("\"travel\", \"name\"", "\"phish\", \"name\"", StringComparison.Ordinal).Replace("[\"travel\"]", "[\"phish\"]", StringComparison.Ordinal));
+
+        var result = await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondPlaybooks, Fixtures.Json("identity-high"), default);
+
+        Assert.Equal((202, "Matched: travel, travel-two."), (result.StatusCode, result.Message));
+        Assert.Equal(["travel", "travel-two"], _gateway.Started.Values.Select(i => i.Playbook).Order());
+
+        // A Logic App retry doesn't start them again.
+        await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondPlaybooks, Fixtures.Json("identity-high"), default);
+        Assert.Equal(2, _gateway.Started.Count);
+    }
+
+    [Fact]
+    public async Task Playbooks_route_accepts_an_incident_nothing_matches()
+    {
+        var result = await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondPlaybooks, Fixtures.Json("identity-high"), default);
+        Assert.Equal(202, result.StatusCode);
+        Assert.Empty(_gateway.Started);
+    }
+
+    /// <summary>Otherwise a refusal on a protected account would raise an incident that sets the playbook off again, for good.</summary>
+    [Fact]
+    public async Task Playbooks_never_run_on_incidents_the_kit_raised_about_itself()
+    {
+        _kit.Use(Travel.Replace("""{ "titleContains": ["travel"] }""", """{ "everyIncident": true }""", StringComparison.Ordinal));
+        var own = Fixtures.Json("identity-high").Replace("\"labels\": []", "\"labels\": [ { \"labelName\": \"soar-audit\" } ]", StringComparison.Ordinal);
+        Assert.Contains("soar-audit", own, StringComparison.Ordinal);
+
+        Assert.Equal(202, (await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondPlaybooks, own, default)).StatusCode);
+        Assert.Empty(_gateway.Started);
+        await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondPlaybooks, Fixtures.Json("identity-high"), default);
+        Assert.Single(_gateway.Started);
+    }
+
+    private sealed class Unavailable : Core.Playbooks.IPlaybookSource
+    {
+        public Task<Core.Playbooks.PlaybookSet> GetAsync(CancellationToken ct) => throw new Core.Playbooks.PlaybooksUnavailableException("storage is down");
+    }
+
+    [Fact]
+    public async Task Playbooks_route_asks_for_a_retry_when_playbooks_cant_be_loaded()
+    {
+        var service = new Core.Playbooks.JsonPlaybookService(new Unavailable(), _kit.Enrichment, null!, _kit.Planner, _kit.History, _kit.Options, _kit.Time,
+            NullLogger<Core.Playbooks.JsonPlaybookService>.Instance);
+        var intake = new IncidentIntake(new CallerAuthorizer(_kit.Options), _gateway, service, _kit.Options, new Env(_environment), NullLogger<IncidentIntake>.Instance);
+        Assert.Equal(503, (await intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondPlaybooks, Fixtures.Json("identity-high"), default)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("travel")]
+    [InlineData("respond-everything")]
+    public async Task A_json_playbook_cant_be_called_by_name_past_its_trigger(string route)
+    {
+        _kit.Use(Travel);
+        Assert.Equal(404, (await Intake.AcceptIncidentAsync(Valid, route, Fixtures.Json("identity-high"), default)).StatusCode);
+        Assert.Empty(_gateway.Started);
+    }
+
+    [Theory]
+    [InlineData(PlaybookTypes.RespondPlaybooks)]
+    [InlineData(PlaybookTypes.RespondUndo)]
+    public async Task New_routes_check_the_caller_too(string route)
+    {
+        _kit.Use(Travel);
+        Assert.Equal(401, (await Intake.AcceptIncidentAsync(null, route, Fixtures.Json("identity-high"), default)).StatusCode);
+        Assert.Empty(_gateway.Started);
+    }
+
+    [Fact]
+    public async Task Undo_can_be_run_again_after_it_finished()
+    {
+        var result = await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondUndo, Fixtures.Json("identity-high"), default);
+        Assert.Equal(202, result.StatusCode);
+        Assert.Equal(result.InstanceId, Assert.Single(_gateway.Again));
+        await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondUser, Fixtures.Json("identity-high"), default);
+        Assert.Single(_gateway.Again);
     }
 }

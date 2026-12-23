@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Soar.Clients.Azure;
+using Soar.Clients.Content;
 using Soar.Clients.Defender;
 using Soar.Clients.Graph;
 using Soar.Clients.Http;
@@ -15,6 +16,8 @@ using Soar.Clients.Sentinel;
 using Soar.Core.Abstractions;
 using Soar.Core.Approvals;
 using Soar.Core.Audit;
+using Soar.Core.Options;
+using Soar.Core.Playbooks;
 using Soar.Core.State;
 
 namespace Soar.Clients;
@@ -75,18 +78,37 @@ public static class ServiceCollectionExtensions
             return new LogsIngestionAuditSink(new LogsIngestionClient(o.AuditEndpoint, sp.GetRequiredService<TokenCredential>()), o.AuditRuleId, o.AuditStreamName);
         });
 
-        services.AddSingleton<IIdempotencyStore>(sp =>
+        services.AddSingleton(sp => new StateTable(sp));
+        services.AddSingleton<IIdempotencyStore>(sp => sp.GetRequiredService<StateTable>().Client is { } table
+            ? new TableIdempotencyStore(table) : new InMemoryIdempotencyStore());
+        services.AddSingleton<InMemoryActionHistory>();
+        services.AddSingleton<IActionHistory>(sp => sp.GetRequiredService<StateTable>().Client is { } table
+            ? new TableActionHistory(table) : sp.GetRequiredService<InMemoryActionHistory>());
+        services.AddSingleton<IRunLimiter>(sp => sp.GetRequiredService<StateTable>().Client is { } table
+            ? new TableActionHistory(table) : sp.GetRequiredService<InMemoryActionHistory>());
+
+        services.AddHttpClient(nameof(BlobPlaybookSource))
+            .AddHttpMessageHandler(sp => new BearerTokenHandler(sp.GetRequiredService<TokenCredential>(), Options(sp).StorageScope))
+            .AddStandardResilienceHandler(o =>
+            {
+                RetryPolicy.Configure(o);
+                // On the path of an incoming incident, so give up well before the Logic App does. The last good copy covers it.
+                o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(8);
+                o.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(30);
+                o.CircuitBreaker.SamplingDuration = TimeSpan.FromSeconds(30);
+            });
+        services.AddSingleton<IPlaybookSource>(sp =>
         {
             var o = Options(sp);
-            if (o.StateTableEndpoint is null)
+            if (o.PlaybookBundleUrl is null)
             {
-                Warn(sp, "Soar:Clients:StateTableEndpoint not set; idempotency is in memory only.");
-                return new InMemoryIdempotencyStore();
+                Warn(sp, "Soar:Clients:PlaybookBundleUrl not set; no JSON playbooks run.");
+                return new StaticPlaybookSource(PlaybookSet.Empty);
             }
 
-            var table = new TableClient(o.StateTableEndpoint, o.IdempotencyTableName, sp.GetRequiredService<TokenCredential>());
-            table.CreateIfNotExists();
-            return new TableIdempotencyStore(table);
+            return new BlobPlaybookSource(() => sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(BlobPlaybookSource)), o.PlaybookBundleUrl,
+                sp.GetRequiredService<IOptions<SoarOptions>>().Value.TenantId, o.PlaybookRefresh, sp.GetRequiredService<TimeProvider>(),
+                sp.GetRequiredService<ILogger<BlobPlaybookSource>>());
         });
 
         services.AddHttpClient(nameof(ApprovalWorkflowClient)).AddStandardResilienceHandler(RetryPolicy.Configure);
@@ -137,6 +159,25 @@ public static class ServiceCollectionExtensions
         services.AddHttpClient<TClient>((sp, c) => c.BaseAddress = baseUrl(Options(sp)))
             .AddHttpMessageHandler(sp => new BearerTokenHandler(sp.GetRequiredService<TokenCredential>(), scope(Options(sp))))
             .AddStandardResilienceHandler(RetryPolicy.Configure);
+    }
+
+    /// <summary>One shared client for the state table, or null locally, where state stays in memory.</summary>
+    private sealed class StateTable
+    {
+        public StateTable(IServiceProvider sp)
+        {
+            var o = Options(sp);
+            if (o.StateTableEndpoint is null)
+            {
+                Warn(sp, "Soar:Clients:StateTableEndpoint not set; idempotency, undo records and run counts are in memory only.");
+                return;
+            }
+
+            Client = new TableClient(o.StateTableEndpoint, o.IdempotencyTableName, sp.GetRequiredService<TokenCredential>());
+            Client.CreateIfNotExists();
+        }
+
+        public TableClient? Client { get; }
     }
 
     private static ClientOptions Options(IServiceProvider sp) => sp.GetRequiredService<IOptions<ClientOptions>>().Value;

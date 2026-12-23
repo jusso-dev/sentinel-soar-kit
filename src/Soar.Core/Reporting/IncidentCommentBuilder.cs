@@ -40,7 +40,7 @@ public static class IncidentCommentBuilder
             sb.Append("<p><b>Actions</b></p><ul>");
             foreach (var o in outcomes)
             {
-                sb.Append("<li>").Append(E(o.Step.ActionName)).Append(" on <code>").Append(E(o.Step.TargetId)).Append("</code>: ")
+                sb.Append("<li>").Append(E(o.Step.Describe())).Append(" on <code>").Append(E(o.Step.TargetId)).Append("</code>: ")
                     .Append(o.Result.Status).Append(". ").Append(E(o.Result.Message));
                 if (o.ApprovedBy is not null)
                 {
@@ -83,8 +83,12 @@ public static class IncidentCommentBuilder
         {
             switch (o.Result.Status)
             {
-                // A Teams card isn't a response action, so it doesn't make the incident "actioned".
-                case ActionStatus.Succeeded when o.Step.ActionName == ActionNames.NotifyTeams:
+                // A Teams card, a tag or a task isn't a response action, so it doesn't make the incident "actioned".
+                case ActionStatus.Succeeded when ActionNames.NotAResponse.Contains(o.Step.ActionName):
+                    break;
+                // An undo with nothing else done shouldn't read as a new response.
+                case ActionStatus.Succeeded when o.Step.Undo is not null:
+                    tags.Add("soar-undone");
                     break;
                 case ActionStatus.Succeeded:
                     tags.Add("soar-actioned");
@@ -144,6 +148,11 @@ public static class IncidentCommentBuilder
             $"Related incident #{r.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? r.IncidentName} {r.Title} ({r.Severity}, {r.Status}, {r.CreatedTime:yyyy-MM-dd})"
             + (r.SameTitle ? ", same title" : "") + (r.SharedEntities is { Count: > 0 } se ? $", shares {Join(se)}" : "")));
         lines.AddRange(e.ProtectedAccounts.Select(a => $"Protected identity: {a}"));
+        foreach (var lookup in e.Lookups)
+        {
+            lines.Add($"Lookup {lookup.Name}: {lookup.Rows} row(s)");
+            lines.AddRange(lookup.Samples.Select(s => $"{lookup.Name}: {s}"));
+        }
 
         if (lines.Count > 0)
         {

@@ -49,6 +49,15 @@ public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defen
     public Task<MachineActionResult> CollectInvestigationPackageAsync(string machineId, string comment, CancellationToken ct) =>
         MachineActionAsync(machineId, "collectInvestigationPackage", new { Comment = comment }, ct);
 
+    public Task<MachineActionResult> RestrictCodeExecutionAsync(string machineId, string comment, CancellationToken ct) =>
+        MachineActionAsync(machineId, "restrictCodeExecution", new { Comment = comment }, ct);
+
+    public Task<MachineActionResult> UnrestrictCodeExecutionAsync(string machineId, string comment, CancellationToken ct) =>
+        MachineActionAsync(machineId, "unrestrictCodeExecution", new { Comment = comment }, ct);
+
+    public Task<MachineActionResult> StopAndQuarantineFileAsync(string machineId, string sha1, string comment, CancellationToken ct) =>
+        MachineActionAsync(machineId, "StopAndQuarantineFile", new { Comment = comment, Sha1 = sha1 }, ct);
+
     public async Task<string> SubmitIndicatorAsync(IndicatorSubmission indicator, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(indicator);

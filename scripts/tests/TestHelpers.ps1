@@ -54,6 +54,7 @@ function New-FakeDirectory {
     & $collect $map.Always
     $map.QuickWins.Values | ForEach-Object { & $collect $_ }
     $map.Conditional | ForEach-Object { & $collect $_ }
+    $map.Actions.Values + $map.Sources.Values | ForEach-Object { & $collect $_ }
     & $collect $map.DeployIdentity
     'Directory.ReadWrite.All', 'Mail.ReadWrite', 'IdentityRiskyUser.Read.All' | ForEach-Object { $null = $graphValues.Add($_) }
     'Machine.ReadWrite.All', 'Alert.ReadWrite.All' | ForEach-Object { $null = $mdeValues.Add($_) }

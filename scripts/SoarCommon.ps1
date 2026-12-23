@@ -369,3 +369,41 @@ function Invoke-SoarAzCli {
     if ([string]::IsNullOrWhiteSpace($text)) { return $null }
     return $text | ConvertFrom-Json -AsHashtable
 }
+
+function Read-SoarJson {
+    <#
+    .SYNOPSIS
+        Reads a JSON file as an ordered hashtable, keeping date-like strings as text.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string] $Path)
+
+    $options = @{ AsHashtable = $true }
+    if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $options.DateKind = 'String' }
+    return Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json @options
+}
+
+function Write-SoarJson {
+    <#
+    .SYNOPSIS
+        Writes a JSON file the way the repo formats them (2 spaces, final newline), so a change is a small diff.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string] $Path, [Parameter(Mandatory)] [System.Collections.IDictionary] $Value)
+
+    $json = (ConvertTo-Json -InputObject $Value -Depth 30).Replace("`r`n", "`n")
+    [System.IO.File]::WriteAllText((Join-Path (Resolve-Path -LiteralPath (Split-Path -Parent $Path)) (Split-Path -Leaf $Path)), $json + "`n")
+}
+
+function ConvertTo-SoarVersion {
+    <#
+    .SYNOPSIS
+        Parses a release tag (v1.2.3). Returns $null for anything else, including pre-release tags.
+    #>
+    [CmdletBinding()]
+    [OutputType([version])]
+    param([AllowEmptyString()] [AllowNull()] [string] $Tag)
+
+    if ($Tag -match '^v(\d+)\.(\d+)\.(\d+)$') { return [version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3]) }
+    return $null
+}

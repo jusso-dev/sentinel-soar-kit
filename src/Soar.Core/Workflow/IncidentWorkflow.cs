@@ -64,6 +64,11 @@ public static class IncidentWorkflow
             return outcomes;
         }
 
+        if (plan is { Quiet: true, Steps.Count: 0 })
+        {
+            return outcomes;
+        }
+
         {
             var toApprove = new List<PlannedStep>();
             foreach (var step in plan.Steps)

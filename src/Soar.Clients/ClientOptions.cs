@@ -36,6 +36,13 @@ public sealed class ClientOptions
     public Uri? StateTableEndpoint { get; set; }
     public string IdempotencyTableName { get; set; } = "SoarIdempotency";
 
+    /// <summary>Blob holding this client's JSON playbooks, written by GitOps. Empty means no JSON playbooks.</summary>
+    public Uri? PlaybookBundleUrl { get; set; }
+    public string StorageScope { get; set; } = "https://storage.azure.com/.default";
+
+    /// <summary>How long a loaded bundle is used before checking for a newer one.</summary>
+    public TimeSpan PlaybookRefresh { get; set; } = TimeSpan.FromMinutes(1);
+
     /// <summary>
     /// Trigger URL of the <c>approval</c> workflow on the Logic App Standard. It carries a SAS signature,
     /// so set it as a Key Vault reference, never as plain text.

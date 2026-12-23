@@ -10,6 +10,7 @@ using Soar.Core.Decisions;
 using Soar.Core.Enrichment;
 using Soar.Core.Model;
 using Soar.Core.Options;
+using Soar.Core.Playbooks;
 using Soar.Core.Reporting;
 
 namespace Soar.Core.Workflow;
@@ -28,12 +29,28 @@ public sealed class WorkflowServices(
     IAuditSink audit,
     TimeProvider time,
     BuildInfo build,
+    JsonPlaybookService playbooks,
+    UndoPlanner undo,
     ILogger<WorkflowServices> logger)
 {
-    /// <summary>Enriches (threat intel, users, devices, sign-ins, related incidents, playbook data), then plans.</summary>
+    /// <summary>
+    /// Enriches (threat intel, users, devices, sign-ins, related incidents, playbook data), then plans: with the
+    /// decision engine for the C# playbooks, or from the client's JSON for any other name.
+    /// </summary>
     public async Task<PlanResult> PlanAsync(WorkflowInput input, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(input);
+        if (input.Playbook == PlaybookTypes.RespondUndo)
+        {
+            var settings = options.CurrentValue;
+            return new PlanResult(await undo.PlanAsync(input.Incident, ct).ConfigureAwait(false), settings.Mode, settings.Approvals.TimeoutFor(input.Incident.Severity), input.Incident);
+        }
+
+        if (!PlaybookTypes.IsKnown(input.Playbook))
+        {
+            return await playbooks.PlanAsync(input, ct).ConfigureAwait(false);
+        }
+
         var incident = await enrichment.EnrichAsync(input.Incident, input.Playbook, ct).ConfigureAwait(false);
         var config = options.CurrentValue;
         return new PlanResult(decisions.Plan(incident, input.Playbook), config.Mode, config.Approvals.TimeoutFor(incident.Severity), incident);
@@ -47,6 +64,14 @@ public sealed class WorkflowServices(
             return Task.FromResult(ActionResult.Failed($"Unknown action {input.Step.ActionName}.", "unknown-action"));
         }
 
+        if (input.Step.Undo is { } record)
+        {
+            // Undo is always approval-gated. The workflow asked; check again here, as the action pipeline does.
+            return options.CurrentValue.Mode > SoarMode.DryRun && string.IsNullOrWhiteSpace(input.ApprovedBy)
+                ? Task.FromResult(ActionResult.Skipped($"Undoing {input.Step.ActionName} needs an approval.", GuardCodes.ApprovalRequired))
+                : action.RollbackAsync(record, ct, input.ApprovedBy);
+        }
+
         var request = new ActionRequest(
             input.Workflow.Incident.IncidentArmId,
             input.Step.TargetId,
@@ -55,7 +80,8 @@ public sealed class WorkflowServices(
             input.Workflow.CorrelationId,
             input.Workflow.Playbook,
             input.Step.Parameters,
-            input.Workflow.Incident);
+            input.Workflow.Incident,
+            input.Step.ModeCap);
         return action.ExecuteAsync(request, ct);
     }
 
@@ -101,7 +127,7 @@ public sealed class WorkflowServices(
                 TimeGenerated: time.GetUtcNow(),
                 IncidentId: input.Workflow.Incident.IncidentArmId,
                 Playbook: input.Workflow.Playbook,
-                Action: o.Step.ActionName,
+                Action: o.Step.Undo is null ? o.Step.ActionName : $"{o.Step.ActionName}:rollback",
                 Target: o.Step.TargetId,
                 Mode: input.Mode.ToString(),
                 Decision: $"skip:{o.Result.ErrorCode}",

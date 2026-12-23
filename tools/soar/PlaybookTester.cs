@@ -1,0 +1,143 @@
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Extensions.Options;
+using Soar.Core.Decisions;
+using Soar.Core.Model;
+using Soar.Core.Options;
+using Soar.Core.Parsing;
+using Soar.Core.Playbooks;
+using Soar.Core.Validation;
+
+namespace Soar.Cli;
+
+internal sealed record TestOutcome(string Playbook, string Test, bool Passed, IReadOnlyList<string> Problems);
+
+/// <summary>
+/// Runs a playbook against a pretend incident with the real trigger matcher and planner. Nothing is looked up: facts
+/// come from the test's <c>given</c>, and anything not given is unknown, exactly as when a lookup fails.
+/// </summary>
+internal sealed class PlaybookTester(string root)
+{
+    /// <summary>A Tuesday, 10:00 UTC, so business-hours facts don't depend on when CI runs.</summary>
+    private static readonly DateTimeOffset Now = new(2026, 11, 17, 10, 0, 0, TimeSpan.Zero);
+
+    private const string ArmId = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/a1b2c3d4-0001-4000-8000-0000000000ff";
+
+    private readonly PlaybookPlanner _planner = new(new FixedOptions(new SoarOptions { Mode = SoarMode.Enforce }));
+
+    public string SamplesFolder => Path.Combine(root, "tests", "fixtures", "incidents");
+    public IEnumerable<string> Samples => !Directory.Exists(SamplesFolder) ? [] : Directory.EnumerateFiles(SamplesFolder, "*.json").Select(p => Path.GetFileNameWithoutExtension(p)).Order(StringComparer.Ordinal);
+
+    public TestOutcome Run(PlaybookDefinition playbook, PlaybookTest test)
+    {
+        var problems = new List<string>();
+        IncidentContext incident;
+        try
+        {
+            incident = test.Incident is { } described ? Build(described) : Sample(test.Sample!);
+        }
+        catch (CliException ex)
+        {
+            return new(playbook.Id, test.Name, false, [ex.Message]);
+        }
+
+        var runs = playbook.Trigger.Matches(incident);
+        if (runs != test.Runs)
+        {
+            problems.Add(test.Runs ? "It should run for this incident, but the trigger doesn't match." : "It shouldn't run for this incident, but the trigger matches.");
+        }
+        else if (runs)
+        {
+            var plan = Plan(playbook, incident, test.Given);
+            Compare(problems, "automatically", test.Automatic, plan.Steps.Where(s => s.Mode != ActionMode.RequiresApproval));
+            Compare(problems, "after approval", test.Approval, plan.ApprovalSteps);
+            if (problems.Count > 0)
+            {
+                problems.AddRange(plan.Notes.Select(n => $"Note: {n}"));
+            }
+        }
+
+        return new(playbook.Id, test.Name, problems.Count == 0, problems);
+    }
+
+    public ResponsePlan Plan(PlaybookDefinition playbook, IncidentContext incident, IReadOnlyDictionary<string, FactValue>? given = null) =>
+        _planner.Plan(playbook, Pretend(incident, given ?? new Dictionary<string, FactValue>()), new PlanOptions(Given: given));
+
+    public IncidentContext Sample(string name)
+    {
+        var path = Path.Combine(SamplesFolder, name + ".json");
+        if (name.Contains('/', StringComparison.Ordinal) || name.Contains('\\', StringComparison.Ordinal) || !File.Exists(path))
+        {
+            throw new CliException($"There's no sample incident called \"{name}\". Samples: {string.Join(", ", Samples)}.");
+        }
+
+        return SentinelIncidentParser.TryParse(File.ReadAllText(path), out var incident, out var error) ? incident! : throw new CliException($"Sample {name}: {error}");
+    }
+
+    private static void Compare(List<string> problems, string how, IReadOnlyList<string> expected, IEnumerable<PlannedStep> planned)
+    {
+        var actual = planned.Select(s => s.ActionName).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        var wanted = expected.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (!actual.SequenceEqual(wanted))
+        {
+            problems.Add($"Expected {how}: {Show(wanted)}. It would do: {Show(actual)}.");
+        }
+
+        static string Show(List<string> names) => names.Count == 0 ? "nothing" : string.Join(", ", names);
+    }
+
+    internal static IncidentContext Build(PlaybookTestIncident t) => new()
+    {
+        IncidentArmId = ArmId,
+        IncidentNumber = 1000,
+        CreatedTime = Now,
+        Title = t.Title,
+        Severity = t.Severity,
+        ProductNames = t.Products,
+        Tactics = t.Tactics,
+        Labels = t.Tags,
+        Accounts = [.. t.Accounts.Select(a => new AccountEntity(a, null))],
+        Hosts = [.. t.Devices.Select(d => new HostEntity(MachineId(d), d))],
+        Indicators =
+        [
+            .. t.Ips.Select(v => new IndicatorEntity(IndicatorType.IpAddress, v)),
+            .. t.Domains.Select(v => new IndicatorEntity(IndicatorType.DomainName, v)),
+            .. t.Urls.Select(v => new IndicatorEntity(IndicatorType.Url, v)),
+            .. t.Files.Select(v => new IndicatorEntity(EntityValidator.IsSha1(v) ? IndicatorType.FileSha1 : IndicatorType.FileSha256, v.ToLowerInvariant())),
+        ],
+        MailMessages = [.. t.Emails.Select((m, i) => new MailMessageEntity($"00000000-0000-4000-8000-{i + 1:D12}", m.To, m.From, m.Subject, m.Verdict, "Delivered"))],
+    };
+
+    /// <summary>
+    /// Stand-ins for the things steps act on that aren't on the incident: every account has one suspicious inbox rule and
+    /// one risky app consent, no account is protected, and as many people clicked as the test says.
+    /// </summary>
+    private static IncidentContext Pretend(IncidentContext incident, IReadOnlyDictionary<string, FactValue> given)
+    {
+        var clicked = given.TryGetValue("incident.usersWhoClickedCount", out var c) && c.Items.Count == 1 && int.TryParse(c.Items[0], out var n) ? n : 0;
+        return incident with
+        {
+            Enrichment = new IncidentEnrichment
+            {
+                EnrichedAt = Now,
+                Sources = [SourceNames.ProtectedIdentities, SourceNames.InboxRules, SourceNames.OAuthGrants, SourceNames.Email],
+                InboxRules = [.. incident.Accounts.Select((a, i) => new InboxRuleFinding(a.TargetId, $"rule{i}", "..", true, true, ["forwards to external address"], "forward to external address"))],
+                OAuthGrants = [.. incident.Accounts.Select((a, i) => new OAuthGrantFinding($"testGrant{i:D8}", "app", "Test app", null, "sp", "graph", "Principal", a.TargetId, a.Upn, ["Mail.Read"], ["Mail.Read"]))],
+                Email = incident.MailMessages.Count == 0 && clicked == 0 ? null : new EmailEnrichment
+                {
+                    ClicksChecked = given.TryGetValue("incident.usersWhoClickedCount", out var known) ? known.Known : true,
+                    Clicks = [.. Enumerable.Range(1, clicked).Select(i => new UrlClick($"clicked{i}@contoso.com", "https://bad.example/", "ClickAllowed", ["Phish"], Now, null))],
+                },
+            },
+        };
+    }
+
+    private static string MachineId(string name) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..40];
+
+    private sealed class FixedOptions(SoarOptions value) : IOptionsMonitor<SoarOptions>
+    {
+        public SoarOptions CurrentValue => value;
+        public SoarOptions Get(string? name) => value;
+        public IDisposable? OnChange(Action<SoarOptions, string?> listener) => null;
+    }
+}

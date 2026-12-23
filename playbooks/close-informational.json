@@ -1,0 +1,47 @@
+{
+  "$schema": "../schemas/playbook.schema.json",
+  "id": "close-informational",
+  "name": "Close quiet informational incidents",
+  "description": "Closes Informational incidents that have no threat intelligence match and aren't part of anything bigger. Never closes one with a protected account. Leave it in DryRun for a few weeks and read what it would have closed.",
+  "owner": "SOC team",
+  "trigger": {
+    "severity": ["Informational"],
+    "notTagged": ["keep"]
+  },
+  "steps": [
+    {
+      "do": "close-incident",
+      "when": [
+        { "fact": "incident.threatIntelMatch", "is": false },
+        { "fact": "incident.relatedCount", "atMost": 0 }
+      ],
+      "with": { "classification": "BenignPositive", "comment": "Informational, no threat intelligence match and nothing related in the last week." }
+    }
+  ],
+  "limits": { "maxRunsPerHour": 100 },
+  "tests": [
+    {
+      "name": "Quiet",
+      "incident": { "title": "New app added", "severity": "Informational" },
+      "given": { "incident.threatIntelMatch": false, "incident.relatedCount": 0 },
+      "expect": { "automatic": ["close-incident"] }
+    },
+    {
+      "name": "Part of something bigger",
+      "incident": { "title": "New app added", "severity": "Informational" },
+      "given": { "incident.threatIntelMatch": false, "incident.relatedCount": 3 },
+      "expect": { "automatic": [] }
+    },
+    {
+      "name": "Never with a protected account",
+      "incident": { "title": "New app added", "severity": "Informational", "accounts": ["breakglass01@contoso.com"] },
+      "given": { "incident.threatIntelMatch": false, "incident.relatedCount": 0, "incident.involvesProtectedIdentity": true },
+      "expect": { "automatic": [] }
+    },
+    {
+      "name": "Never when the checks fail",
+      "incident": { "title": "New app added", "severity": "Informational" },
+      "expect": { "automatic": [] }
+    }
+  ]
+}

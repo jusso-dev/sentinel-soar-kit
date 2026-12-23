@@ -10,6 +10,9 @@ public interface IIdempotencyStore
 {
     Task<ActionResult?> GetAsync(string key, CancellationToken ct);
     Task SetAsync(string key, ActionResult result, CancellationToken ct);
+
+    /// <summary>Forgets a result, so the action can run again. Used when an action is undone.</summary>
+    Task RemoveAsync(string key, CancellationToken ct);
 }
 
 public static class IdempotencyKey
@@ -34,6 +37,12 @@ public sealed class InMemoryIdempotencyStore : IIdempotencyStore
     public Task SetAsync(string key, ActionResult result, CancellationToken ct)
     {
         _results[key] = result;
+        return Task.CompletedTask;
+    }
+
+    public Task RemoveAsync(string key, CancellationToken ct)
+    {
+        _results.TryRemove(key, out _);
         return Task.CompletedTask;
     }
 }

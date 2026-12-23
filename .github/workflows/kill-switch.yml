@@ -1,0 +1,88 @@
+name: Kill switch
+
+# The big red button: makes one client environment stricter, now. Off stops everything, DryRun only says what it would
+# do, ApprovalOnly asks a person before every action. It can't loosen anything.
+#
+# It takes effect in seconds once it runs, and blocks deployments to that environment until someone puts it back
+# (docs/runbook.md). Uses its own GitHub environment, <client>-<environment>-killswitch: give it no required reviewers,
+# so it works at 2 am, and limit who can run workflows instead.
+
+on:
+  workflow_dispatch:
+    inputs:
+      client:
+        description: Client short name
+        type: string
+        required: true
+      environment:
+        description: Environment
+        type: choice
+        options: [prod, pilot, dev]
+        default: prod
+      mode:
+        description: What to switch to
+        type: choice
+        options: ['Off', DryRun, ApprovalOnly]
+        default: 'Off'
+      reason:
+        description: Why? (kept in the run's summary)
+        type: string
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  # Not shared with deployments: the button never waits behind one.
+  group: killswitch-${{ inputs.client }}-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  stop:
+    name: ${{ inputs.client }}-${{ inputs.environment }} to ${{ inputs.mode }}
+    runs-on: [soar-deploy, "${{ inputs.client }}"]
+    environment: ${{ inputs.client }}-${{ inputs.environment }}-killswitch
+    timeout-minutes: 10
+    env:
+      CLIENT: ${{ inputs.client }}
+      DEPLOY_ENV: ${{ inputs.environment }}
+      MODE: ${{ inputs.mode }}
+      REASON: ${{ inputs.reason }}
+      RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Keep Azure CLI state in this job
+        shell: bash
+        run: echo "AZURE_CONFIG_DIR=$RUNNER_TEMP/azure-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+
+      - name: Azure login (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Switch
+        shell: pwsh
+        run: |
+          $app = ./scripts/Get-ClientApp.ps1 -Client $env:CLIENT -Environment $env:DEPLOY_ENV -ResourceGroup $env:RESOURCE_GROUP
+          $null = ./scripts/Set-KillSwitch.ps1 -Client $env:CLIENT -ResourceGroup $env:RESOURCE_GROUP -FunctionAppName $app.FunctionApp `
+            -Mode $env:MODE -OnlyStricter -Confirm:$false
+          @"
+          ### $env:CLIENT $env:DEPLOY_ENV is now in $env:MODE
+
+          Asked for by $env:GITHUB_ACTOR: $($env:REASON -replace '[\r\n]+', ' ')
+
+          Deployments to this environment are blocked until it's put back. See "Kill switch" in docs/runbook.md.
+          "@ | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - name: Sign out and remove Azure CLI state
+        if: always()
+        shell: bash
+        run: |
+          az logout >/dev/null 2>&1 || true
+          if [ -n "${AZURE_CONFIG_DIR:-}" ]; then rm -rf "$AZURE_CONFIG_DIR"; fi

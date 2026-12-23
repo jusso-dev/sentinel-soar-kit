@@ -16,6 +16,7 @@ using Soar.Core.Decisions;
 using Soar.Core.Guards;
 using Soar.Core.Model;
 using Soar.Core.Options;
+using Soar.Core.Playbooks;
 using Soar.Core.State;
 using Soar.Core.Workflow;
 
@@ -95,7 +96,7 @@ public sealed class Kit
             .AddMachine(DomainController, "dc01.corp.contoso.com", "Domain Controllers")
             .AddMachine(TaggedServer, "erp01.corp.contoso.com", null, "soar-no-isolate");
 
-        Services = new ActionServices(Options, Idempotency, Audit, Time, new BuildInfo("abc1234"), NullLoggerFactory.Instance);
+        Services = new ActionServices(Options, Idempotency, Audit, Time, new BuildInfo("abc1234"), NullLoggerFactory.Instance, History);
         IdentityGuard = new ProtectedIdentityGuard(Directory, Options, NullLogger<ProtectedIdentityGuard>.Instance);
         DeviceGuard = new ProtectedDeviceGuard(Defender, Options, NullLogger<ProtectedDeviceGuard>.Instance);
         AllowlistGuard = new AllowlistGuard(Options);
@@ -115,6 +116,12 @@ public sealed class Kit
             new RevokeOAuthGrantAction(Services, IdentityGuard, OAuthGrants),
             new CloseIncidentAction(Services, Incidents),
             new NotifyTeamsAction(Services, Notifications),
+            new RestrictAppExecutionAction(Services, DeviceGuard, Defender),
+            new QuarantineFileAction(Services, DeviceGuard, AllowlistGuard, Defender),
+            new AddIncidentTaskAction(Services, Incidents),
+            new TagIncidentAction(Services, Incidents),
+            new AssignIncidentAction(Services, Incidents, Directory),
+            new SetIncidentSeverityAction(Services, Incidents),
         ]);
 
         foreach (var (id, upn) in new[] { (AliceId, AliceUpn), (BobId, BobUpn), (BreakGlassId, BreakGlassUpn), (GlobalAdminId, GlobalAdminUpn) })
@@ -138,7 +145,11 @@ public sealed class Kit
             new InboxRuleEnrichmentSource(MailboxRules, Options),
             new OAuthGrantEnrichmentSource(OAuthGrants, Directory, Options),
         ], Options, Time, NullLogger<EnrichmentService>.Instance);
-        Workflow = new WorkflowServices(Decisions, Actions, Enrichment, Incidents, ApprovalRequester, Options, Audit, Time, Services.Build, NullLogger<WorkflowServices>.Instance);
+        Planner = new PlaybookPlanner(Options);
+        JsonPlaybooks = new JsonPlaybookService(Playbooks, Enrichment, new PlaybookLookupRunner(Hunting, SentinelLogs, NullLogger<PlaybookLookupRunner>.Instance),
+            Planner, History, Options, Time, NullLogger<JsonPlaybookService>.Instance);
+        Workflow = new WorkflowServices(Decisions, Actions, Enrichment, Incidents, ApprovalRequester, Options, Audit, Time, Services.Build,
+            JsonPlaybooks, new UndoPlanner(History, Actions), NullLogger<WorkflowServices>.Instance);
         Reports = new WeeklyReportService(SentinelLogs, Notifications, Options, Time, NullLogger<WeeklyReportService>.Instance);
     }
 
@@ -161,6 +172,10 @@ public sealed class Kit
     public EnrichmentService Enrichment { get; }
     public WeeklyReportService Reports { get; }
     public InMemoryIdempotencyStore Idempotency { get; } = new();
+    public InMemoryActionHistory History { get; } = new();
+    public StaticPlaybookSource Playbooks { get; } = new(PlaybookSet.Empty);
+    public PlaybookPlanner Planner { get; }
+    public JsonPlaybookService JsonPlaybooks { get; }
     public InMemoryAuditSink Audit { get; } = new();
     public ActionServices Services { get; }
     public ProtectedIdentityGuard IdentityGuard { get; }
@@ -174,6 +189,15 @@ public sealed class Kit
     /// <summary>Total number of response API calls made across all fakes.</summary>
     public int ResponseCalls => Identity.Calls.Count + Defender.Calls.Count + Email.Calls.Count
         + MailboxRules.Deleted.Count + OAuthGrants.Deleted.Count + Incidents.Closed.Count;
+
+    /// <summary>Switches a JSON playbook on for this tenant.</summary>
+    public PlaybookDefinition Use(string json, SoarMode mode = SoarMode.Enforce)
+    {
+        var read = PlaybookReader.Read(json);
+        var playbook = read.Playbook ?? throw new InvalidOperationException(string.Join(Environment.NewLine, read.Errors));
+        Playbooks.Current = new PlaybookSet("0123456789abcdef", [.. Playbooks.Current.Playbooks, new ActivePlaybook(playbook, mode)], []);
+        return playbook;
+    }
 
     public static ActionRequest Request(string target, string? approvedBy = null, IReadOnlyDictionary<string, string>? parameters = null) =>
         new(IncidentArmId, target, "test", approvedBy, "corr-1", "test-playbook", parameters);

@@ -1,0 +1,46 @@
+{
+  "$schema": "../schemas/playbook.schema.json",
+  "id": "admin-at-risk",
+  "name": "Admin account at risk",
+  "description": "The kit never acts on admin accounts by itself, so this gets a person there fast and gives them the steps to follow by hand.",
+  "owner": "SOC team",
+  "trigger": {
+    "products": ["Microsoft Entra ID Protection", "Microsoft Defender for Identity", "Microsoft Defender for Cloud Apps"],
+    "severity": ["Medium", "High"],
+    "mustHave": ["account"]
+  },
+  "steps": [
+    {
+      "do": "set-incident-severity",
+      "when": { "fact": "user.isAdmin", "is": true },
+      "with": { "severity": "High" }
+    },
+    {
+      "do": "notify-teams",
+      "when": { "fact": "user.isAdmin", "is": true },
+      "with": { "message": "Admin account on this incident: {{user.name}} ({{user.roles}}). The kit won't act on it, so someone needs to.", "priority": true }
+    },
+    {
+      "do": "add-incident-task",
+      "when": { "fact": "user.isAdmin", "is": true },
+      "with": {
+        "title": "Contain the admin account by hand",
+        "description": "1. Ring the admin on a known number. 2. If the sign-in wasn't theirs: revoke sessions, reset the password and remove unknown MFA methods. 3. In PIM, deactivate active roles. 4. Review Entra audit logs for changes this account made since the first alert."
+      }
+    }
+  ],
+  "tests": [
+    {
+      "name": "Admin",
+      "incident": "identity-high",
+      "given": { "user.isAdmin": true },
+      "expect": { "automatic": ["set-incident-severity", "notify-teams", "add-incident-task"] }
+    },
+    {
+      "name": "Not an admin",
+      "incident": "identity-high",
+      "given": { "user.isAdmin": false },
+      "expect": { "automatic": [] }
+    }
+  ]
+}

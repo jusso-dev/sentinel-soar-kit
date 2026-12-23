@@ -13,7 +13,10 @@
         Resource  Graph | WindowsDefenderATP
         AppId     resource application ID
         Value     app role value, for example User.RevokeSessions.All
-        Reasons   always, quickWins.phishing, ...
+        Reasons   always, quickWins.phishing, playbooks.ransomware, ...
+
+    JSON playbooks the client has switched on ("playbooks" in the config, any mode but Off) add the roles their
+    actions and facts need. DryRun counts too, so a playbook has its permissions before it's allowed to act.
 
     Quick-win toggles can be booleans ("phishing": true) or objects with an "enabled" property, so the C# side can
     grow per-quick-win settings without breaking this script. An enabled quick win that the map doesn't know is
@@ -22,6 +25,8 @@
     Read-only. Makes no network calls.
 .PARAMETER ConfigPath
     Path to clients/<name>/soar.config.json.
+.PARAMETER Root
+    Repo root, for the playbooks folder. Defaults to the parent of this script's folder.
 .PARAMETER AsJson
     Emit JSON instead of objects.
 .EXAMPLE
@@ -32,6 +37,7 @@
 [CmdletBinding()]
 param(
     [string] $ConfigPath,
+    [string] $Root = (Join-Path $PSScriptRoot '..'),
     [switch] $AsJson
 )
 
@@ -105,6 +111,55 @@ foreach ($name in $enabled) {
     $entry = $map.QuickWins[$name]
     foreach ($resource in $entry.Keys | Sort-Object) {
         Add-Requirement -Resource $resource -Values $entry[$resource] -Reason "quickWins.$name"
+    }
+}
+
+function Add-MapEntry {
+    param([string] $Section, [string] $Name, [string] $Reason)
+
+    if (-not $map[$Section].ContainsKey($Name)) {
+        Write-Warning "$Reason uses $($Section.ToLowerInvariant().TrimEnd('s')) '$Name', which SoarPermissionMap.psd1 doesn't list, so no API roles are requested for it."
+        return
+    }
+    $entry = $map[$Section][$Name]
+    foreach ($resource in $entry.Keys | Sort-Object) {
+        Add-Requirement -Resource $resource -Values $entry[$resource] -Reason $Reason
+    }
+}
+
+$playbooks = if ($config.Contains('playbooks') -and $config['playbooks'] -is [System.Collections.IDictionary]) { $config['playbooks'] } else { @{} }
+$running = @($playbooks.Keys | Where-Object { $playbooks[$_] -ne 'Off' } | Sort-Object)
+if ($running.Count -gt 0) {
+    $catalog = Get-Content -LiteralPath (Join-Path $Root 'playbooks/catalog.json') -Raw | ConvertFrom-Json -AsHashtable
+    $actions = @{}
+    foreach ($a in $catalog.actions) { $actions[$a.name] = $a }
+
+    foreach ($id in $running) {
+        # The client's own copy wins over the library's, as in the bundle.
+        $file = @((Join-Path (Split-Path -Parent $ConfigPath) "playbooks/$id.json"), (Join-Path $Root "playbooks/$id.json")) |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+        if (-not $file) {
+            Write-Warning "playbooks.$id is switched on but there's no playbook called '$id'; no API roles requested for it."
+            continue
+        }
+
+        $playbook = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -AsHashtable
+        $reason = "playbooks.$id"
+        foreach ($step in $playbook.steps) {
+            Add-MapEntry -Section Actions -Name $step.do -Reason $reason
+            $action = $actions[$step.do]
+            if (-not $action) { continue }
+            $target = if ($step.Contains('to')) { $action.targets | Where-Object { $_.name -eq $step.to } } else { $action.targets[0] }
+            foreach ($source in @($action.sources) + @($target.sources)) { Add-MapEntry -Section Sources -Name $source -Reason $reason }
+        }
+
+        # Facts appear as "fact": "user.riskLevel" or {{user.riskLevel}}, both inside the steps.
+        $text = $playbook.steps | ConvertTo-Json -Depth 30 -Compress
+        foreach ($fact in $catalog.facts | Where-Object { $_.source }) {
+            if ($text -match "(`"|\{\{\s*)$([regex]::Escape($fact.name))(`"|\s*\}\})") {
+                Add-MapEntry -Section Sources -Name $fact.source -Reason $reason
+            }
+        }
     }
 }
 

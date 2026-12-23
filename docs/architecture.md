@@ -1,8 +1,8 @@
 # Architecture: components, permissions and security boundaries
 
-This is the reference for what the Sentinel SOAR kit deploys into a client tenant, which identity can do what, and where the trust boundaries sit. It describes the code and Bicep as built in `main` (Nov 2026). `DESIGN.md` has the reasoning and history behind each choice; this document only states the result.
+This is the reference for what the Sentinel SOAR kit deploys into a client tenant, which identity can do what, and where the trust boundaries sit. It describes the code and Bicep as built (Dec 2026). `DESIGN.md` has the reasoning and history behind each choice; this document only states the result.
 
-Sections 1 to 9 are the security reference: what is deployed, who can do what, and where the boundaries are. Sections 10 to 17 explain how it works inside: the responder's functions and layers, the orchestration, the action pipeline, each playbook, where state lives, observability, configuration and the local harness. Section 18 covers the phishing starter sample. The threat model (STRIDE per data flow, attack paths, blast radius by identity, and every security control in one list) is in [threat-model.md](threat-model.md).
+Sections 1 to 9 are the security reference: what is deployed, who can do what, and where the boundaries are. Sections 10 to 17 explain how it works inside: the responder's functions and layers, the orchestration, the action pipeline, each playbook, where state lives, observability, configuration and the local harness. Section 18 covers the phishing starter sample, and section 19 JSON playbooks and GitOps. The diagrams were drawn before section 19 was built and don't show it. The threat model (STRIDE per data flow, attack paths, blast radius by identity, and every security control in one list) is in [threat-model.md](threat-model.md).
 
 PDFs: this document with every diagram, [architecture.pdf](architecture.pdf) (A4), and the diagrams alone at full size, [architecture-diagrams.pdf](architecture-diagrams.pdf) (A3 landscape, one per page).
 
@@ -34,6 +34,7 @@ Contents:
 16. [Configuration flow](#16-configuration-flow)
 17. [Local development harness](#17-local-development-harness)
 18. [Phishing starter sample](#18-phishing-starter-sample)
+19. [JSON playbooks and GitOps](#19-json-playbooks-and-gitops)
 
 ---
 
@@ -60,9 +61,9 @@ All names follow `infra/main.bicep`. `<client>` is the client name, `<env>` the 
 |---|---|---|---|
 | Responder | Function app `func-soar-<client>-<hash>` on Flex Consumption (`asp-func-soar-<client>`), .NET 10 isolated, Durable Functions | All decisions and every response action | Public network access off (standard and strict tiers); Easy Auth required, 401 on no token; HTTPS only, TLS 1.2; basic publishing credentials off; VNet integration, route all |
 | Responder identity | User-assigned managed identity `id-soar-responder` | The only identity that calls Graph, Defender and Sentinel write APIs | See section 4.1 |
-| Thin triggers | Logic App Standard `la-soar-<client>-<hash>` on WS1 (`asp-la-soar-<client>`), system-assigned identity | 7 Sentinel-triggered workflows (`notify`, `respond-user`, `respond-device`, `respond-email`, `respond-ioc`, `respond-inbox-rule`, `respond-oauth-consent`) and 2 helpers (`approval`, `post-card`) | Inbound: public endpoint restricted to the `AzureSentinel` service tag (optionally `AzureConnectors`), plus a private endpoint; outbound: VNet integration; FTP and basic publishing off; secure inputs and outputs on approval actions |
+| Thin triggers | Logic App Standard `la-soar-<client>-<hash>` on WS1 (`asp-la-soar-<client>`), system-assigned identity | 9 Sentinel-triggered workflows (`notify`, `respond-user`, `respond-device`, `respond-email`, `respond-ioc`, `respond-inbox-rule`, `respond-oauth-consent`, `respond-playbooks`, and `respond-undo`, which people run by hand) and 2 helpers (`approval`, `post-card`) | Inbound: public endpoint restricted to the `AzureSentinel` service tag (optionally `AzureConnectors`), plus a private endpoint; outbound: VNet integration; FTP and basic publishing off; secure inputs and outputs on approval actions |
 | API connections | `azuresentinel`, `teams`, `office365` managed connections with access policies for the Logic App identity | Sentinel trigger, Teams cards, optional email | Sentinel connection authenticates with the Logic App identity; Teams and Office 365 are authorised once by `svc-soar-teams` |
-| Function storage | `stsoarfn<client><hash>` | Durable Functions state, Flex deployment package, idempotency table | Shared key access off (identity only); public access off; private endpoints for blob, queue, table and file |
+| Function storage | `stsoarfn<client><hash>` | Durable Functions state, Flex deployment package, idempotency table (also undo records and run counts), JSON playbook bundle | Shared key access off (identity only); public access off; private endpoints for blob, queue, table and file |
 | Logic App storage | `stsoarla<client><hash>` | Workflow runtime and content share | Public access off; private endpoints. Shared key stays on because the Workflow Service Plan can't run without it (policy exemption, DESIGN V3) |
 | Key Vault | `kv-soar-<client><hash>` | The two workflow trigger URLs (`approval-workflow-url`, `post-card-workflow-url`), read through Key Vault references | RBAC mode, soft delete, purge protection, public access off, private endpoint |
 | Telemetry | Application Insights `appi-soar-<client>` into Log Analytics `law-soar-telemetry` | Traces, exceptions, metrics | Local auth off (Entra only), ingestion and query through AMPLS |
@@ -71,12 +72,13 @@ All names follow `infra/main.bicep`. `<client>` is the client name, `<env>` the 
 | Network | VNet `vnet-soar-<client>`, NSGs, NAT gateway `ng-soar-<client>` (standard) or Azure Firewall Basic `afw-soar-<client>` with route table (strict), 10 private DNS zones | Section 3 | |
 | Deploy runner | VM `vm-soar-runner-<client>` (Ubuntu, B2s) | Runs `deploy-client.yml` inside the VNet | No public IP; SSH keys only; inbound from the VNet only; labels `soar-deploy,<client>`, no default labels |
 | Platform controls | Azure Policy assignments, `CanNotDelete` locks, diagnostic settings, Defender for Storage, metric and log alerts | Section 8 | Built-in policy definitions, deny where available |
+| Workbook | `SOAR operations: <client>` | What the kit did, who approved it, what's still in DryRun | Reads `SoarAudit_CL` and `SecurityIncident` with the viewer's own access |
 
 ### 2.2 In the client's Sentinel workspace
 
 | Component | Purpose |
 |---|---|
-| Automation rules (Bicep `sentinelAutomationRules.bicep`) | Order 1: label rules for break-glass, privileged role and OAuth consent incidents. Order 2: `notify` on every new incident. Orders 10 and 20: severity triage. Orders 50 to 55: run the `respond-*` workflows. |
+| Automation rules (Bicep `sentinelAutomationRules.bicep`) | Order 1: label rules for break-glass, privileged role and OAuth consent incidents, and for incidents the kit raises about itself. Order 2: `notify` on every new incident. Orders 10 and 20: severity triage. Orders 50 to 55: run the `respond-*` workflows. Order 90: `respond-playbooks` on every new incident. |
 | Analytics rules (`sentinelAnalyticsRules.bicep`) | Break-glass account sign-in, privileged role assigned outside PIM, risky OAuth consent, and three rules on `SoarAudit_CL`: action attempted on a protected target, runaway automation, failed actions |
 | `SoarAudit_CL` custom table | One row per planned step: incident, playbook, action, target, mode, decision, approver, result, error code, correlation ID, idempotency key, duration, Git SHA |
 
@@ -100,7 +102,8 @@ All names follow `infra/main.bicep`. `<client>` is the client name, `<env>` the 
 | Enrichment (`Core/Enrichment`) | Graph user, groups and roles; risky user (P2); Defender machine; TI matches from `ThreatIntelIndicators`; Advanced Hunting for email, clicks and sign-ins |
 | Decision engine (`Core/Decisions`) | Turns an enriched incident into planned steps, each marked Auto or Approval |
 | Guards (`Core/Guards`) | Protected identity (group, protected role, UPN pattern), protected device (tag, group, list), allowlists, fan-out caps. Run inside every action, not just at planning |
-| Actions (`Core/Actions`) | 13 actions: `revoke-sessions`, `disable-user`, `confirm-compromised`, `force-password-change`, `isolate-device`, `run-av-scan`, `collect-package`, `block-indicator`, `soft-delete-email`, `delete-inbox-rule`, `revoke-oauth-grant`, `close-incident`, `notify-teams` |
+| Actions (`Core/Actions`) | 19 actions, listed in section 12 |
+| JSON playbooks (`Core/Playbooks`, `Clients/Content`) | Reads the client's playbooks, matches incidents to them and plans the steps (section 19) |
 | Approvals (`Core/Approvals`, `Triggers/ApprovalCallbackTrigger`) | Validates the responder's UPN, approver group membership, enabled account, not self-approval; re-posts the card on an unaccepted response, up to 3 rounds |
 | Write-back and audit (`Core/Reporting`, `Clients/Azure/LogsIngestionAuditSink`) | Incident comment and tags; one audit row per step, including steps that never ran |
 | Weekly report (`Timers/WeeklyReportTimer`) | Summary card, default Sunday 22:00 UTC |
@@ -162,7 +165,7 @@ Principle: separate identities by blast radius, and keep the one identity that c
 
 ### 4.2 Responder API permissions
 
-The source of truth is `scripts/SoarPermissionMap.psd1`. A client admin grants these with `Grant-AppRoles.ps1` through PIM; the pipeline only checks them read-only with `Test-AppRoles.ps1` and fails on drift. Roles for a quick win are only granted when the client's config enables it.
+The source of truth is `scripts/SoarPermissionMap.psd1`. A client admin grants these with `Grant-AppRoles.ps1` through PIM; the pipeline only checks them read-only with `Test-AppRoles.ps1` and fails on drift. Roles for a quick win are only granted when the client's config enables it. JSON playbooks add the roles their own actions and facts need, by the same rule.
 
 | API | Role | Granted when | Used for |
 |---|---|---|---|
@@ -182,6 +185,7 @@ The source of truth is `scripts/SoarPermissionMap.psd1`. A client admin grants t
 | Graph | `Application.Read.All` | `riskyOAuthConsent` | App, publisher and scope details on the card |
 | WindowsDefenderATP | `Machine.Read.All` | `enrichmentComment`, `deviceMalware` | Machine lookup, tags (protected-device guard) |
 | WindowsDefenderATP | `Machine.Scan`, `Machine.CollectForensics`, `Machine.Isolate`, `Machine.RestrictExecution` | `deviceMalware` | Device response actions |
+| WindowsDefenderATP | `Machine.StopAndQuarantine` | A JSON playbook that uses `quarantine-file` | Stop and quarantine a file |
 
 Not granted on purpose: `Directory.ReadWrite.All`, `User.ReadWrite.All`, `Mail.Send`, `Mail.ReadWrite`, any `RoleManagement.ReadWrite.*`, `AppRoleAssignment.ReadWrite.All`, `Machine.ReadWrite.All`.
 
@@ -194,6 +198,7 @@ Not granted on purpose: `Directory.ReadWrite.All`, `User.ReadWrite.All`, `Mail.S
 | `gh-deploy-<client>` (GitHub OIDC, no secret) | `rg-soar-<env>` | Contributor; Role Based Access Control Administrator, conditioned to the roles in 4.1 (condition syntax to verify, DESIGN 8); Resource Policy Contributor; Locks Contributor | Reach any other client's subscription or tenant |
 | | Sentinel workspace | Microsoft Sentinel Contributor; Log Analytics Contributor (custom table, rules) | |
 | | SOAR Key Vault | SOAR Key Vault Secret Writer (`setSecret` only) | Read any secret |
+| | `soar-content` container | Storage Blob Data Contributor, on that container only | Read or change Durable state, idempotency records or the Function package |
 | | Entra | Graph `Application.Read.All` (drift check); `Responder.Invoke` (smoke test, only posts while the client is in DryRun or Off) | Grant any app role; call Graph or Defender response APIs |
 | Client admin | Entra, through PIM | Runs the onboarding scripts and `Grant-AppRoles.ps1` (`AppRoleAssignment.ReadWrite.All`, held only while active) | Standing access |
 | MSP engineers | `rg-soar-<env>` through Azure Lighthouse | Eligible (PIM): Microsoft Sentinel Contributor, Logic App Contributor; deploy group: Contributor, and User Access Administrator limited to assigning Sentinel Responder and Sentinel Automation Contributor to managed identities. Permanent: Reader | Owner (Lighthouse can't delegate it); Entra, Graph consent or the Defender portal (Lighthouse doesn't cover them) |
@@ -249,7 +254,7 @@ Timeouts: 30 minutes for High, 4 hours otherwise. A timeout takes no action.
 
 ![Deployment path](architecture/img/07-deployment.png)
 
-`deploy-client.yml`, dispatched with a client and a release tag:
+`deploy-client.yml`, started by `gitops.yml` (section 19) or by hand with a client and a release tag. It stops if the kill switch is on:
 
 1. Runs on that client's runner inside its VNet, in the `<client>-pilot` or `<client>-prod` GitHub environment (required reviewers).
 2. Signs in as `gh-deploy-<client>` through OIDC. Nothing is stored on the runner between jobs.
@@ -258,8 +263,9 @@ Timeouts: 30 minutes for High, 4 hours otherwise. A timeout takes no action.
 5. Zip deploys the Logic App workflows.
 6. Bicep pass 2 with the automation rules.
 7. Writes the two workflow trigger URLs to Key Vault (set-only role), refreshes Key Vault references and restarts.
-8. `Test-AppRoles.ps1` fails the run if app role grants drift from the release.
-9. Smoke test, only if the client is in DryRun or Off.
+8. Publishes the client's JSON playbooks.
+9. `Test-AppRoles.ps1` fails the run if app role grants drift from the release.
+10. Smoke test, only if the client is in DryRun or Off.
 
 Release assets come from a tag on `main` and include `SHA256SUMS`. Infra, scripts and schemas are checked out at the tag; client config comes from `main` only (deployment branch rule).
 
@@ -269,9 +275,10 @@ The Aspire AppHost (`src/Soar.AppHost`) is a local development harness only. It 
 
 | Layer | Control | Where |
 |---|---|---|
-| Kill switch | `Soar__Mode` = `Enforce`, `ApprovalOnly`, `DryRun` (default if missing) or `Off`, re-read on every action; per-action `Enabled` switches; disable automation rules; disable the Logic App | `SoarOptions`, `Set-KillSwitch.ps1`, runbook |
+| Kill switch | `Soar__Mode` = `Enforce`, `ApprovalOnly`, `DryRun` (default if missing) or `Off`, re-read on every action; per-action `Enabled` switches; disable automation rules; disable the Logic App. While it's on, deployments are refused, so an automatic one can't undo it | `SoarOptions`, `Set-KillSwitch.ps1`, runbook |
 | Protected identities | Group `SOAR-Protected-Identities`, 12 default protected directory roles plus any configured (active or eligible), UPN patterns. Checked inside every action; a failed lookup refuses the action (`guard-error`) | `Core/Guards` |
 | Protected devices | MDE tag `soar-no-isolate`, protected device groups, named list | `Core/Guards` |
+| Runaway limit | A JSON playbook that runs more than 25 times in an hour (configurable) needs approval for everything. A count that fails means the same | `JsonPlaybookService` |
 | Fan-out caps | 5 users, 10 devices, 20 indicators per incident; above that, approval is forced | `DecisionEngine` |
 | Approval | Named approver in `SOAR-Approvers`, no self-approval, re-validated in code | `Core/Approvals` |
 | Idempotency | `sha256(incident + action + target)` in Table Storage; one orchestration per incident and type; pending Defender actions checked first | `ResponseActionBase`, Durable instance IDs |
@@ -316,7 +323,7 @@ The code is in three layers:
 | Project | Holds | Depends on |
 |---|---|---|
 | `Soar.Responder` | Function triggers, the orchestrator, activities, intake, offline clients for local runs | Core, Clients, ServiceDefaults |
-| `Soar.Core` | All logic, no I/O: parsing, validation, enrichment sources, the decision engine, guards, the 13 actions, approvals, cards, comment builder, weekly report, options. Talks to the outside only through the interfaces in `Abstractions/Clients.cs` | nothing in the kit |
+| `Soar.Core` | All logic, no I/O: parsing, validation, enrichment sources, the decision engine, JSON playbooks, guards, the 19 actions, approvals, cards, comment builder, weekly report, options. Talks to the outside only through the interfaces in `Abstractions/Clients.cs` | nothing in the kit |
 | `Soar.Clients` | The implementations of those interfaces: Graph, Defender, Sentinel (ARM write-back, Log Analytics queries), the two workflow clients, the Logs Ingestion audit sink and the Table Storage idempotency store | Core |
 | `Soar.ServiceDefaults` | OpenTelemetry and health checks for the Aspire harness only; a no-op unless `SOAR_ASPIRE_HOSTED` is set | nothing in the kit |
 
@@ -329,7 +336,8 @@ The code is in three layers:
 | `Enrichment` | `EnrichmentService` and 9 sources: protected account, threat intel, user, sign-in, device, related incident, email, inbox rule, OAuth grant |
 | `Decisions` | `DecisionEngine`, `PlannedStep`, `ResponsePlan`, fan-out caps |
 | `Guards` | `ProtectedIdentityGuard`, `ProtectedDeviceGuard`, `AllowlistGuard` |
-| `Actions` | `ResponseActionBase` (section 12) and the 13 actions |
+| `Actions` | `ResponseActionBase` (section 12) and the 19 actions |
+| `Playbooks` | JSON playbooks (section 19): the reader, conditions, planner and catalogue |
 | `Approvals` | `ApprovalRequest`, `ApprovalDecision`, `ApprovalValidator` |
 | `Workflow` | `IncidentWorkflow` (orchestration logic, testable without Durable), `WorkflowServices` |
 | `State`, `Audit` | Idempotency key and store interface; `AuditRecord` and sink interface (in-memory fallbacks) |
@@ -393,7 +401,7 @@ Every response action derives from `ResponseActionBase`, which runs the same che
 
 | Step | Check | On refusal |
 |---|---|---|
-| 1 | Kill switch: `Soar:Mode` is not `Off`, and `Soar:Actions:<Name>:Enabled` is not false. Options are re-read for every action, so flipping the mode stops actions already queued | `disabled` |
+| 1 | Kill switch: the mode is not `Off` (a JSON playbook's own mode applies when it's stricter than `Soar:Mode`), and `Soar:Actions:<Name>:Enabled` is not false. Options are re-read for every action, so flipping the mode stops actions already queued | `disabled` |
 | 2 | Idempotency: `sha256(upper(incident ARM ID), action, upper(target))`. A repeat returns the stored result and does nothing. If the lookup itself fails, the action does not run | `duplicate`, or Failed `idempotency-error` |
 | 3 | Guards, failing closed: protected identity (group, protected directory role active or eligible, UPN pattern), protected device (tag, group, list), allowlists, target format | Skipped with the guard code, e.g. `protected`, `guard-error` |
 | 4 | Approval: an approval-gated action never runs without a named approver | Skipped |
@@ -414,8 +422,12 @@ Actions:
 | `soft-delete-email` | Graph `security/analyzedEmails` remediation | message |
 | `delete-inbox-rule` | Graph mailbox rules | rule |
 | `revoke-oauth-grant` | Graph `oauth2PermissionGrants` | grant |
-| `close-incident` | ARM Sentinel incident | incident |
-| `notify-teams` | `post-card` workflow | SOC channel |
+| `restrict-app-execution` | Defender for Endpoint `restrictCodeExecution` | device |
+| `quarantine-file` | Defender for Endpoint `StopAndQuarantineFile` (also refused for an allowlisted hash) | file on a device |
+| `add-incident-task`, `tag-incident`, `assign-incident`, `set-incident-severity`, `close-incident` | ARM Sentinel incident | incident |
+| `notify-teams` | `post-card` workflow | SOC channel, and optionally email |
+
+Actions that can be reversed leave an undo record. The `respond-undo` workflow, run by hand from an incident, puts them all on one approval card and reverses them once approved.
 
 ## 13. Playbook catalogue
 
@@ -434,6 +446,7 @@ Each Sentinel automation rule runs one thin workflow on incident creation. Every
 | 53 | Respond: known-bad indicator | IP, URL or file hash entity | `respond-ioc` | always on | `block-indicator` only with a TI match: hashes and URLs auto, IPs and domains approval |
 | 54 | Respond: inbox rule or forwarding | Defender for Office 365 or Cloud Apps inbox rule titles | `respond-inbox-rule` | `inboxRules` | `delete-inbox-rule` approval per suspicious rule; mailbox forwarding is a manual note |
 | 55 | Respond: risky OAuth consent | `soar-oauth-consent` label, App Governance, or Cloud Apps consent alert | `respond-oauth-consent` | `riskyOAuthConsent` | `revoke-oauth-grant` approval (high-risk scopes only) and `revoke-sessions` approval per user. Disabling the service principal stays manual |
+| 90 | Respond: JSON playbooks | none | `respond-playbooks` | always on | Every JSON playbook the client has switched on whose own trigger matches (section 19) |
 
 ![Adding a playbook](architecture/img/16-extending.png)
 
@@ -449,6 +462,8 @@ After planning, the fan-out caps (5 users, 10 devices, 20 indicators per inciden
 |---|---|---|---|
 | Durable task hub `SoarResponder` | `stsoarfn` tables (`SoarResponderInstances`, `SoarResponderHistory`), queues and blobs | Orchestration state, history, pending approvals (the external event wait) | `id-soar-responder` only; shared key off |
 | `SoarIdempotency` table | `stsoarfn` | PartitionKey = first 2 hex of the key, RowKey = key; `Status`, `Message`, `ExternalId`, `ErrorCode` | `id-soar-responder` only |
+| Undo records and run counts | Same table, partitions `undo-<hash>` and `runs` | What was done and how to reverse it, for each incident; how often each JSON playbook ran this hour | `id-soar-responder` only |
+| JSON playbook bundle | `stsoarfn` container `soar-content`, blob `playbooks.json` | The client's playbooks with their modes, tenant ID and Git commit. No secrets | Deploy identity writes, responder reads |
 | Flex deployment package | `stsoarfn` container `app-package` | The published Function zip | Deploy identity writes, the host reads |
 | Logic App runtime | `stsoarla` | Workflow run state and content share | Logic App (shared key, see section 9) |
 | Key Vault `kv-soar` | Secrets `approval-workflow-url`, `post-card-workflow-url` | Workflow trigger URLs (SAS), seeded as `https://workflow-url-pending.invalid/` and set by the pipeline | Responder reads through Key Vault references; pipeline set-only |
@@ -484,10 +499,10 @@ The weekly report (`WeeklyReportService`) is skipped when the mode is Off or `we
 
 ![Configuration flow](architecture/img/14-config-flow.png)
 
-Each client has one file, `clients/<client>/soar.config.json`, the only file to edit for a new client, validated by `schemas/soar.config.schema.json` and `Test-ClientConfig.ps1` in CI. It holds IDs and switches, never secrets. Required keys: `client`, `tenantId`, `mode`, `protectedIdentities`, `approvals`, `network`, `deployment`. Others: `actions`, `allowlist`, `businessHours`, `callers`, `enrichment`, `fanOut`, `indicators`, `licences`, `noiseReduction`, `phishing`, `pilot`, `protectedDevices`, `quickWins`, `report`.
+Each client has one file, `clients/<client>/soar.config.json`, the only file to edit for a new client, validated by `schemas/soar.config.schema.json` and `Test-ClientConfig.ps1` in CI. It holds IDs and switches, never secrets. Required keys: `client`, `tenantId`, `mode`, `protectedIdentities`, `approvals`, `network`, `deployment`. Others: `actions`, `allowlist`, `businessHours`, `callers`, `enrichment`, `fanOut`, `indicators`, `licences`, `noiseReduction`, `phishing`, `pilot`, `playbooks`, `protectedDevices`, `quickWins`, `report`.
 
 1. `params.<env>.bicepparam` loads the file with `loadJsonContent` for the infrastructure choices: client name, network tier and address space, quick wins (which decide app role grants, automation and analytics rules), and every client-specific ID in `deployment` (workspace, responder app, Teams team and channels, break-glass accounts, deploy principal). The bicepparam files themselves are never edited. `Test-ClientConfig.ps1` refuses a config that still holds a template value.
-2. `ConvertTo-AppSettings.ps1` flattens everything else (not `client`, `network` or `deployment`) into `Soar__*` app settings (`__` for nesting, `__0` for arrays), skips empty values so code defaults apply, and refuses any value that looks like a secret.
+2. `ConvertTo-AppSettings.ps1` flattens everything else (not `client`, `network`, `deployment` or `playbooks`) into `Soar__*` app settings (`__` for nesting, `__0` for arrays), skips empty values so code defaults apply, and refuses any value that looks like a secret.
 3. `infra/main.bicep` merges `union(defaults, soar settings, infra settings)`, so values only infra knows (tenant, identity client ID, workspace, DCE and DCR, table endpoint, the Logic App's client ID as the only allowed caller, Key Vault references) always win.
 4. At runtime `SoarOptions` binds `Soar` and `ClientOptions` binds `Soar:Clients`. A missing mode means `DryRun`; a missing quick win means on; `Soar__Actions__<Name>__Enabled=false` switches one action off. `Set-KillSwitch.ps1` changes the mode without a deployment.
 
@@ -516,3 +531,31 @@ It deploys from its own `infra/main.bicep` into the workspace's resource group, 
 ![Phishing starter flow](architecture/img/18-starter-flow.png)
 
 Its design document, [samples/phishing-starter/DESIGN.md](../samples/phishing-starter/DESIGN.md), has the resources, the run step by step, the function contract, the security model, local run and deploy steps, and how each part maps to the kit. CI builds it, runs its tests and lints its Bicep.
+
+## 19. JSON playbooks and GitOps
+
+How to use them: [playbooks.md](playbooks.md) and [gitops.md](gitops.md). This section is how they work.
+
+**From Git to the responder.** The `soar` tool, from the release the client runs, checks the client's playbooks and builds one bundle. The client's own runner uploads it to `soar-content/playbooks.json` as `gh-deploy-<client>`. The responder (`BlobPlaybookSource`) makes a conditional request at most once a minute, over the private endpoint, and swaps in a new bundle without a restart.
+
+| If | The responder |
+|---|---|
+| Storage is down, or the bundle is broken, too big or for another tenant | Keeps the last good playbooks and logs an error, which raises an alert |
+| It has just started and has no copy | Returns 503, so the Logic App tries again. It never treats "can't read" as "no playbooks" |
+| One playbook in the bundle can't be read, or uses something this release doesn't have | Leaves that one out and raises an alert. The rest run |
+| There's no bundle | Runs no JSON playbooks |
+
+**From incident to action.** The `respond-playbooks` workflow posts every new incident to `/api/incidents/respond-playbooks`. The responder starts one orchestration for each playbook whose trigger matches, with the same instance ID rule as the built-in playbooks, so a retry can't run one twice. A JSON playbook can't be started by name, only by its trigger. From there `PlaybookPlanner` returns the same `ResponsePlan` as the decision engine, and sections 11 and 12 apply unchanged.
+
+**What keeps it safe:**
+
+- `PlaybookReader` refuses anything it doesn't recognise, including duplicate settings, so a mistyped or newer condition can't be dropped and leave its step unconditional.
+- Conditions have three answers: yes, no and unknown. A fact that couldn't be looked up is unknown, and unknown never counts as yes, even inside a `not`.
+- `PlaybookPlanner` sends to approval anything the built-in playbooks would, whatever the JSON says. `ResponseActionBase` then checks approval again.
+- A playbook's mode is carried on every step and applied inside the action, so it holds even if the client's mode is looser.
+- Incidents from the kit's own audit rules are labelled `soar-audit` by an order 1 automation rule, and JSON playbooks skip them. Without that, a playbook refused on a protected account would raise an incident with that account on it, run again, and loop.
+- KQL lookups get incident values as base64 literals, never as text in the query, and can't use anything that reaches outside the tenant (`externaldata`, `http_request`, `cluster()`, `workspace()` and similar).
+
+**One vocabulary.** `PlaybookActions` and `PlaybookFacts` list everything a playbook can use. The JSON schema, `playbooks/catalog.json` (read by the permission scripts) and the builder page's data are generated from them, and CI fails if they're out of date.
+
+**GitOps decides by comparing states.** `Get-GitOpsPlan.ps1` compares what `HEAD` says an environment should run with what the commit of its last successful GitHub deployment said. Nothing is written back to the repository, planning needs no Azure access, and running it again is always safe.

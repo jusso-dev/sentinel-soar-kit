@@ -15,12 +15,13 @@ public sealed record ActionServices(
     IAuditSink Audit,
     TimeProvider Time,
     BuildInfo Build,
-    ILoggerFactory Loggers);
+    ILoggerFactory Loggers,
+    IActionHistory History);
 
 /// <summary>
 /// Runs the steps every action shares, in this order (DESIGN.md 11.3):
 /// <list type="number">
-/// <item>Kill switch (<c>Soar:Mode=Off</c>) and per-action switch.</item>
+/// <item>Kill switch (<c>Soar:Mode=Off</c>) and per-action switch. A JSON playbook's own mode can only make the mode stricter.</item>
 /// <item>Idempotency lookup: a repeat returns the stored result and does nothing.</item>
 /// <item>Guards: protected identity or device, allowlist, target format. Fail closed.</item>
 /// <item>Approval: an approval-gated action never runs without a named approver.</item>
@@ -61,6 +62,9 @@ public abstract class ResponseActionBase : IResponseAction
     /// </summary>
     protected virtual bool ExecutesInDryRun => false;
 
+    /// <summary>Override with <c>true</c> when <see cref="RollbackCoreAsync"/> is implemented.</summary>
+    public virtual bool CanUndo => false;
+
     public abstract Task<GuardResult> CheckGuardsAsync(ActionRequest request, CancellationToken ct);
 
     protected abstract Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct);
@@ -74,13 +78,14 @@ public abstract class ResponseActionBase : IResponseAction
         ArgumentNullException.ThrowIfNull(request);
         var started = Stopwatch.GetTimestamp();
         var options = Options;
+        var mode = ModePolicy.Cap(options.Mode, request.ModeCap);
         var key = IdempotencyKey.Compute(request.IncidentArmId, Name, IdempotencyTarget(request));
 
         string decision;
         ActionResult result;
         try
         {
-            (decision, result) = await RunPipelineAsync(request, options, key, ct).ConfigureAwait(false);
+            (decision, result) = await RunPipelineAsync(request, options, mode, key, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -89,16 +94,16 @@ public abstract class ResponseActionBase : IResponseAction
             (decision, result) = ("error", ActionResult.Failed($"{Name} failed before running: {ex.Message}", ex.GetType().Name));
         }
 
-        await WriteAuditAsync(request.IncidentArmId, request.Playbook, Name, request.TargetId, options.Mode, decision,
+        await WriteAuditAsync(request.IncidentArmId, request.Playbook, Name, request.TargetId, mode, decision,
             request.ApprovedBy, result, request.CorrelationId, key, started, ct).ConfigureAwait(false);
 
         return result;
     }
 
     private async Task<(string Decision, ActionResult Result)> RunPipelineAsync(
-        ActionRequest request, SoarOptions options, string key, CancellationToken ct)
+        ActionRequest request, SoarOptions options, SoarMode mode, string key, CancellationToken ct)
     {
-        if (options.Mode == SoarMode.Off)
+        if (mode == SoarMode.Off)
         {
             return ("disabled", ActionResult.Disabled("SOAR mode is Off."));
         }
@@ -136,15 +141,15 @@ public abstract class ResponseActionBase : IResponseAction
             return ($"skip:{guard.Code}", ActionResult.Skipped(guard.Reason ?? "Refused by guard.", guard.Code));
         }
 
-        if (options.Mode != SoarMode.DryRun
-            && ModePolicy.RequiresApprover(options.Mode, ModeFor(request))
+        if (mode != SoarMode.DryRun
+            && ModePolicy.RequiresApprover(mode, ModeFor(request))
             && string.IsNullOrWhiteSpace(request.ApprovedBy))
         {
             return ($"skip:{GuardCodes.ApprovalRequired}",
                 ActionResult.Skipped($"{Name} needs an approval before it can run.", GuardCodes.ApprovalRequired));
         }
 
-        if (options.Mode == SoarMode.DryRun && !ExecutesInDryRun)
+        if (mode == SoarMode.DryRun && !ExecutesInDryRun)
         {
             return ("dry-run", ActionResult.DryRun($"DryRun: would have run {Name} on {request.TargetId}."));
         }
@@ -175,12 +180,47 @@ public abstract class ResponseActionBase : IResponseAction
                 // The action has happened; losing the record only risks a harmless repeat, so keep the result.
                 Logger.LogError(ex, "Idempotency write failed for {Action} on {Target}", Name, request.TargetId);
             }
+
+            if (CanUndo)
+            {
+                await RecordForUndoAsync(request, result, key, ct).ConfigureAwait(false);
+            }
         }
 
         return ("execute", result);
     }
 
-    public async Task<ActionResult> RollbackAsync(ActionRecord record, CancellationToken ct)
+    private async Task RecordForUndoAsync(ActionRequest request, ActionResult result, string key, CancellationToken ct)
+    {
+        try
+        {
+            await _services.History.AddAsync(new ActionRecord(request.IncidentArmId, Name, request.TargetId, result.ExternalId,
+                request.CorrelationId, request.Parameters, key, Time.GetUtcNow()), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The action has happened. Without this record it can still be undone by hand (docs/runbook.md).
+            Logger.LogError(ex, "Undo record failed for {Action} on {Target}", Name, request.TargetId);
+        }
+    }
+
+    private async Task ForgetAsync(ActionRecord record, CancellationToken ct)
+    {
+        try
+        {
+            await _services.History.RemoveAsync(record, ct).ConfigureAwait(false);
+            if (record.Key is { } key)
+            {
+                await _services.Idempotency.RemoveAsync(key, ct).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogError(ex, "Clearing the record of {Action} on {Target} failed after undoing it", Name, record.TargetId);
+        }
+    }
+
+    public async Task<ActionResult> RollbackAsync(ActionRecord record, CancellationToken ct, string? approvedBy = null)
     {
         ArgumentNullException.ThrowIfNull(record);
         var started = Stopwatch.GetTimestamp();
@@ -203,6 +243,10 @@ public abstract class ResponseActionBase : IResponseAction
             try
             {
                 result = await RollbackCoreAsync(record, ct).ConfigureAwait(false);
+                if (result.Status == ActionStatus.Succeeded)
+                {
+                    await ForgetAsync(record, ct).ConfigureAwait(false);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -213,7 +257,7 @@ public abstract class ResponseActionBase : IResponseAction
 
         var key = IdempotencyKey.Compute(record.IncidentArmId, rollbackName, record.TargetId);
         await WriteAuditAsync(record.IncidentArmId, "rollback", rollbackName, record.TargetId, options.Mode, decision,
-            null, result, record.CorrelationId, key, started, ct).ConfigureAwait(false);
+            approvedBy, result, record.CorrelationId, key, started, ct).ConfigureAwait(false);
         return result;
     }
 

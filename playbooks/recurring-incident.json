@@ -1,0 +1,36 @@
+{
+  "$schema": "../schemas/playbook.schema.json",
+  "id": "recurring-incident",
+  "name": "Recurring incident",
+  "description": "The same alert keeps coming back. Points it out, so someone fixes the cause or tunes the rule instead of closing it again.",
+  "owner": "SOC team",
+  "trigger": {
+    "severity": ["Low", "Medium"]
+  },
+  "steps": [
+    { "do": "tag-incident", "when": { "fact": "incident.repeatCount", "atLeast": 5 }, "with": { "tags": ["recurring"] } },
+    {
+      "do": "add-incident-task",
+      "when": { "fact": "incident.repeatCount", "atLeast": 5 },
+      "with": {
+        "title": "Fix the cause or tune the rule",
+        "description": "\"{{incident.title}}\" has happened {{incident.repeatCount}} times in the last week. Find out why. If it's expected, add a known-benign rule in soar.config.json."
+      }
+    }
+  ],
+  "limits": { "maxRunsPerHour": 200 },
+  "tests": [
+    {
+      "name": "Points out a repeat",
+      "incident": "known-benign",
+      "given": { "incident.repeatCount": 8 },
+      "expect": { "automatic": ["tag-incident", "add-incident-task"] }
+    },
+    {
+      "name": "Says nothing the first time",
+      "incident": "known-benign",
+      "given": { "incident.repeatCount": 0 },
+      "expect": { "automatic": [] }
+    }
+  ]
+}

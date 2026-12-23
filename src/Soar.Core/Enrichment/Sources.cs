@@ -101,7 +101,9 @@ public sealed class UserEnrichmentSource(IUserProfileClient profiles, IUserDirec
     public int Order => 10;
 
     public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
-        incident.Accounts.Count > 0 && (config.EnrichmentCommentOn() || playbook == PlaybookTypes.RespondUser);
+        CanRun(incident, config) && (config.EnrichmentCommentOn() || playbook == PlaybookTypes.RespondUser);
+
+    public bool CanRun(IncidentContext incident, SoarOptions config) => incident.Accounts.Count > 0;
 
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
@@ -144,7 +146,9 @@ public sealed class SignInEnrichmentSource(IHuntingClient hunting, Microsoft.Ext
     public int Order => 20;
 
     public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
-        config.EnrichmentCommentOn() && Upns(incident).Count > 0;
+        config.EnrichmentCommentOn() && CanRun(incident, config);
+
+    public bool CanRun(IncidentContext incident, SoarOptions config) => Upns(incident).Count > 0;
 
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
@@ -172,7 +176,10 @@ public sealed class DeviceEnrichmentSource(IDefenderClient defender, Microsoft.E
     public int Order => 30;
 
     public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
-        config.EnrichmentCommentOn() && config.Licences.DefenderForEndpointPlan >= 1 && incident.Hosts.Any(h => h.MachineId is not null);
+        config.EnrichmentCommentOn() && CanRun(incident, config);
+
+    public bool CanRun(IncidentContext incident, SoarOptions config) =>
+        config.Licences.DefenderForEndpointPlan >= 1 && incident.Hosts.Any(h => h.MachineId is not null);
 
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
@@ -225,6 +232,8 @@ public sealed class RelatedIncidentSource(ISentinelLogsClient logs, Microsoft.Ex
 
     public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
         playbook == PlaybookTypes.Notify && (config.EnrichmentCommentOn() || config.IsQuickWinEnabled(QuickWins.NoiseReduction));
+
+    public bool CanRun(IncidentContext incident, SoarOptions config) => true;
 
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {

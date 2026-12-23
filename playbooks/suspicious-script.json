@@ -1,0 +1,43 @@
+{
+  "$schema": "../schemas/playbook.schema.json",
+  "id": "suspicious-script",
+  "name": "Suspicious script on a device",
+  "description": "Often an admin or an installer, sometimes the start of an attack. Scans every time, and goes further only when Defender already sees the device as risky.",
+  "owner": "SOC team",
+  "trigger": {
+    "titleContains": ["suspicious PowerShell", "encoded command", "suspicious script", "suspicious command"],
+    "mustHave": ["device"]
+  },
+  "steps": [
+    { "do": "run-av-scan", "because": "Suspicious script on {{device.name}}" },
+    { "do": "collect-package", "when": { "fact": "device.riskScore", "atLeast": "Medium" }, "because": "{{device.name}} is at {{device.riskScore}} risk" },
+    {
+      "do": "restrict-app-execution",
+      "when": [
+        { "fact": "device.riskScore", "is": "High" },
+        { "not": { "fact": "device.os", "contains": "Server" } }
+      ],
+      "because": "High-risk workstation running suspicious scripts"
+    }
+  ],
+  "tests": [
+    {
+      "name": "Low risk only gets a scan",
+      "incident": "device-low",
+      "given": { "device.riskScore": "Low", "device.os": "Windows11" },
+      "expect": { "automatic": ["run-av-scan"], "approval": [] }
+    },
+    {
+      "name": "High-risk workstation asks to restrict apps",
+      "incident": "device-low",
+      "given": { "device.riskScore": "High", "device.os": "Windows11" },
+      "expect": { "automatic": ["run-av-scan", "collect-package"], "approval": ["restrict-app-execution"] }
+    },
+    {
+      "name": "Never restricts a server",
+      "incident": "device-low",
+      "given": { "device.riskScore": "High", "device.os": "WindowsServer2022" },
+      "expect": { "automatic": ["run-av-scan", "collect-package"], "approval": [] }
+    }
+  ]
+}

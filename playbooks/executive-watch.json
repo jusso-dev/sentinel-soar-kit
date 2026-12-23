@@ -1,0 +1,38 @@
+{
+  "$schema": "../schemas/playbook.schema.json",
+  "id": "executive-watch",
+  "name": "Executive watch",
+  "description": "Puts incidents that involve senior people in front of someone straight away. Takes no action on the account. Edit the job titles to suit.",
+  "owner": "SOC team",
+  "trigger": {
+    "severity": ["Medium", "High"],
+    "mustHave": ["account"]
+  },
+  "steps": [
+    {
+      "do": "notify-teams",
+      "when": { "fact": "user.jobTitle", "contains": ["Chief", "Director", "General Manager", "President"] },
+      "with": { "message": "{{user.name}} ({{user.jobTitle}}) is on this incident.", "priority": true }
+    },
+    {
+      "do": "tag-incident",
+      "when": { "fact": "user.jobTitle", "contains": ["Chief", "Director", "General Manager", "President"] },
+      "with": { "tags": ["executive"] }
+    }
+  ],
+  "limits": { "maxRunsPerHour": 200 },
+  "tests": [
+    {
+      "name": "Flags a senior person",
+      "incident": "identity-high",
+      "given": { "user.jobTitle": "Chief Financial Officer" },
+      "expect": { "automatic": ["notify-teams", "tag-incident"] }
+    },
+    {
+      "name": "Stays quiet for everyone else",
+      "incident": "identity-high",
+      "given": { "user.jobTitle": "Analyst" },
+      "expect": { "automatic": [] }
+    }
+  ]
+}

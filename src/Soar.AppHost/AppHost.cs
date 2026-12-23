@@ -38,7 +38,8 @@ var mode = builder.AddParameter(ResourceNames.ModeParameter, settings.Mode);
 var responder = builder.AddAzureFunctionsProject<Projects.Soar_Responder>(ResourceNames.Responder)
     .WithHostStorage(storage)
     .WaitFor(storage)
-    .WithEnvironment(LocalResponderSettings.Apply(mode));
+    .WithEnvironment(LocalResponderSettings.Apply(mode))
+    .WithEnvironment("Soar__Clients__PlaybooksFolder", Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", "..", "playbooks")));
 
 // Optional: send telemetry to a dev Application Insights as well as the dashboard. Set it with
 //   dotnet user-secrets --project src/Soar.AppHost set Parameters:appinsights-connection-string "<value>"

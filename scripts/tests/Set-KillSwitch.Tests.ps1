@@ -102,6 +102,38 @@ Describe 'Set-KillSwitch' {
             $result.Unchanged | Should -Be @('Soar__mode')
         }
 
+        It 'marks the app so an automatic deployment can''t switch it back on' {
+            $null = & $script:Script @script:Fn -Mode Off
+            (Get-AzWrite)[0] | Where-Object { $_ -like 'SOAR_KILL_SWITCH=*' } | Should -BeLike 'SOAR_KILL_SWITCH=Soar__mode set to Off at * UTC'
+            $global:SoarTestAzCalls.Clear()
+            $null = & $script:Script @script:Fn -Action IsolateDevice -Enabled $false
+            (Get-AzWrite)[0] -like 'SOAR_KILL_SWITCH=*' | Should -Not -BeNullOrEmpty
+        }
+
+        It 'clears the marker when things are put back (<Name>)' -ForEach @(
+            @{ Name = 'mode'; Change = @{ Mode = 'Enforce' }; Current = 'Off' }
+            @{ Name = 'mode already right'; Change = @{ Mode = 'Enforce' }; Current = 'Enforce' }
+            @{ Name = 'action'; Change = @{ Action = 'IsolateDevice'; Enabled = $true }; Current = 'false' }
+        ) {
+            $global:SoarTestCurrentSetting = $Current
+            $global:SoarTestSettingNames += 'SOAR_KILL_SWITCH'
+            $null = & $script:Script @script:Fn @Change
+            @($global:SoarTestAzCalls | Where-Object { $_ -contains 'delete' -and $_ -contains 'SOAR_KILL_SWITCH' }).Count | Should -Be 1
+            @(Get-AzWrite | ForEach-Object { $_ } | Where-Object { $_ -like 'SOAR_KILL_SWITCH=*' }).Count | Should -Be 0
+        }
+
+        It 'with -OnlyStricter goes from <From> to <To>: <Allowed>' -ForEach @(
+            @{ From = 'Enforce'; To = 'Off'; Allowed = $true }
+            @{ From = 'Enforce'; To = 'ApprovalOnly'; Allowed = $true }
+            @{ From = 'Off'; To = 'DryRun'; Allowed = $false }
+            @{ From = 'DryRun'; To = 'ApprovalOnly'; Allowed = $false }
+        ) {
+            $global:SoarTestCurrentSetting = $From
+            if ($Allowed) { $null = & $script:Script @script:Fn -Mode $To -OnlyStricter }
+            else { { & $script:Script @script:Fn -Mode $To -OnlyStricter } | Should -Throw '*already stricter*' }
+            (Get-AzWrite).Count | Should -Be ($Allowed ? 1 : 0)
+        }
+
         It 'with -WhatIf reads but writes nothing' {
             $null = & $script:Script -Client contoso -ResourceGroup rg-soar-prod -FunctionAppName func-soar-contoso -Mode Off -WhatIf
             (Get-AzWrite).Count | Should -Be 0

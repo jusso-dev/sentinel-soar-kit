@@ -1,0 +1,187 @@
+#Requires -Version 7.4
+<#
+.SYNOPSIS
+    Makes one everyday change to a client's soar.config.json, without editing JSON by hand.
+.DESCRIPTION
+    Only changes the file. Commit it (or let the change-request workflow open a pull request) and GitOps does the rest.
+    The result is checked against the schema first, and nothing is written if it wouldn't be valid.
+
+    Changes:
+      playbook        Set how a JSON playbook runs:       -Value <playbook id> -Mode Off|DryRun|ApprovalOnly|Enforce
+      mode            Set the client's overall mode:      -Mode Off|DryRun|ApprovalOnly|Enforce
+      allow-domain    Never block this domain:            -Value contoso.com
+      allow-ip        Never block this IP or range:       -Value 203.0.113.0/24
+      allow-file      Never block this file hash:         -Value <MD5, SHA-1 or SHA-256>
+      protect-user    Never act on users matching this:   -Value svc-*@contoso.com
+      protect-device  Never act on this device:           -Value <name or Defender machine ID>
+      known-benign    Close incidents with this title:    -Value "Nessus scan from *" -Owner <email> [-ReviewInDays 90]
+
+    A known-benign rule starts in its own DryRun period (noiseReduction.defaultDryRunPeriod), so it only comments at first.
+.PARAMETER Client
+    Client folder name.
+.PARAMETER Change
+    Which change to make.
+.PARAMETER Value
+    What to add or set. See the list above.
+.PARAMETER Mode
+    For playbook and mode.
+.PARAMETER Owner
+    For known-benign: who answers for the rule.
+.PARAMETER ReviewInDays
+    For known-benign: the rule stops closing incidents after this many days unless someone reviews it.
+.PARAMETER Root
+    Repo root. Defaults to the parent of this script's folder.
+.OUTPUTS
+    One object: Changed (bool), Summary (one sentence) and Path.
+.EXAMPLE
+    ./scripts/Set-SoarConfig.ps1 -Client acme -Change playbook -Value ransomware -Mode DryRun
+.EXAMPLE
+    ./scripts/Set-SoarConfig.ps1 -Client acme -Change allow-domain -Value partner.example
+#>
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [Parameter(Mandatory)]
+    [ValidatePattern('^[a-z0-9][a-z0-9-]{1,30}$')]
+    [string] $Client,
+
+    [Parameter(Mandatory)]
+    [ValidateSet('playbook', 'mode', 'allow-domain', 'allow-ip', 'allow-file', 'protect-user', 'protect-device', 'known-benign')]
+    [string] $Change,
+
+    [string] $Value,
+
+    [ValidateSet('Off', 'DryRun', 'ApprovalOnly', 'Enforce')]
+    [string] $Mode,
+
+    [string] $Owner,
+
+    [ValidateRange(1, 365)]
+    [int] $ReviewInDays = 90,
+
+    [string] $Root = (Join-Path $PSScriptRoot '..')
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'SoarCommon.ps1')
+
+$path = Join-Path $Root "clients/$Client/soar.config.json"
+if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "There's no client called '$Client'." }
+$config = Read-SoarJson -Path $path
+$Value = "$Value".Trim()
+
+if ($Change -ne 'mode' -and -not $Value) { throw "'$Change' needs a value." }
+if ($Change -in 'mode', 'playbook' -and -not $Mode) { throw "'$Change' needs a mode: Off, DryRun, ApprovalOnly or Enforce." }
+
+function Add-ToList {
+    # Adds $Value to a list like allowlist.domains, creating what's missing. Returns $false when it's already there.
+    param([string] $Section, [string] $Name, [string] $Item)
+    if (-not $config.Contains($Section)) { $config[$Section] = [ordered]@{} }
+    $list = @($config[$Section].Contains($Name) ? $config[$Section][$Name] : @())
+    if ($list -contains $Item) { return $false }
+    $config[$Section][$Name] = @($list + $Item)
+    return $true
+}
+
+$changed = $true
+$summary = switch ($Change) {
+    'mode' {
+        $before = $config['mode']
+        $changed = $before -cne $Mode
+        $config['mode'] = $Mode
+        "Change $Client from $before to $Mode"
+    }
+    'playbook' {
+        $known = @((Join-Path $Root "playbooks/$Value.json"), (Join-Path $Root "clients/$Client/playbooks/$Value.json")) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+        if ($Value -cnotmatch '^[a-z][a-z0-9]*(-[a-z0-9]+)*$' -or $Value -eq 'catalog' -or -not $known) {
+            $ids = @(Get-ChildItem -Path (Join-Path $Root 'playbooks') -Filter '*.json' | Where-Object Name -NE 'catalog.json' | ForEach-Object BaseName)
+            throw "There's no playbook called '$Value'. Playbooks: $($ids -join ', ')."
+        }
+        if (-not $config.Contains('playbooks')) {
+            # Next to quickWins, where a reader would look for it.
+            $ordered = [ordered]@{}
+            foreach ($key in $config.Keys) {
+                $ordered[$key] = $config[$key]
+                if ($key -eq 'quickWins') { $ordered['playbooks'] = [ordered]@{} }
+            }
+            if (-not $ordered.Contains('playbooks')) { $ordered['playbooks'] = [ordered]@{} }
+            $config = $ordered
+        }
+        $before = $config['playbooks'].Contains($Value) ? $config['playbooks'][$Value] : 'Off'
+        $changed = $before -cne $Mode
+        $config['playbooks'][$Value] = $Mode
+        "Set playbook $Value to $Mode for $Client (it was $before)"
+    }
+    'allow-domain' {
+        $Value = $Value.ToLowerInvariant()
+        # A bare suffix such as com or com.au would switch blocking off for most of the internet.
+        if ($Value -notmatch '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$' -or $Value -match '^(com|co|net|org|gov|edu|ac)\.[a-z]{2}$') {
+            throw "'$Value' isn't a domain that can be allowed. Use the full name, for example partner.example."
+        }
+        $changed = Add-ToList -Section 'allowlist' -Name 'domains' -Item $Value
+        "Never block $Value for $Client"
+    }
+    'allow-ip' {
+        $address, $bits = $Value.Split('/')
+        $ip = $null
+        if (-not [System.Net.IPAddress]::TryParse($address, [ref]$ip) -or ($null -ne $bits -and $bits -notmatch '^\d{1,3}$')) {
+            throw "'$Value' isn't an IP address or range."
+        }
+        $v4 = $ip.AddressFamily -eq 'InterNetwork'
+        $size = $null -eq $bits ? ($v4 ? 32 : 128) : [int]$bits
+        if ($size -gt ($v4 ? 32 : 128)) { throw "'$Value' isn't an IP address or range." }
+        if ($size -lt ($v4 ? 16 : 32)) { throw "$Value is too wide to allow. The widest is $($v4 ? '/16' : '/32')." }
+        $changed = Add-ToList -Section 'allowlist' -Name 'ipRanges' -Item $Value
+        "Never block $Value for $Client"
+    }
+    'allow-file' {
+        $Value = $Value.ToLowerInvariant()
+        if ($Value -notmatch '^([0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64})$') { throw "'$Value' isn't an MD5, SHA-1 or SHA-256 hash." }
+        $changed = Add-ToList -Section 'allowlist' -Name 'fileHashes' -Item $Value
+        "Never block file $Value for $Client"
+    }
+    'protect-user' {
+        if ($Value -notmatch '^[^@\s]+@[^@\s]+$' -or $Value -match '^[*?]+@[*?.]+$') {
+            throw "'$Value' must look like a sign-in name, and can use *, for example svc-*@contoso.com. It can't match everyone."
+        }
+        $changed = Add-ToList -Section 'protectedIdentities' -Name 'upnPatterns' -Item $Value
+        "Never act on users matching $Value for $Client"
+    }
+    'protect-device' {
+        if ($Value -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$') { throw "'$Value' isn't a device name or Defender machine ID." }
+        $changed = Add-ToList -Section 'protectedDevices' -Name 'devices' -Item $Value
+        "Never act on device $Value for $Client"
+    }
+    'known-benign' {
+        if (($Value -replace '[*?\s]', '').Length -lt 6) { throw "'$Value' is too general. It must have at least 6 characters besides * and ?." }
+        if ($Value.StartsWith('*') -and $Value.EndsWith('*')) { throw "'$Value' matches anywhere in a title, which is too broad. Give the start or the end of the title exactly." }
+        if ($Owner -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') { throw 'A known-benign rule needs an owner (an email address), who answers for it.' }
+        if (-not $config.Contains('noiseReduction')) { $config['noiseReduction'] = [ordered]@{} }
+        $rules = @($config['noiseReduction'].Contains('knownBenign') ? $config['noiseReduction']['knownBenign'] : @())
+        $changed = @($rules | Where-Object { $_['titlePattern'] -eq $Value }).Count -eq 0
+        if ($changed) {
+            $today = (Get-Date).ToUniversalTime().Date
+            $config['noiseReduction']['knownBenign'] = @($rules + [ordered]@{
+                    name         = $Value.Length -le 100 ? $Value : $Value.Substring(0, 100)
+                    titlePattern = $Value
+                    owner        = $Owner
+                    addedOn      = $today.ToString('yyyy-MM-dd')
+                    reviewBy     = $today.AddDays($ReviewInDays).ToString('yyyy-MM-dd')
+                })
+        }
+        "Treat incidents titled '$Value' as known benign for $Client"
+    }
+}
+
+if (-not $changed) {
+    return [pscustomobject]@{ Changed = $false; Summary = "Nothing to do. Already done: $summary"; Path = $path }
+}
+
+$errors = $null
+if (-not (Test-Json -Json (ConvertTo-Json -InputObject $config -Depth 30) -SchemaFile (Join-Path $Root 'schemas/soar.config.schema.json') -ErrorVariable errors -ErrorAction SilentlyContinue)) {
+    throw "That would leave clients/$Client/soar.config.json invalid, so nothing was changed: $($errors -join ' ')"
+}
+if ($PSCmdlet.ShouldProcess("clients/$Client/soar.config.json", $summary)) {
+    Write-SoarJson -Path $path -Value $config
+}
+return [pscustomobject]@{ Changed = $true; Summary = $summary; Path = $path }

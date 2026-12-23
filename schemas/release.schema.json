@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jusso-dev/sentinel-soar-kit/schemas/release.schema.json",
+  "title": "Sentinel SOAR kit: which release a client runs",
+  "description": "clients/<name>/release.json. GitOps deploys what this file says, and automatic updates open pull requests against it (docs/gitops.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "updates",
+    "environments"
+  ],
+  "$defs": {
+    "date": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^$|^v\\d+\\.\\d+\\.\\d+$",
+          "description": "The release this environment runs, for example v1.2.0. Empty until the first deployment, which is started by hand (docs/deployment.md)."
+        },
+        "since": {
+          "$ref": "#/$defs/date",
+          "description": "When it moved to this version. Automatic updates fill this in."
+        },
+        "follows": {
+          "enum": [
+            "dev",
+            "pilot"
+          ],
+          "description": "Only take a release that has already run in this environment."
+        },
+        "soakDays": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 90,
+          "default": 7,
+          "description": "How long the release must have run there first."
+        }
+      }
+    }
+  },
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "updates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "automatic"
+      ],
+      "description": "How this client gets new releases of the kit.",
+      "properties": {
+        "automatic": {
+          "type": "boolean",
+          "description": "Open a pull request when a new release is ready for this client."
+        },
+        "allow": {
+          "enum": [
+            "patch",
+            "minor",
+            "major"
+          ],
+          "default": "minor",
+          "description": "The biggest step to propose. patch: fixes only. minor: new features too. major: anything, including breaking changes."
+        },
+        "waitDays": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 90,
+          "default": 3,
+          "description": "Only propose a release that has been out for this many days."
+        },
+        "merge": {
+          "enum": [
+            "review",
+            "automatic"
+          ],
+          "default": "review",
+          "description": "review: a person merges the pull request. automatic: it merges itself once the required checks pass. The GitHub environment's reviewers still approve the deployment either way."
+        },
+        "pause": {
+          "type": "string",
+          "description": "Any text here stops updates. Say why, for example \"change freeze until 10 January\"."
+        }
+      }
+    },
+    "environments": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "dev": {
+          "$ref": "#/$defs/environment"
+        },
+        "pilot": {
+          "$ref": "#/$defs/environment"
+        },
+        "prod": {
+          "$ref": "#/$defs/environment"
+        }
+      }
+    }
+  }
+}

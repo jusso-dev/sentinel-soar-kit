@@ -21,6 +21,7 @@ public sealed class RevokeOAuthGrantAction(ActionServices services, ProtectedIde
     public const string ScopeParameter = "scope";
 
     public override string Name => ActionNames.RevokeOAuthGrant;
+    public override bool CanUndo => true;
     public override ActionMode DefaultMode => ActionMode.RequiresApproval;
     public override TargetKind TargetKind => TargetKind.Grant;
 

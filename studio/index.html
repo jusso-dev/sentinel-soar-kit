@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Nothing you type leaves this page: no network requests are allowed at all. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>SOAR playbook builder</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>SOAR playbook builder</h1>
+      <p>Describe what should happen when an incident arrives. Nothing here talks to your tenant, and nothing goes live until someone approves the pull request.</p>
+    </div>
+    <div class="row">
+      <button type="button" id="open">Open a playbook</button>
+      <button type="button" id="reset">Start again</button>
+      <input type="file" id="file" accept=".json,application/json" hidden>
+    </div>
+  </header>
+
+  <main>
+    <form id="form" autocomplete="off" novalidate>
+      <section aria-labelledby="h-about">
+        <h2 id="h-about">What is it?</h2>
+        <div id="about"></div>
+      </section>
+      <section aria-labelledby="h-trigger">
+        <h2 id="h-trigger">Which incidents?</h2>
+        <p class="hint">Every line you fill in must match. Within a line, any one is enough.</p>
+        <div id="trigger"></div>
+      </section>
+      <section aria-labelledby="h-lookups">
+        <h2 id="h-lookups">Look something up first? <span class="optional">optional, needs KQL</span></h2>
+        <div id="lookups"></div>
+        <button type="button" id="add-lookup">Add a lookup</button>
+      </section>
+      <section aria-labelledby="h-steps">
+        <h2 id="h-steps">What should happen?</h2>
+        <p class="hint">Steps run in order: the automatic ones first, then the ones someone approves in Teams. If two steps do the same thing to the same user or device, the first one wins.</p>
+        <ol id="steps"></ol>
+        <button type="button" id="add-step" class="primary">Add a step</button>
+      </section>
+      <section aria-labelledby="h-limits">
+        <h2 id="h-limits">Limits <span class="optional">optional</span></h2>
+        <div id="limits"></div>
+      </section>
+    </form>
+
+    <aside aria-label="Your playbook">
+      <div class="card" aria-live="polite">
+        <h2>In plain English</h2>
+        <div id="explain"></div>
+      </div>
+      <div class="card" id="problems-card" aria-live="polite">
+        <h2>To fix</h2>
+        <ul id="problems"></ul>
+      </div>
+      <div class="card">
+        <h2>Test</h2>
+        <p id="test-status" class="hint"></p>
+        <button type="button" id="write-test">Write a test for me</button>
+      </div>
+      <div class="card">
+        <h2>Send it for approval</h2>
+        <label for="repo">GitHub repository</label>
+        <input id="repo" placeholder="owner/repository" spellcheck="false">
+        <div class="row">
+          <button type="button" id="github" class="primary">Create on GitHub</button>
+          <button type="button" id="copy">Copy</button>
+          <button type="button" id="download">Download</button>
+        </div>
+        <p id="send-status" class="hint" role="status">On GitHub, choose "Create a new branch and start a pull request".</p>
+      </div>
+      <details class="card">
+        <summary>The file</summary>
+        <pre id="json" tabindex="0"></pre>
+      </details>
+    </aside>
+  </main>
+
+  <script src="catalog.js"></script>
+  <script src="logic.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

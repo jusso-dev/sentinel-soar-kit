@@ -125,12 +125,15 @@ public static class SentinelQueries
         | take 20
         """;
 
+    /// <summary>Quoted action names. Our own constants, never incident text.</summary>
+    private static readonly string NotAResponse = string.Join(", ", ActionNames.NotAResponse.Select(a => $"\"{a}\""));
+
     /// <summary>Audit rows for the weekly report (DESIGN.md 7.11). Columns as in DESIGN.md 9.5.</summary>
     public static string AuditSummary(TimeSpan window) =>
         $"""
         SoarAudit_CL
         | where TimeGenerated > ago({Kql.Minutes(window)})
-        | where Action != "notify-teams"
+        | where Action !in ({NotAResponse})
         | summarize Actions = countif(Result == "Succeeded"),
             Approved = countif(Result == "Succeeded" and isnotempty(ApprovedBy)),
             TimedOut = countif(ErrorCode == "timed-out"),
@@ -146,7 +149,7 @@ public static class SentinelQueries
         $"""
         let since = ago({Kql.Minutes(window)});
         // SoarAudit_CL.IncidentId is the incident ARM ID; its last segment is SecurityIncident.IncidentName.
-        let firstAction = SoarAudit_CL | where TimeGenerated > since and Result == "Succeeded" and Action != "notify-teams"
+        let firstAction = SoarAudit_CL | where TimeGenerated > since and Result == "Succeeded" and Action !in ({NotAResponse})
             | extend IncidentName = tolower(tostring(split(IncidentId, "/")[-1]))
             | summarize FirstAction = min(TimeGenerated) by IncidentName;
         SecurityIncident

@@ -1,0 +1,32 @@
+{
+  "$schema": "../schemas/playbook.schema.json",
+  "id": "out-of-hours-high",
+  "name": "High severity out of hours",
+  "description": "Uses the priority channel when a High incident arrives outside business hours. To email or page the on-call person as well, add \"emailTo\" to the notify-teams step.",
+  "owner": "SOC team",
+  "trigger": {
+    "severity": ["High"]
+  },
+  "steps": [
+    {
+      "do": "notify-teams",
+      "when": { "fact": "time.businessHours", "is": false },
+      "with": { "message": "High severity incident out of hours: {{incident.title}}", "priority": true }
+    }
+  ],
+  "limits": { "maxRunsPerHour": 100 },
+  "tests": [
+    {
+      "name": "Out of hours",
+      "incident": "identity-high",
+      "given": { "time.businessHours": false },
+      "expect": { "automatic": ["notify-teams"] }
+    },
+    {
+      "name": "In hours the normal card is enough",
+      "incident": "identity-high",
+      "given": { "time.businessHours": true },
+      "expect": { "automatic": [] }
+    }
+  ]
+}

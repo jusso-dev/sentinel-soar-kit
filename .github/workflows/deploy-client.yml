@@ -34,9 +34,13 @@ on:
         options: [pilot, prod]
         default: pilot
       version:
-        description: Release tag to deploy, for example v1.2.0
+        description: Release tag to deploy, for example v1.2.0. Empty means the one in clients/<client>/release.json.
         type: string
-        required: true
+        default: ''
+      clear_kill_switch:
+        description: Deploy even though the kill switch is on. This puts the mode back to the one in soar.config.json.
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       client:
@@ -57,6 +61,9 @@ on:
         description: Take release assets from this artifact in the calling run instead of the GitHub release.
         type: string
         default: ''
+      clear_kill_switch:
+        type: boolean
+        default: false
 
 permissions:
   id-token: write
@@ -81,20 +88,36 @@ jobs:
       DEPLOY_ENV: ${{ inputs.environment }}
       VERSION_INPUT: ${{ inputs.version }}
       ASSETS_ARTIFACT: ${{ inputs.assets_artifact }}
+      CLEAR_KILL_SWITCH: ${{ inputs.clear_kill_switch }}
       RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
     steps:
+      # First, because the version can come from clients/<client>/release.json.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
       - name: Check inputs
         id: v
         run: |
           set -euo pipefail
-          version="${VERSION_INPUT#v}"
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::version must look like v1.2.3 (got '$VERSION_INPUT')"; exit 1
-          fi
           if ! [[ "$CLIENT" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]]; then
             echo "::error::client must be a short lower-case name"; exit 1
           fi
           case "$DEPLOY_ENV" in pilot|prod|dev) ;; *) echo "::error::environment must be pilot, prod or dev"; exit 1 ;; esac
+          wanted=""
+          if [ -f "clients/$CLIENT/release.json" ]; then
+            # shellcheck disable=SC2016 # $env: is PowerShell, expanded by pwsh.
+            wanted=$(pwsh -NoProfile -Command '(Get-Content "clients/$env:CLIENT/release.json" -Raw | ConvertFrom-Json -AsHashtable).environments[$env:DEPLOY_ENV].version')
+          fi
+          version="${VERSION_INPUT:-$wanted}"
+          version="${version#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must look like v1.2.3 (got '${VERSION_INPUT:-nothing, and release.json has none}')"; exit 1
+          fi
+          if [ -n "$wanted" ] && [ "$wanted" != "v$version" ]; then
+            echo "::warning::clients/$CLIENT/release.json says $DEPLOY_ENV runs $wanted, not v$version. Change it too, or the next change to this client goes back to $wanted."
+          fi
           if [ -z "$RESOURCE_GROUP" ]; then
             echo "::error::Set the RESOURCE_GROUP variable on the GitHub environment."; exit 1
           fi
@@ -105,11 +128,6 @@ jobs:
           # Keep this job's Azure CLI state (tokens included) in the job's temp dir, removed at the end, so nothing
           # is cached on the runner between jobs (DESIGN.md 13.2).
           echo "AZURE_CONFIG_DIR=$RUNNER_TEMP/azure-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
 
       # Use the release's source for everything except clients/, so the .bicepparam is compiled against the same
       # main.bicep as main.json and the scripts, schemas and fixtures are the released ones, not the branch's.
@@ -125,7 +143,9 @@ jobs:
       - name: Validate client config
         shell: pwsh
         run: |
-          ./scripts/Test-ClientConfig.ps1
+          # This client only: another client on a newer release can have settings this release's schema doesn't know.
+          ./scripts/Test-ClientConfig.ps1 -Client $env:CLIENT
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           foreach ($f in "clients/$env:CLIENT/soar.config.json", "clients/$env:CLIENT/params.$env:DEPLOY_ENV.bicepparam") {
             if (-not (Test-Path -LiteralPath $f)) { Write-Output "::error::$f not found"; exit 1 }
           }
@@ -173,6 +193,23 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # A deployment re-applies soar.config.json, which would switch everything back on. Set-KillSwitch.ps1 leaves a
+      # marker, so an automatic deployment in the middle of an incident stops here instead.
+      - name: Respect the kill switch
+        run: |
+          set -euo pipefail
+          app=$(az resource list --resource-group "$RESOURCE_GROUP" --resource-type Microsoft.Web/sites \
+            --query "[?!contains(kind, 'workflowapp') && tags.\"soar-client\" == '$CLIENT' && tags.\"soar-environment\" == '$DEPLOY_ENV'].name | [0]" -o tsv)
+          if [ -z "$app" ]; then echo "Not deployed yet."; exit 0; fi
+          marker=$(az functionapp config appsettings list --resource-group "$RESOURCE_GROUP" --name "$app" \
+            --query "[?name=='SOAR_KILL_SWITCH'].value | [0]" -o tsv)
+          if [ -z "$marker" ]; then echo "The kill switch isn't on."; exit 0; fi
+          if [ "$CLEAR_KILL_SWITCH" = "true" ]; then
+            echo "::warning::Clearing the kill switch ($marker), as asked."; exit 0
+          fi
+          echo "::error::The kill switch is on: $marker. Put it back with scripts/Set-KillSwitch.ps1, or run this again with clear_kill_switch (docs/runbook.md)."
+          exit 1
 
       - name: Build app settings from soar.config.json
         shell: pwsh
@@ -392,6 +429,30 @@ jobs:
             exit 1
           fi
           echo "Key Vault references resolved."
+
+      # A token for a new audience again (storage), after the long callback URL step.
+      - name: Refresh Azure login (playbooks)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # The playbooks this client has switched on, built by the release being deployed. Later changes to them don't need a
+      # deployment (sync-playbooks.yml). A release from before JSON playbooks has no soar tool.
+      - name: Publish playbooks
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          asset="$RUNNER_TEMP/dist/soar-cli-$VERSION-linux-x64.zip"
+          if [ ! -f "$asset" ]; then
+            echo "::notice::Release v$VERSION doesn't support JSON playbooks, so none were published."; exit 0
+          fi
+          python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$asset" "$RUNNER_TEMP/soar-cli"
+          chmod +x "$RUNNER_TEMP/soar-cli/soar"
+          pwsh -NoProfile -File scripts/Publish-Playbooks.ps1 -Client "$CLIENT" -ResourceGroup "$RESOURCE_GROUP" \
+            -FunctionAppName "$FUNCTION_APP" -SoarTool "$RUNNER_TEMP/soar-cli/soar" -Commit "$GITHUB_SHA" -Attempts 10
 
       - name: Install Microsoft.Graph.Authentication
         shell: pwsh

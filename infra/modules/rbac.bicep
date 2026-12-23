@@ -12,6 +12,9 @@ param responderPrincipalId string
 param logicAppPrincipalId string
 
 param funcStorageName string
+
+@description('Container that holds the JSON playbook bundle.')
+param contentContainerName string
 param keyVaultName string
 param appInsightsName string
 
@@ -26,6 +29,7 @@ param sentinelAutomationPrincipalObjectId string = ''
 
 var roles = {
   storageBlobDataOwner: 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
+  storageBlobDataContributor: 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
   storageQueueDataContributor: '974c5e8b-45b9-4653-ba55-5f855dd0fb88'
   storageTableDataContributor: '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
   keyVaultSecretsUser: '4633458b-17de-408a-b874-0445c86b69e6'
@@ -106,6 +110,23 @@ resource deploySecrets 'Microsoft.Authorization/roleAssignments@2022-04-01' = if
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', deployVaultWriterRoleId)
     description: 'Deploy pipeline sets approval-workflow-url and post-card-workflow-url. Set only, no read.'
+  }
+}
+
+resource contentContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2024-01-01' existing = {
+  name: '${funcStorageName}/default/${contentContainerName}'
+}
+
+// The deploy identity publishes JSON playbooks (sync-playbooks.yml). Scoped to the one container, not the account:
+// Durable state, idempotency records and the Function package live next to it.
+resource deployContent 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(deployPrincipalObjectId)) {
+  name: guid(contentContainer.id, deployPrincipalObjectId, roles.storageBlobDataContributor)
+  scope: contentContainer
+  properties: {
+    principalId: deployPrincipalObjectId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.storageBlobDataContributor)
+    description: 'GitOps publishes the JSON playbook bundle (docs/gitops.md).'
   }
 }
 

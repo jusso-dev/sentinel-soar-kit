@@ -95,6 +95,10 @@ internal sealed class OfflineClients(ILogger<OfflineClients> logger, IOptionsMon
     public Task<MachineActionResult> RunAntiVirusScanAsync(string machineId, string comment, CancellationToken ct) => Machine("runAntiVirusScan", machineId);
     public Task<MachineActionResult> CollectInvestigationPackageAsync(string machineId, string comment, CancellationToken ct) => Machine("collectInvestigationPackage", machineId);
 
+    public Task<MachineActionResult> RestrictCodeExecutionAsync(string machineId, string comment, CancellationToken ct) => Machine("restrictCodeExecution", machineId);
+    public Task<MachineActionResult> UnrestrictCodeExecutionAsync(string machineId, string comment, CancellationToken ct) => Machine("unrestrictCodeExecution", machineId);
+    public Task<MachineActionResult> StopAndQuarantineFileAsync(string machineId, string sha1, string comment, CancellationToken ct) => Machine($"stopAndQuarantineFile {sha1}", machineId);
+
     public async Task<string> SubmitIndicatorAsync(IndicatorSubmission indicator, CancellationToken ct)
     {
         await Log("submitIndicator", indicator.Value).ConfigureAwait(false);
@@ -111,6 +115,15 @@ internal sealed class OfflineClients(ILogger<OfflineClients> logger, IOptionsMon
 
     public Task AddCommentAsync(string incidentArmId, string message, CancellationToken ct) => Log($"comment ({message.Length} chars): {message}", incidentArmId);
     public Task AddLabelsAsync(string incidentArmId, IReadOnlyCollection<string> labels, CancellationToken ct) => Log($"labels {string.Join(',', labels)}", incidentArmId);
+
+    public Task AddTaskAsync(string incidentArmId, Guid taskId, string title, string description, CancellationToken ct) => Log($"task \"{title}\": {description}", incidentArmId);
+    public Task SetSeverityAsync(string incidentArmId, Soar.Core.Model.IncidentSeverity severity, CancellationToken ct) => Log($"severity {severity}", incidentArmId);
+
+    public async Task<bool> AssignIfUnownedAsync(string incidentArmId, DirectoryUser owner, CancellationToken ct)
+    {
+        await Log($"assign to {owner.UserPrincipalName}", incidentArmId).ConfigureAwait(false);
+        return true;
+    }
 
     public Task<IReadOnlySet<string>> FindMatchesAsync(IReadOnlyCollection<string> values, CancellationToken ct) =>
         Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(values.Where(v => v.Contains("evil", StringComparison.OrdinalIgnoreCase) || v.StartsWith("198.51.100.", StringComparison.Ordinal))));

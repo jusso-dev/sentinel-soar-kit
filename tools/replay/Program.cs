@@ -11,7 +11,7 @@ using System.Text;
 if (args.Length < 2)
 {
     Console.Error.WriteLine("usage: soar-replay <fixture.json> <playbookType> [baseUrl]");
-    Console.Error.WriteLine("playbook types: respond-user, respond-device, respond-email, respond-ioc, respond-inbox-rule, respond-oauth-consent, notify");
+    Console.Error.WriteLine("playbook types: respond-user, respond-device, respond-email, respond-ioc, respond-inbox-rule, respond-oauth-consent, notify, respond-playbooks, respond-undo");
     return 2;
 }
 

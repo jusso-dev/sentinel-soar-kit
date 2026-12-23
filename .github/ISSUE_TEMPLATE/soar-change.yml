@@ -1,0 +1,68 @@
+name: SOAR change
+description: Turn a playbook on or off, allow something the kit blocks, or protect a user or device. No JSON needed.
+title: "SOAR change: "
+labels: ["soar-change"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fill this in and submit it. A pull request with the change opens by itself, and a comment here links to it. Nothing goes live until someone approves that pull request.
+
+        **In an emergency, don't use this form.** Use Actions > Kill switch.
+  - type: input
+    id: client
+    attributes:
+      label: Client
+      description: The client's folder name under clients/.
+      placeholder: acme
+    validations:
+      required: true
+  - type: dropdown
+    id: change
+    attributes:
+      label: What do you want to change?
+      options:
+        - Change how a playbook runs
+        - Change the client's overall mode
+        - Never block a domain
+        - Never block an IP address or range
+        - Never block a file
+        - Never act on certain users
+        - Never act on a device
+        - Close a known-benign incident by itself
+    validations:
+      required: true
+  - type: input
+    id: value
+    attributes:
+      label: Value
+      description: |
+        The playbook's id (its file name in playbooks/), domain, IP address or range, file hash, sign-in name (can use *), device name, or the incident title (can use * at one end). Leave empty for the overall mode.
+      placeholder: ransomware
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      description: Only for the first two choices. Start a new playbook in DryRun.
+      options:
+        - Not needed
+        - "Off: don't run"
+        - "DryRun: only say what it would do"
+        - "ApprovalOnly: ask before every action"
+        - "Enforce: run the automatic steps, ask for the rest"
+      default: 0
+    validations:
+      required: true
+  - type: input
+    id: owner
+    attributes:
+      label: Owner
+      description: Only for a known-benign incident. The email address of the person who answers for it.
+      placeholder: name@example.com
+  - type: textarea
+    id: why
+    attributes:
+      label: Why?
+      description: The person who approves the change will read this.
+    validations:
+      required: true

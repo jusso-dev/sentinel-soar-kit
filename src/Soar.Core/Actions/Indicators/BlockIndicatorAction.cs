@@ -16,6 +16,7 @@ public sealed class BlockIndicatorAction(ActionServices services, AllowlistGuard
     public const string IndicatorTypeParameter = "indicatorType";
 
     public override string Name => ActionNames.BlockIndicator;
+    public override bool CanUndo => true;
     public override ActionMode DefaultMode => ActionMode.RequiresApproval;
     public override TargetKind TargetKind => TargetKind.Indicator;
 

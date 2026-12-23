@@ -1,0 +1,117 @@
+name: gitops
+
+# Makes every client match what's merged on main (docs/gitops.md).
+#
+#   plan       Compares each environment in clients/*/release.json with what was last deployed there, from GitHub's own
+#              deployment records. No Azure access.
+#   deploy     The release or the client's settings changed: a full deployment (deploy-client.yml).
+#   playbooks  Only JSON playbooks changed: publish them, live in about a minute (sync-playbooks.yml).
+#
+# Runs on every merge that touches clients/ or playbooks/, and every 4 hours to pick up anything missed. The schedule
+# matters: a pull request merged by a workflow (automatic updates) doesn't trigger a push run.
+#
+# Off until the repository variable GITOPS_ENABLED is 'true'. Each deployment still waits for its GitHub environment's
+# reviewers.
+
+on:
+  push:
+    branches: [main]
+    paths: ['clients/**', 'playbooks/**']
+  schedule:
+    - cron: '23 */4 * * *'
+  workflow_dispatch:
+    inputs:
+      client:
+        description: One client only. Empty means all.
+        type: string
+        default: ''
+      force:
+        description: Deploy even if nothing changed, or if the same change failed last time.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: vars.GITOPS_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    # Only the plan, not the whole run: a deployment can wait days for approval, and playbook changes mustn't queue
+    # behind it. Get-GitOpsPlan.ps1 sees the waiting deployment and leaves that environment alone.
+    concurrency:
+      group: gitops-plan
+      cancel-in-progress: false
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      deployments: read
+    outputs:
+      deploy: ${{ steps.plan.outputs.deploy }}
+      playbooks: ${{ steps.plan.outputs.playbooks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: the plan reads files as they were at the last deployment.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Plan
+        id: plan
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLIENT: ${{ inputs.client }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          $names = foreach ($file in Get-ChildItem clients -Filter release.json -Recurse -Depth 1 | Where-Object { $_.Directory.Name -ne '_template' }) {
+            foreach ($environment in (Get-Content $file -Raw | ConvertFrom-Json -AsHashtable).environments.Keys) {
+              "$($file.Directory.Name)-$environment"
+              "$($file.Directory.Name)-$environment-playbooks"
+            }
+          }
+          $state = Join-Path $env:RUNNER_TEMP 'deployments.json'
+          ./scripts/Get-DeploymentState.ps1 -Repository $env:GITHUB_REPOSITORY -Environments @($names) | Set-Content $state
+
+          $plan = @(./scripts/Get-GitOpsPlan.ps1 -DeploymentsPath $state -Client $env:CLIENT -Force:($env:FORCE -eq 'true'))
+          foreach ($action in 'deploy', 'playbooks') {
+            $items = @($plan | Where-Object Action -EQ $action | ForEach-Object { [ordered]@{ client = $_.Client; environment = $_.Environment; version = $_.Version } })
+            "$action=$(ConvertTo-Json -InputObject $items -Compress)" | Add-Content $env:GITHUB_OUTPUT
+          }
+
+          $rows = @($plan | ForEach-Object { "| $($_.Client) | $($_.Environment) | $($_.Version) | $($_.Action) | $($_.Reason) |" })
+          @('### Plan', '', '| Client | Environment | Release | Action | Why |', '|---|---|---|---|---|') + $rows | Add-Content $env:GITHUB_STEP_SUMMARY
+          if (-not $plan) { 'No client has a version in release.json yet, so there is nothing to do.' | Add-Content $env:GITHUB_STEP_SUMMARY }
+          foreach ($failed in $plan | Where-Object Action -EQ 'failed') { "::warning::$($failed.Client) $($failed.Environment): $($failed.Reason)" }
+
+  deploy:
+    needs: plan
+    if: needs.plan.outputs.deploy != '' && needs.plan.outputs.deploy != '[]'
+    strategy:
+      # One client's failure mustn't stop another's.
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.deploy) }}
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/deploy-client.yml
+    with:
+      client: ${{ matrix.target.client }}
+      environment: ${{ matrix.target.environment }}
+      version: ${{ matrix.target.version }}
+
+  playbooks:
+    needs: plan
+    if: needs.plan.outputs.playbooks != '' && needs.plan.outputs.playbooks != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.playbooks) }}
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/sync-playbooks.yml
+    with:
+      client: ${{ matrix.target.client }}
+      environment: ${{ matrix.target.environment }}
+      version: ${{ matrix.target.version }}

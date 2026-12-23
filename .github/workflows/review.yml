@@ -1,0 +1,76 @@
+name: review
+
+# Comments on a pull request with what it changes, in plain English: what each playbook does, who it affects, whether its
+# tests pass, and anything to check before approving.
+#
+# Two jobs on purpose. The first runs the branch's own code, with a read-only token. The second can write the comment but
+# runs nothing from the branch.
+
+on:
+  pull_request:
+    paths: ['playbooks/**', 'clients/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  describe:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Describe the change
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          dotnet build tools/soar -c Release -v quiet
+          dotnet tools/soar/bin/Release/net10.0/soar.dll review --base "$BASE_SHA" > "$RUNNER_TEMP/review.md"
+          # GitHub refuses comments over 65,536 characters.
+          head -c 60000 "$RUNNER_TEMP/review.md" > "$RUNNER_TEMP/comment.md"
+          cat "$RUNNER_TEMP/review.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review
+          path: ${{ runner.temp }}/comment.md
+          retention-days: 5
+
+  comment:
+    needs: describe
+    # A fork's token can't comment. The description is still in the job summary.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review
+          path: ${{ runner.temp }}/review
+
+      - name: Comment, or update the earlier comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/review/comment.md"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- soar-review -->"))) | .id' | head -n 1)
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$file" --silent
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" -F body=@"$file" --silent
+          fi

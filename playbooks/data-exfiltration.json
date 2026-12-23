@@ -1,0 +1,37 @@
+{
+  "$schema": "../schemas/playbook.schema.json",
+  "id": "data-exfiltration",
+  "name": "Possible data theft",
+  "description": "A large or unusual download or share. It can be a compromised account, someone leaving, or a normal project, so a person decides before anything happens to the account.",
+  "owner": "SOC team",
+  "trigger": {
+    "titleContains": ["mass download", "mass file", "exfiltration", "unusual volume", "mass share"],
+    "mustHave": ["account"]
+  },
+  "steps": [
+    { "do": "revoke-sessions", "approval": "required", "because": "Stop the download if {{user.name}}'s account is compromised" },
+    { "do": "tag-incident", "with": { "tags": ["data-theft-review"] } },
+    {
+      "do": "add-incident-task",
+      "with": {
+        "title": "Decide: compromised account or insider?",
+        "description": "Check {{user.name}}'s recent sign-ins for new countries or devices. If they look normal, speak to the user's manager (and HR if they are leaving) before contacting the user."
+      }
+    },
+    {
+      "do": "add-incident-task",
+      "with": {
+        "title": "List what was taken",
+        "description": "In Defender for Cloud Apps, open the activity log for {{user.name}} and export the files involved. Note anything with a sensitivity label or personal information: it may need to be reported."
+      }
+    },
+    { "do": "notify-teams", "with": { "message": "Unusual data movement by {{user.name}} ({{user.department}})." } }
+  ],
+  "tests": [
+    {
+      "name": "Doesn't touch the account without a person",
+      "incident": { "title": "Mass download by a single user", "products": ["Microsoft Defender for Cloud Apps"], "accounts": ["alice@contoso.com"] },
+      "expect": { "automatic": ["tag-incident", "add-incident-task", "notify-teams"], "approval": ["revoke-sessions"] }
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>soar</AssemblyName>
+    <RootNamespace>Soar.Cli</RootNamespace>
+    <Description>Checks, explains, tests and packages JSON playbooks (docs/playbooks.md). Never talks to a tenant.</Description>
+    <NoWarn>$(NoWarn);CA1303;CA2007;CA1062;CA1812;CA1849</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Microsoft's own KQL parser, so a typo in a lookup fails the pull request instead of the incident. -->
+    <PackageReference Include="Microsoft.Azure.Kusto.Language" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Soar.Core\Soar.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Soar.Cli.Tests" />
+  </ItemGroup>
+</Project>

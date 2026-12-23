@@ -18,6 +18,11 @@ Describe 'ConvertTo-AppSettings' {
         $s['Soar__fanOut__maxUsers'] | Should -BeExactly '5'
     }
 
+    It 'leaves out JSON playbooks, which are published separately' {
+        $s = Convert-Json '{"mode":"DryRun","playbooks":{"token-theft":"Enforce"}}'
+        @($s.Keys) | Should -Be @('Soar__mode')
+    }
+
     It 'indexes arrays from 0' {
         $s = Convert-Json '{"allowlist":{"domains":["a.example","b.example"]}}'
         $s['Soar__allowlist__domains__0'] | Should -BeExactly 'a.example'

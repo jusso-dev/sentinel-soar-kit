@@ -15,6 +15,9 @@ public sealed record IncidentContext
     public IncidentSeverity Severity { get; init; }
     public IReadOnlyList<string> ProductNames { get; init; } = [];
     public IReadOnlyList<string> Labels { get; init; } = [];
+
+    /// <summary>MITRE ATT&amp;CK tactics on the incident, as Sentinel names them (for example <c>CredentialAccess</c>).</summary>
+    public IReadOnlyList<string> Tactics { get; init; } = [];
     public IReadOnlyList<AccountEntity> Accounts { get; init; } = [];
     public IReadOnlyList<HostEntity> Hosts { get; init; } = [];
     public IReadOnlyList<IndicatorEntity> Indicators { get; init; } = [];

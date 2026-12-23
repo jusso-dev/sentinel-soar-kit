@@ -14,7 +14,8 @@
 
     JSON property names are kept as they are (camelCase). .NET configuration binding is case-insensitive.
 
-    Excluded: $schema, client, network and deployment (deploy-time only; Bicep reads them through the bicepparam).
+    Excluded: $schema, client, network and deployment (deploy-time only; Bicep reads them through the bicepparam), and
+    playbooks (published separately by sync-playbooks.yml, so a change doesn't need a deployment).
 
     Secret check: config holds IDs, never secrets (DESIGN.md 12). The script fails, naming the key but never
     printing the value, when:
@@ -60,7 +61,7 @@ param(
     [ValidatePattern('^[A-Za-z][A-Za-z0-9]*$')]
     [string] $Prefix = 'Soar',
 
-    [string[]] $Exclude = @('$schema', 'client', 'network', 'deployment'),
+    [string[]] $Exclude = @('$schema', 'client', 'network', 'deployment', 'playbooks'),
 
     [switch] $AsJson
 )

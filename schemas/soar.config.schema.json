@@ -63,7 +63,7 @@
       "description": "Per-action switches, keyed by action config key.",
       "additionalProperties": false,
       "patternProperties": {
-        "^(RevokeSessions|DisableUser|ConfirmCompromised|IsolateDevice|RunAvScan|CollectPackage|BlockIndicator|SoftDeleteEmail|ForcePasswordChange|DeleteInboxRule|RevokeOauthGrant|CloseIncident|NotifyTeams)$": {
+        "^(RevokeSessions|DisableUser|ConfirmCompromised|IsolateDevice|RunAvScan|CollectPackage|BlockIndicator|SoftDeleteEmail|ForcePasswordChange|DeleteInboxRule|RevokeOauthGrant|CloseIncident|NotifyTeams|RestrictAppExecution|QuarantineFile|AddIncidentTask|TagIncident|AssignIncident|SetIncidentSeverity)$": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -265,6 +265,22 @@
         },
         "weeklyReport": {
           "type": "boolean"
+        }
+      }
+    },
+    "playbooks": {
+      "type": "object",
+      "description": "JSON playbooks this client runs (docs/playbooks.md), as \"playbook-id\": \"mode\". A playbook not listed here doesn't run. Its mode can only be stricter than the client's own mode. Changes go live through GitOps in about a minute, without a deployment.",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][a-z0-9]*(-[a-z0-9]+)*$": {
+          "enum": [
+            "Off",
+            "DryRun",
+            "ApprovalOnly",
+            "Enforce"
+          ],
+          "description": "Off: doesn't run. DryRun: comments what it would have done. ApprovalOnly: asks before every action. Enforce: runs its automatic steps and asks for the rest."
         }
       }
     },

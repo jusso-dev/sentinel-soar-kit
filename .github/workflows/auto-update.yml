@@ -1,0 +1,115 @@
+name: auto-update
+
+# Opens a pull request for each client environment that's ready for a newer release of the kit (docs/gitops.md).
+# The rules are in clients/<client>/release.json; scripts/Get-UpdatePlan.ps1 applies them. Merging the pull request is
+# what deploys it, through gitops.yml, and the GitHub environment's reviewers still approve the deployment.
+#
+# Needs Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
+# Off until the repository variable GITOPS_ENABLED is 'true'.
+
+on:
+  schedule:
+    - cron: '41 20 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-update
+  cancel-in-progress: false
+
+jobs:
+  propose:
+    if: vars.GITOPS_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: write
+      pull-requests: write
+      deployments: read
+      # To start CI on the branch: a pull request opened by a workflow doesn't start it by itself.
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Plan
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $releases = Join-Path $env:RUNNER_TEMP 'releases.json'
+          gh release list --repo $env:GITHUB_REPOSITORY --limit 100 --json tagName,publishedAt,isDraft,isPrerelease | Set-Content $releases
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $names = foreach ($file in Get-ChildItem clients -Filter release.json -Recurse -Depth 1 | Where-Object { $_.Directory.Name -ne '_template' }) {
+            (Get-Content $file -Raw | ConvertFrom-Json -AsHashtable).environments.Keys | ForEach-Object { "$($file.Directory.Name)-$_" }
+          }
+          $state = Join-Path $env:RUNNER_TEMP 'deployments.json'
+          ./scripts/Get-DeploymentState.ps1 -Repository $env:GITHUB_REPOSITORY -Environments @($names) | Set-Content $state
+
+          $plan = @(./scripts/Get-UpdatePlan.ps1 -ReleasesPath $releases -DeploymentsPath $state)
+          ConvertTo-Json -InputObject @($plan | Where-Object To) | Set-Content (Join-Path $env:RUNNER_TEMP 'updates.json')
+          $rows = @($plan | ForEach-Object { "| $($_.Client) | $($_.Environment) | $($_.From) | $($_.To ?? 'stays') | $($_.Reason) |" })
+          @('### Updates', '', '| Client | Environment | Now | Next | Why |', '|---|---|---|---|---|') + $rows | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - name: Open pull requests
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = 'Stop'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          $updates = @(Get-Content (Join-Path $env:RUNNER_TEMP 'updates.json') -Raw | ConvertFrom-Json)
+          foreach ($u in $updates) {
+            $branch = "soar-update/$($u.Client)-$($u.Environment)"
+            $title = "Update $($u.Client) $($u.Environment) to $($u.To)"
+            $open = @(gh pr list --head $branch --base main --state open --json number,title | ConvertFrom-Json)
+            if ($open.Count -gt 0 -and $open[0].title -eq $title) {
+              "$title is already open (#$($open[0].number))."
+              continue
+            }
+
+            git switch --quiet --force-create $branch origin/main
+            ./scripts/Set-ClientRelease.ps1 -Client $u.Client -Environment $u.Environment -Version $u.To
+            git commit --quiet --message $title -- "clients/$($u.Client)/release.json"
+            # The branch is only ever written here, so a newer release replaces an unmerged older one.
+            git push --quiet --force origin "HEAD:refs/heads/$branch"
+
+            $notes = gh release view $u.To --repo $env:GITHUB_REPOSITORY --json body --jq .body
+            $body = Join-Path $env:RUNNER_TEMP 'body.md'
+            @"
+          Moves **$($u.Client) $($u.Environment)** from $($u.From) to [$($u.To)]($env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/tag/$($u.To)).
+
+          Why now: $($u.Reason)
+
+          Merging this deploys it, once the reviewers of the ``$($u.Client)-$($u.Environment)`` environment approve. If the release needs new Graph or Defender permissions, the deployment stops and says which. To go back, set the version in ``clients/$($u.Client)/release.json`` to $($u.From).
+
+          To pause updates for this client, put a reason in ``updates.pause`` in the same file.
+
+          <details><summary>Release notes for $($u.To)</summary>
+
+          $($notes -join "`n")
+
+          </details>
+          "@ | Set-Content $body
+
+            if ($open.Count -gt 0) {
+              gh pr edit $open[0].number --title $title --body-file $body
+              $number = $open[0].number
+            }
+            else {
+              $url = gh pr create --head $branch --base main --title $title --body-file $body
+              $number = "$url".Split('/')[-1]
+            }
+            gh workflow run ci.yml --ref $branch
+            "Opened or updated #${number}: $title" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+
+            if ($u.Merge -eq 'automatic') {
+              try { gh pr merge $number --auto --squash --delete-branch }
+              catch {
+                # Auto-merge needs a protected main with required checks. Without them it would merge before CI ran.
+                "::warning::#$number can't merge by itself. Turn on auto-merge and required status checks for main (docs/gitops.md)."
+              }
+            }
+          }

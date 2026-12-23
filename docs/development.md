@@ -30,6 +30,14 @@ az bicep build-params --file clients/_template/params.prod.bicepparam
 actionlint .github/workflows/*.yml
 ```
 
+JSON playbooks and the builder page:
+
+```sh
+dotnet run --project tools/soar -- check             # every playbook, client list and playbook test
+dotnet run --project tools/soar -- catalog           # after changing PlaybookActions or PlaybookFacts
+dotnet build tools/soar -c Release && node --test studio/logic.test.js
+```
+
 Tests use xUnit v3 on Microsoft.Testing.Platform (`global.json` opts `dotnet test` into it). Coverage files land in `TestResults/`. Give each project its own `--coverage-output` name; with `--solution` they overwrite one another.
 
 ## Code map
@@ -40,7 +48,12 @@ Tests use xUnit v3 on Microsoft.Testing.Platform (`global.json` opts `dotnet tes
 | One response action | `IResponseAction`, derived from `ResponseActionBase` |
 | Shared action pipeline | `ResponseActionBase.ExecuteAsync` |
 | What to do for an incident | `DecisionEngine.Plan` returns a `ResponsePlan` of `PlannedStep`s |
-| How mode and planned mode combine | `ModePolicy.Resolve` |
+| How mode and planned mode combine | `ModePolicy.Resolve`; `ModePolicy.Cap` for a JSON playbook's own mode |
+| JSON playbooks: reading, matching, planning | `Soar.Core.Playbooks`: `PlaybookReader`, `PlaybookTrigger`, `PlaybookPlanner` |
+| Everything a JSON playbook can use | `PlaybookActions.All`, `PlaybookFacts.All` |
+| Where the responder gets them | `IPlaybookSource`: `BlobPlaybookSource` in Azure, `FolderPlaybookSource` locally |
+| Undo | `UndoPlanner`, `IActionHistory` |
+| The `soar` tool | `tools/soar` |
 | Orchestration logic | `IncidentWorkflow.RunAsync` over `IWorkflowOperations` |
 | Activity bodies | `WorkflowServices` |
 | Durable wiring | `Soar.Responder.Orchestrations.IncidentOrchestrator`, `Activities.SoarActivities` |
@@ -156,6 +169,8 @@ dotnet run --project tools/replay -- tests/fixtures/incidents/phish-malicious.js
 
 Look for `OFFLINE` lines in the host log: each is a call that would have gone to Graph, Defender or Sentinel, including the final incident comment.
 
+To try JSON playbooks, start the host with `Soar__Clients__PlaybooksFolder` set to the full path of `playbooks/`, then replay a fixture to `respond-playbooks`. Edits are picked up on the next replay. The Aspire harness sets this for you.
+
 To exercise approvals, start the host with `Soar__Mode=Enforce`, replay `identity-high.json` to `respond-user`, then post the decision the approval Logic App would send:
 
 ```sh
@@ -196,6 +211,9 @@ All settings are app settings with `__` as the separator. Client values come fro
 | `Soar__Clients__SentinelWorkspaceId` | none | For `ThreatIntelIndicators` |
 | `Soar__Clients__AuditEndpoint`, `AuditRuleId` | none | DCE and DCR for `SoarAudit_CL`. Unset: in memory, with a warning. |
 | `Soar__Clients__StateTableEndpoint` | none | Idempotency table. Unset: in memory, with a warning. |
+| `Soar__Clients__PlaybookBundleUrl` | none | Blob holding the client's JSON playbooks. Unset: none run, with a warning. |
+| `Soar__Clients__PlaybookRefresh` | 1 min | How long before checking for a newer bundle |
+| `Soar__Clients__PlaybooksFolder` | none | Development with offline clients only: read playbooks straight from a folder |
 | `Soar__Clients__ApprovalWorkflowUrl` | none | Approval workflow trigger URL. Has a SAS signature: use a Key Vault reference. |
 | `Soar__Clients__DefenderBaseUrl` | `https://api.security.microsoft.com/api/` | Regional host if the tenant needs one |
 | `Soar__Clients__PostCardWorkflowUrl` | none | Post-card workflow trigger URL (notify and report cards, email). SAS: Key Vault reference only. |
@@ -216,7 +234,7 @@ The full list, with types and defaults, is `schemas/soar.config.schema.json`. Va
 
 ### `POST /api/incidents/{playbookType}`
 
-Body: the Sentinel incident trigger payload, unchanged. `playbookType` is one of `respond-user`, `respond-device`, `respond-email`, `respond-ioc`, `respond-inbox-rule`, `respond-oauth-consent`, `notify`.
+Body: the Sentinel incident trigger payload, unchanged. `playbookType` is one of `respond-user`, `respond-device`, `respond-email`, `respond-ioc`, `respond-inbox-rule`, `respond-oauth-consent`, `notify`, `respond-playbooks` (starts every JSON playbook whose trigger matches) or `respond-undo` (reverses what was done on the incident, after approval).
 
 | Status | When |
 |---|---|
@@ -225,6 +243,7 @@ Body: the Sentinel incident trigger payload, unchanged. `playbookType` is one of
 | 401 / 403 | No principal / principal refused |
 | 404 | Unknown playbook type |
 | 413 | Body over 4 MB |
+| 503 | `respond-playbooks` only: the playbooks couldn't be loaded. The Logic App tries again |
 
 ### `POST /api/approvals/{instanceId}`
 

@@ -1,16 +1,35 @@
 # Sentinel SOAR kit
 
-A reusable, C#-first SOAR kit for Microsoft-only environments: Microsoft Sentinel, Defender XDR, Entra ID, Intune and Microsoft 365. Sentinel automation rules trigger thin Logic Apps, which hand off to a C# Azure Functions responder. Disruptive actions are approved in Teams. Each client gets its own isolated deployment.
+A reusable SOAR kit for Microsoft-only environments: Microsoft Sentinel, Defender XDR, Entra ID, Intune and Microsoft 365. You say what should happen in short JSON playbooks, or with a form. Merging on GitHub makes it live. Disruptive actions are approved in Teams. Each client gets its own isolated deployment, and keeps itself up to date.
 
-**Status:** the whole kit is built: responder code, Bicep, Logic App workflows, Teams cards, every quick win in [DESIGN.md](DESIGN.md) section 7, the PowerShell onboarding scripts, and the CI, release and deploy pipelines. It's tested locally (unit tests, Pester, Bicep lint, a local Functions host) and end to end in a dev tenant without Defender licences, including the Teams approval round trip ([docs/dev-testing.md](docs/dev-testing.md)). Not yet run against real Defender incidents; what that must confirm is in [docs/deployment.md](docs/deployment.md#to-verify-in-the-dev-tenant) and DESIGN.md section 19.
+The engine is C# on Azure Functions, with the safety rules in code: protected accounts, approvals, limits, a kill switch and a full audit trail. A playbook can't switch those off.
+
+## Run it day to day
+
+You don't need to write code for any of these.
+
+| I want to | Do this |
+|---|---|
+| Turn a playbook on or off, allow a domain, protect a user or device | New issue > **SOAR change**. A pull request opens by itself |
+| Make a new playbook | Open [`studio/index.html`](studio/index.html) in a browser and fill in the form |
+| See what a playbook does | Read the comment on its pull request, or [the library](docs/playbooks.md#the-library) |
+| Stop everything now | Actions > **Kill switch** |
+| Undo what was done on an incident | In Sentinel, on the incident: Actions > Run playbook > `respond-undo` |
+| See what the kit has been doing | The **SOAR operations** workbook in Azure Monitor |
+
+Guides: [playbooks](docs/playbooks.md), [going live, updates and setup](docs/gitops.md), [runbook](docs/runbook.md).
+
+**Status:** JSON playbooks, GitOps, automatic updates and undo are new and off by default. They're tested locally, including on a real Functions host, but not yet on GitHub or in a tenant ([what's left to check](docs/gitops.md#to-verify-in-a-real-tenant)). The rest of the kit is built: responder code, Bicep, Logic App workflows, Teams cards, every quick win in [DESIGN.md](DESIGN.md) section 7, the PowerShell onboarding scripts, and the CI, release and deploy pipelines. It's tested locally (unit tests, Pester, Bicep lint, a local Functions host) and end to end in a dev tenant without Defender licences, including the Teams approval round trip ([docs/dev-testing.md](docs/dev-testing.md)). Not yet run against real Defender incidents; what that must confirm is in [docs/deployment.md](docs/deployment.md#to-verify-in-the-dev-tenant) and DESIGN.md section 19.
 
 - Design: [DESIGN.md](DESIGN.md) (section 11.6 lists what's built and the decisions the code made)
+- **JSON playbooks**: how to write and switch them on, with every action and fact: [docs/playbooks.md](docs/playbooks.md)
+- **GitOps and automatic updates**: [docs/gitops.md](docs/gitops.md)
 - Architecture: components, permissions, security boundaries and how it works inside, with 21 Azure diagrams: [docs/architecture.md](docs/architecture.md) (PDF: [docs/architecture.pdf](docs/architecture.pdf), diagrams at full size: [docs/architecture-diagrams.pdf](docs/architecture-diagrams.pdf))
 - **Threat model and how it's secured**: STRIDE threats per data flow, attack paths, blast radius per identity, every control in one list, residual risks: [docs/threat-model.md](docs/threat-model.md) (PDF: [docs/threat-model.pdf](docs/threat-model.pdf))
 - Deployment and onboarding: [docs/deployment.md](docs/deployment.md). **All client placeholders are in one file**, `clients/<client>/soar.config.json`; `pwsh scripts/Test-ClientConfig.ps1 -Client <client>` lists any still to fill in
 - Developer guide: [docs/development.md](docs/development.md)
 - **New here? Start with the phishing starter**: one Function, one Logic App and an approval email that soft deletes a phish, with its own design doc, diagrams, Bicep and tests: [samples/phishing-starter/DESIGN.md](samples/phishing-starter/DESIGN.md)
-- **Adding a new automation** (playbook, action or enrichment), with starter templates: [docs/extending.md](docs/extending.md) and [templates/](templates/README.md)
+- **Adding a new action or enrichment source in C#**, with starter templates: [docs/extending.md](docs/extending.md) and [templates/](templates/README.md)
 - Dev tenant testing without Defender licences: [docs/dev-testing.md](docs/dev-testing.md)
 - Runbook (kill switch, rollback, protected targets): [docs/runbook.md](docs/runbook.md)
 
@@ -22,7 +41,8 @@ Needs the .NET 10 SDK (see `global.json`). PowerShell 7.4+ with Pester 5 and PSS
 dotnet build SentinelSoarKit.slnx
 dotnet test --solution SentinelSoarKit.slnx
 pwsh -c 'Invoke-Pester scripts/tests'
-pwsh scripts/Test-ClientConfig.ps1           # validates clients/*/soar.config.json
+pwsh scripts/Test-ClientConfig.ps1           # validates clients/*/soar.config.json and release.json
+dotnet run --project tools/soar -- check     # checks playbooks and runs their tests
 az bicep build --file infra/main.bicep && az bicep lint --file infra/main.bicep
 ```
 
@@ -30,10 +50,10 @@ To run the whole Function app locally with no tenant, see [Run with Aspire](docs
 
 ## How it works
 
-1. A Sentinel automation rule runs a thin Logic App workflow: `notify` for every new incident, plus one of `respond-user`, `respond-device`, `respond-email`, `respond-ioc`, `respond-inbox-rule` or `respond-oauth-consent` when the incident matches.
+1. A Sentinel automation rule runs a thin Logic App workflow: `notify` and `respond-playbooks` (JSON playbooks) for every new incident, plus one of `respond-user`, `respond-device`, `respond-email`, `respond-ioc`, `respond-inbox-rule` or `respond-oauth-consent` when the incident matches.
 2. The workflow POSTs the incident trigger body unchanged to `POST /api/incidents/{playbookType}`.
 3. The responder checks the caller, validates every entity, and starts one Durable orchestration per incident and playbook. It returns 202.
-4. The orchestration enriches the incident, asks the **decision engine** what to do, runs the Auto steps, puts approval-gated steps on one Teams adaptive card, waits, re-checks the approver, then runs them.
+4. The orchestration enriches the incident, asks the **decision engine** (or the JSON playbook) what to do, runs the Auto steps, puts approval-gated steps on one Teams adaptive card, waits, re-checks the approver, then runs them.
 5. Every action goes through the same pipeline: kill switch, per-action switch, idempotency, **guards**, approval check, DryRun, the API call, one audit row in `SoarAudit_CL`.
 6. It ends with one incident comment and `soar-*` tags.
 
@@ -41,7 +61,11 @@ To run the whole Function app locally with no tenant, see [Run with Aspire](docs
 
 | Area | Where | Notes |
 |---|---|---|
-| Response actions | `src/Soar.Core/Actions` | Revoke sessions, disable user, confirm compromised, force password change, isolate device, AV scan, collect package, block indicator, soft delete email, delete inbox rule, revoke OAuth grant, close incident, notify Teams. Rollback where the API allows. |
+| Response actions | `src/Soar.Core/Actions` | Revoke sessions, disable user, confirm compromised, force password change, isolate device, AV scan, collect package, block indicator, soft delete email, delete inbox rule, revoke OAuth grant, restrict app execution, quarantine file, add a task, tag, assign, set severity, close incident, notify Teams. Undo where the API allows. |
+| JSON playbooks | `playbooks/`, `src/Soar.Core/Playbooks` | 14 ready to use. 40 facts for conditions, your own KQL lookups, tests in the file, a mode for each client, a runs-per-hour limit. |
+| GitOps and updates | `.github/workflows`, `scripts/` | Publish playbooks in about a minute, deploy on merge, update pull requests with waiting time and pilot-first rollout, changes by issue form, plain-English pull request reviews, kill switch button. |
+| Playbook builder | `studio/` | A form that writes the JSON, explains it, checks it and writes a test. Runs from disk; sends nothing. |
+| Workbook | `infra/workbooks` | What was done, by whom, how fast, what was refused, and what's ready to leave DryRun. |
 | Action pipeline | `ResponseActionBase` | Kill switch, per-action switch, idempotency, guards, approval, DryRun, audit (DESIGN.md 11.3). |
 | Guards | `src/Soar.Core/Guards` | Protected identity (group, role, UPN pattern), protected device (tag, group, list), allowlist. All fail closed. |
 | Decision engine | `src/Soar.Core/Decisions` | Playbooks 6.1 to 6.6 and every quick win in section 7. Fan-out caps. Quick-win toggles. Sender block stays manual (D2). |
@@ -51,24 +75,27 @@ To run the whole Function app locally with no tenant, see [Run with Aspire](docs
 | Orchestration | `IncidentWorkflow` + `src/Soar.Responder` | Durable Functions (isolated) and a weekly timer. Logic is in Core, so it's tested without the Durable runtime. |
 | API clients | `src/Soar.Clients` | Graph (users, risk, mailbox rules, OAuth grants, Advanced Hunting, email remediation), Defender for Endpoint, Sentinel incidents, Log Analytics KQL, Logs Ingestion audit, Table Storage idempotency, both Logic App workflows. |
 | Infrastructure | `infra/` | Bicep for both network tiers (standard, strict) plus a demo-only `none`: Flex Consumption Function, Logic App Standard, VNet, NSGs, NAT or Firewall, private endpoints and DNS, AMPLS, Key Vault, storage, runner VM, policy, locks, Defender for Cloud, diagnostics, alerts, the audit table and DCR, automation and analytics rules, RBAC, Lighthouse. |
-| Logic App workflows | `infra/workflows/` | Seven thin trigger workflows, `approval` (Teams card and wait) and `post-card` (Teams and email). |
+| Logic App workflows | `infra/workflows/` | Nine thin trigger workflows, `approval` (Teams card and wait) and `post-card` (Teams and email). |
 | Scripts | `scripts/` | Settings flattening, app registration, protected groups, app-role grant and drift check from one permission map, kill switch, config validation. All with `-WhatIf`. |
-| Pipelines | `.github/workflows/` | `ci.yml`, `release.yml` (signed-sum release assets, optional dev deploy), `deploy-client.yml` (OIDC, client runner, two Bicep passes, callback URLs to Key Vault, drift check, smoke test). |
+| Pipelines | `.github/workflows/` | `gitops.yml`, `sync-playbooks.yml`, `auto-update.yml`, `review.yml`, `change-request.yml`, `kill-switch.yml` (all in [docs/gitops.md](docs/gitops.md)), `ci.yml`, `release.yml` (signed-sum release assets, optional dev deploy), `deploy-client.yml` (OIDC, client runner, two Bicep passes, callback URLs to Key Vault, drift check, smoke test). |
 | Local replay | `tools/replay` | Posts a fixture to a local responder. |
+| The `soar` tool | `tools/soar` | Checks, explains, tests and packages JSON playbooks. |
 
 ## Tests
 
 | Suite | Count | Covers |
 |---|---|---|
-| `Soar.Core.Tests` | 443 | Every action and rollback; the pipeline; guards; validation; parsing against 15 fixtures; a decision snapshot across every fixture and playbook; every playbook end to end over fakes (approve, deny, time out, self-approval, non-approver, Off mid-run); cards; enrichment; noise reduction; KQL safety; Durable serialisation; config binding. |
-| `Soar.Clients.Tests` | 61 | Exact Graph, Defender, Sentinel and workflow requests; paging; ETag retries; KQL injection safety; retry policy; DI wiring; SAS URLs never leak. |
-| `Soar.Responder.Tests` | 37 | HTTP intake (auth, routing, validation, dedupe), the Function surface, the Durable glue (instance restart rules, approval timeout, replay-safe clock), and that the Aspire service defaults stay off outside the AppHost. |
+| `Soar.Core.Tests` | 604 | JSON playbooks (reading, conditions, planning, running end to end, undo, runaway limit); every action and rollback; the pipeline; guards; validation; parsing against 15 fixtures; a decision snapshot across every fixture and playbook; every playbook end to end over fakes (approve, deny, time out, self-approval, non-approver, Off mid-run); cards; enrichment; noise reduction; KQL safety; Durable serialisation; config binding. |
+| `Soar.Clients.Tests` | 77 | The playbook bundle (hot reload, keeping the last good copy, refusing another tenant's); exact Graph, Defender, Sentinel and workflow requests; paging; ETag retries; KQL injection safety; retry policy; DI wiring; SAS URLs never leak. |
+| `Soar.Responder.Tests` | 48 | HTTP intake (auth, routing, validation, dedupe), the Function surface, the Durable glue (instance restart rules, approval timeout, replay-safe clock), and that the Aspire service defaults stay off outside the AppHost. |
 | `Soar.AppHost.Tests` | 1 | Boots the Aspire AppHost (Azurite, Functions host, replay) and checks a replayed incident's orchestration completes. Needs Docker and Core Tools 4.16+; skips without them, so it isn't in CI. |
-| Pester (`scripts/tests`) | 133 | Every script with Graph and `az` mocked: idempotency, `-WhatIf` writes nothing, only enabled quick wins get roles, drift detection, secret rejection. |
+| `Soar.Cli.Tests` | 22 | Every shipped playbook and its own tests, KQL mistakes, bundles, pull request reviews, workbook queries, generated files and docs in step with the code. |
+| `studio/logic.test.js` | 9 | The builder page: opening and saving changes nothing, and the tests it writes pass in the real engine for every action and fact. |
+| Pester (`scripts/tests`) | 269 | GitOps and update plans, change requests, publishing; every script with Graph and `az` mocked: idempotency, `-WhatIf` writes nothing, only enabled quick wins get roles, drift detection, secret rejection. |
 
 Static checks: the Release build has zero warnings (warnings are errors), PSScriptAnalyzer is clean, Bicep build and lint have zero warnings, and actionlint passes.
 
-Line coverage: Soar.Core 97%, Soar.Clients 82%, Soar.Responder 23%. The Durable adapters (instance dedupe and restart, approval timeout) are unit-tested; the triggers, activities and timer are checked end to end with a local Functions host, Azurite and the replay tool, covering every playbook including the approval round trip.
+Line coverage of hand-written code: Soar.Core 92%, Soar.Clients 87%, Soar.Responder 32%. The Durable adapters (instance dedupe and restart, approval timeout) are unit-tested; the triggers, activities and timer are checked end to end with a local Functions host, Azurite and the replay tool, covering every playbook including the approval round trip.
 
 ## Repo layout
 
@@ -89,11 +116,14 @@ infra/
   workflows/         Logic App Standard project (zip-deployed).
   onboarding/        One-off subscription-scope role for the deploy identity.
   lighthouse/        Azure Lighthouse offer.
-clients/_template/   soar.config.json (every client value, the one file to fill in) and bicepparam files (read it; never edited).
+playbooks/           JSON playbooks, shared by every client.
+studio/              The playbook builder page.
+clients/_template/   soar.config.json (every client value, the one file to fill in), release.json (which release it runs) and bicepparam files (read it; never edited).
 templates/           Starter code for a new playbook, action or enrichment source (docs/extending.md).
 samples/phishing-starter/  Smallest working example: 1 Function + 1 Logic App + approval email (DESIGN.md inside).
-schemas/             soar.config.json schema.
+schemas/             Schemas for soar.config.json, release.json and playbooks.
 scripts/             PowerShell onboarding and operations, with Pester tests.
+tools/soar/          Checks, explains, tests and packages JSON playbooks.
 tools/replay/        Posts a fixture to a local responder.
 docs/                Architecture, extending, deployment, development and runbook.
 .github/workflows/   CI, release, deploy.
