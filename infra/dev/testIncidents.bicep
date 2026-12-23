@@ -155,7 +155,8 @@ resource rules 'Microsoft.SecurityInsights/alertRules@2025-09-01' = [for r in te
   dependsOn: [ table ]
   properties: {
     displayName: r.name
-    description: 'Dev only. One incident per SoarTest_CL row (scripts/dev/Send-SoarTestIncident.ps1).'
+    // The tag keeps Defender from putting test alerts on other incidents, or renaming these.
+    description: '#DONT_CORR# Dev only. One incident per SoarTest_CL row (scripts/dev/Send-SoarTestIncident.ps1).'
     severity: 'Medium'
     enabled: true
     query: replace(ruleQuery, '__FILTER__', r.filter)

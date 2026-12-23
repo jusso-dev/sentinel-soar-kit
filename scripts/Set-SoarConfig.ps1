@@ -154,22 +154,22 @@ $summary = switch ($Change) {
     }
     'known-benign' {
         if (($Value -replace '[*?\s]', '').Length -lt 6) { throw "'$Value' is too general. It must have at least 6 characters besides * and ?." }
-        if ($Value.StartsWith('*') -and $Value.EndsWith('*')) { throw "'$Value' matches anywhere in a title, which is too broad. Give the start or the end of the title exactly." }
+        if ($Value.StartsWith('*') -and $Value.EndsWith('*')) { throw "'$Value' matches anywhere in an alert's name, which is too broad. Give the start or the end of the name exactly." }
         if ($Owner -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') { throw 'A known-benign rule needs an owner (an email address), who answers for it.' }
         if (-not $config.Contains('noiseReduction')) { $config['noiseReduction'] = [ordered]@{} }
         $rules = @($config['noiseReduction'].Contains('knownBenign') ? $config['noiseReduction']['knownBenign'] : @())
-        $changed = @($rules | Where-Object { $_['titlePattern'] -eq $Value }).Count -eq 0
+        $changed = @($rules | Where-Object { ($_['alertNamePattern'] ?? $_['titlePattern']) -eq $Value }).Count -eq 0
         if ($changed) {
             $today = (Get-Date).ToUniversalTime().Date
             $config['noiseReduction']['knownBenign'] = @($rules + [ordered]@{
-                    name         = $Value.Length -le 100 ? $Value : $Value.Substring(0, 100)
-                    titlePattern = $Value
-                    owner        = $Owner
-                    addedOn      = $today.ToString('yyyy-MM-dd')
-                    reviewBy     = $today.AddDays($ReviewInDays).ToString('yyyy-MM-dd')
+                    name             = $Value.Length -le 100 ? $Value : $Value.Substring(0, 100)
+                    alertNamePattern = $Value
+                    owner            = $Owner
+                    addedOn          = $today.ToString('yyyy-MM-dd')
+                    reviewBy         = $today.AddDays($ReviewInDays).ToString('yyyy-MM-dd')
                 })
         }
-        "Treat incidents titled '$Value' as known benign for $Client"
+        "Treat '$Value' alerts as known benign for $Client"
     }
 }
 

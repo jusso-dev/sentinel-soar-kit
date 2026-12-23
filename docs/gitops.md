@@ -125,4 +125,7 @@ Built and tested locally, including on a real Functions host with a storage emul
 - The deploy identity's upload to the private storage account from the client's runner.
 - `gitops.yml`, `auto-update.yml` and `change-request.yml` running on GitHub.
 - The `playbook-rejected` alert reads the responder's log text from `FunctionAppLogs`.
-- **Run playbook** lists the Logic App Standard workflow `respond-undo` on an incident.
+- **Run playbook** in the Defender portal lists the Logic App Standard workflow `respond-undo` on an incident.
+- The "alert added" automation rules fire when Defender adds an alert to an incident, and when it merges two. Test both.
+- A real payload's `alerts` list has `systemAlertId`, `alertDisplayName`, `productName` and `additionalData["Analytic Rule Name"]` for Defender alerts and for Sentinel ones, and lists every alert after an update.
+- How long a Defender alert takes to reach the `SecurityAlert` table. Until it does, runs on incidents with several alerts ask before every action.

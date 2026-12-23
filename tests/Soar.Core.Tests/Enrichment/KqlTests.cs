@@ -43,7 +43,7 @@ public partial class KqlTests
             HuntingQueries.EmailCopies([values[1]], [(values[0], "Subject\" | take 1")], ["evil.example"], ["abc"], TimeSpan.FromDays(7), 10),
             HuntingQueries.UrlClicks([values[1]], TimeSpan.FromDays(7)),
             HuntingQueries.MessageArtefacts([values[1]], TimeSpan.FromDays(7)),
-            SentinelQueries.RelatedIncidents("inc-1", "Title\" or 1==1", [values[0]], TimeSpan.FromDays(7)),
+            SentinelQueries.RelatedIncidents("inc-1", ["Title\" or 1==1"], [values[0]], TimeSpan.FromDays(7)),
         };
 
         foreach (var q in queries)
@@ -74,7 +74,8 @@ public partial class KqlTests
             HuntingQueries.EmailCopies(values, [(values[0], "s")], ["evil.example"], ["abc"], TimeSpan.FromDays(7), 10),
             HuntingQueries.UrlClicks(values, TimeSpan.FromDays(7)),
             HuntingQueries.MessageArtefacts(values, TimeSpan.FromDays(7)),
-            SentinelQueries.RelatedIncidents("inc-1", "t", values, TimeSpan.FromDays(7)),
+            SentinelQueries.RelatedIncidents("inc-1", ["t"], values, TimeSpan.FromDays(7)),
+            SentinelQueries.AlertEntities(values, TimeSpan.FromDays(14)),
         };
 
         foreach (var q in queries)

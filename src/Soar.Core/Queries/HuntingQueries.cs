@@ -96,33 +96,51 @@ public static class SentinelQueries
 {
     /// <summary>
     /// Other incidents in the look-back that share an account, host or indicator value with this one, or
-    /// have the same title (DESIGN.md 5.4 related incidents, and 7.10 duplicates). Let names avoid KQL
-    /// keywords: <c>let title = ...</c> doesn't parse (found against a real workspace).
+    /// have the same alerts (DESIGN.md 5.4 related incidents, and 7.10 duplicates). Alerts are compared by rule
+    /// name, or by display name when no rule raised them, as in <see cref="IncidentAlert.Kind"/>. Incidents Defender
+    /// merged into another are left out: they're empty, and the other one is here. Let names avoid KQL keywords:
+    /// <c>let title = ...</c> doesn't parse (found against a real workspace).
     /// </summary>
-    public static string RelatedIncidents(string incidentName, string title, IReadOnlyCollection<string> entityValues, TimeSpan lookback) =>
+    public static string RelatedIncidents(string incidentName, IReadOnlyCollection<string> alertKinds, IReadOnlyCollection<string> entityValues, TimeSpan lookback) =>
         $"""
         {Kql.Let("self", incidentName)}
-        {Kql.Let("selfTitle", title)}
+        {Kql.Let("selfKinds", alertKinds.Select(k => k.ToLowerInvariant()).Distinct().Take(50).ToArray())}
         {Kql.Let("entities", entityValues.Select(v => v.ToLowerInvariant()).Distinct().Take(50).ToArray())}
         let since = ago({Kql.Minutes(lookback)});
-        let alerts = SecurityAlert | where TimeGenerated > since
+        let recent = materialize(SecurityAlert | where TimeGenerated > since
+            | summarize arg_max(TimeGenerated, DisplayName, Entities, ExtendedProperties) by SystemAlertId
+            | extend alertKind = tolower(coalesce(tostring(parse_json(ExtendedProperties)["Analytic Rule Name"]), DisplayName)));
+        let sharing = recent
             | mv-expand entity = parse_json(Entities)
             | extend v = tolower(coalesce(tostring(entity.AadUserId), tostring(entity.Upn), tostring(entity.MdatpDeviceId),
                 tostring(entity.Address), tostring(entity.Url), tostring(entity.Value), tostring(entity.DomainName)))
             | where isnotempty(v) and v in (entities)
-            | distinct SystemAlertId, v;
+            | summarize shared = make_set(v, 20) by SystemAlertId;
+        let sameKind = recent | where alertKind in (selfKinds) | project SystemAlertId, alertKind;
         SecurityIncident
         | where TimeGenerated > since
         | summarize arg_max(TimeGenerated, *) by IncidentName
-        | where IncidentName != tostring(self)
+        | where IncidentName != tostring(self) and not(tostring(Labels) has "{IncidentLabels.MergedAway}")
         | mv-expand AlertId = AlertIds to typeof(string)
-        | join kind=leftouter alerts on $left.AlertId == $right.SystemAlertId
-        | summarize SharedEntities = make_set(v, 20), Title = any(Title), Severity = any(Severity), Status = any(Status),
+        | join kind=leftouter sharing on $left.AlertId == $right.SystemAlertId
+        | join kind=leftouter sameKind on $left.AlertId == $right.SystemAlertId
+        | summarize SharedEntities = make_set(shared, 20), AlertKinds = make_set(alertKind, 50), Title = any(Title), Severity = any(Severity), Status = any(Status),
             IncidentNumber = any(IncidentNumber), CreatedTime = any(CreatedTime), IncidentUrl = any(IncidentUrl) by IncidentName
-        | extend SameTitle = Title == tostring(selfTitle)
-        | where array_length(SharedEntities) > 0 or SameTitle
+        | extend SameAlerts = array_length(selfKinds) > 0 and array_length(set_difference(selfKinds, AlertKinds)) == 0
+        | where array_length(SharedEntities) > 0 or SameAlerts
         | order by CreatedTime desc
         | take 20
+        """;
+
+    /// <summary>The entities on each of these alerts, as the JSON text Sentinel stores.</summary>
+    public static string AlertEntities(IReadOnlyCollection<string> alertIds, TimeSpan lookback) =>
+        $"""
+        {Kql.Let("ids", alertIds.Select(i => i.ToLowerInvariant()).ToArray())}
+        SecurityAlert
+        | where TimeGenerated > ago({Kql.Minutes(lookback)})
+        | where tolower(SystemAlertId) in (ids)
+        | summarize arg_max(TimeGenerated, Entities) by SystemAlertId
+        | project SystemAlertId, Entities
         """;
 
     /// <summary>Quoted action names. Our own constants, never incident text.</summary>

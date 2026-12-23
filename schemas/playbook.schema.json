@@ -32,21 +32,21 @@
     },
     "trigger": {
       "type": "object",
-      "description": "Which incidents it runs for. Every field you fill in must match; within a field, any one value is enough.",
+      "description": "Which incidents it runs for. Every field you fill in must match; within a field, any one value is enough. Alert name, product and tactic must match on the same alert.",
       "additionalProperties": false,
       "properties": {
         "everyIncident": {
           "type": "boolean",
-          "description": "Run on every new incident. Use instead of the other fields."
+          "description": "Run on every incident. Use instead of the other fields."
         },
-        "titleContains": {
+        "alertNameContains": {
           "type": "array",
           "minItems": 1,
           "items": {
             "type": "string",
             "minLength": 3
           },
-          "description": "Words or phrases in the incident's title. Capitals don't matter."
+          "description": "Words or phrases in the name of the alert, or of the analytics rule that raised it. Capitals don't matter. Not the incident's title: Defender changes that."
         },
         "severity": {
           "type": "array",
@@ -115,7 +115,7 @@
             ],
             "description": "MITRE ATT&CK tactic"
           },
-          "description": "MITRE ATT&CK tactics on the incident."
+          "description": "MITRE ATT&CK tactics on the alert."
         },
         "mustHave": {
           "type": "array",
@@ -268,10 +268,10 @@
                 "description": "A made-up incident.",
                 "additionalProperties": false,
                 "properties": {
-                  "title": {
+                  "alertName": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Incident title."
+                    "description": "Name of the alert."
                   },
                   "severity": {
                     "enum": [
@@ -384,7 +384,7 @@
                   }
                 },
                 "required": [
-                  "title"
+                  "alertName"
                 ]
               }
             ]
@@ -491,6 +491,7 @@
         {
           "enum": [
             "incident.title",
+            "incident.alertNames",
             "incident.severity",
             "incident.products",
             "incident.tags",
@@ -532,7 +533,8 @@
             "email.isMalicious"
           ],
           "enumDescriptions": [
-            "The incident's title.",
+            "The incident's title, for messages. Defender renames incidents, so use incident.alertNames in conditions.",
+            "Names of the alerts on the incident.",
             "The incident's severity.",
             "Microsoft products that raised the alerts.",
             "Tags on the incident when it arrived.",
@@ -540,8 +542,8 @@
             "The incident number shown in Sentinel.",
             "How many accounts are on the incident.",
             "How many devices are on the incident.",
-            "Other recent incidents that share a user, device, indicator or title.",
-            "Other recent incidents with the same title.",
+            "Other recent incidents that share a user, device, indicator or the same alerts.",
+            "Other recent incidents with the same alerts.",
             "Any indicator or email sender on the incident is in the client's threat intelligence.",
             "Any account on the incident is protected (break-glass, admin or in the protected group).",
             "How many people reached a link in the emails on this incident.",

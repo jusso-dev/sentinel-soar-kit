@@ -23,12 +23,18 @@ public class IncidentIntakeTests
         public List<(string Id, ApprovalDecision Decision)> Raised { get; } = [];
 
         public List<string> Again { get; } = [];
+        public bool Fail { get; set; }
 
         public Task<bool> StartIfNewAsync(string instanceId, WorkflowInput input, CancellationToken ct, bool again = false)
         {
             if (again)
             {
                 Again.Add(instanceId);
+            }
+
+            if (Fail)
+            {
+                throw new HttpRequestException("storage is down");
             }
 
             if (!Started.TryAdd(instanceId, input))
@@ -57,7 +63,7 @@ public class IncidentIntakeTests
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 
-    private IncidentIntake Intake => new(new CallerAuthorizer(_kit.Options), _gateway, _kit.JsonPlaybooks, _kit.Options, new Env(_environment), NullLogger<IncidentIntake>.Instance);
+    private IncidentIntake Intake => new(new CallerAuthorizer(_kit.Options), _gateway, _kit.JsonPlaybooks, _kit.Ledger, _kit.Options, new Env(_environment), NullLogger<IncidentIntake>.Instance);
 
     private static string Valid => Principals.LogicApp();
 
@@ -165,7 +171,7 @@ public class IncidentIntakeTests
     }
 
     private const string Travel = """
-        { "id": "travel", "name": "Travel", "description": "d", "owner": "o", "trigger": { "titleContains": ["travel"] }, "steps": [ { "do": "revoke-sessions" } ] }
+        { "id": "travel", "name": "Travel", "description": "d", "owner": "o", "trigger": { "alertNameContains": ["travel"] }, "steps": [ { "do": "revoke-sessions" } ] }
         """;
 
     [Fact]
@@ -197,7 +203,7 @@ public class IncidentIntakeTests
     [Fact]
     public async Task Playbooks_never_run_on_incidents_the_kit_raised_about_itself()
     {
-        _kit.Use(Travel.Replace("""{ "titleContains": ["travel"] }""", """{ "everyIncident": true }""", StringComparison.Ordinal));
+        _kit.Use(Travel.Replace("""{ "alertNameContains": ["travel"] }""", """{ "everyIncident": true }""", StringComparison.Ordinal));
         var own = Fixtures.Json("identity-high").Replace("\"labels\": []", "\"labels\": [ { \"labelName\": \"soar-audit\" } ]", StringComparison.Ordinal);
         Assert.Contains("soar-audit", own, StringComparison.Ordinal);
 
@@ -205,6 +211,143 @@ public class IncidentIntakeTests
         Assert.Empty(_gateway.Started);
         await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondPlaybooks, Fixtures.Json("identity-high"), default);
         Assert.Single(_gateway.Started);
+    }
+
+    /// <summary>Defender moves tags to the incident it merges into, so the tag alone can't rule an incident out.</summary>
+    [Fact]
+    public async Task Playbooks_still_run_on_a_real_incident_that_an_audit_alert_was_merged_into()
+    {
+        _kit.Use(Travel.Replace("""{ "alertNameContains": ["travel"] }""", """{ "everyIncident": true }""", StringComparison.Ordinal));
+        var merged = Tagged("soar-audit", "merged").Replace("\"alertDisplayName\": \"Malware was detected on a device\"", "\"alertDisplayName\": \"SOAR: automated action failed\"", StringComparison.Ordinal);
+
+        await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondPlaybooks, merged, default);
+
+        Assert.Equal([Token, Phish], Assert.Single(_gateway.Started).Value.AlertIds!);
+    }
+
+    private const string Token = "d0d0d0d0-1161-4000-8000-000000001161";
+    private const string Malware = "d0d0d0d0-1162-4000-8000-000000001162";
+    private const string Phish = "d0d0d0d0-1163-4000-8000-000000001163";
+
+    private static string Tagged(string tag, string fixture = "identity-high")
+    {
+        var json = Fixtures.Json(fixture).Replace("\"labels\": []", $"\"labels\": [ {{ \"labelName\": \"{tag}\" }} ]", StringComparison.Ordinal);
+        Assert.Contains(tag, json, StringComparison.Ordinal);
+        return json;
+    }
+
+    /// <summary>The merged incident as it was before Defender added the others: these alerts only.</summary>
+    private static string With(params string[] alerts)
+    {
+        var json = System.Text.Json.Nodes.JsonNode.Parse(Fixtures.Json("merged"))!;
+        var properties = json["object"]!["properties"]!;
+        var all = properties["alerts"]!.AsArray();
+        foreach (var other in all.Where(a => !alerts.Contains((string)a!["properties"]!["systemAlertId"]!)).ToList())
+        {
+            all.Remove(other);
+        }
+
+        properties["additionalData"]!["alertsCount"] = alerts.Length;
+        return json.ToJsonString();
+    }
+
+    private Task<IntakeResult> Send(string playbook, string body) => Intake.AcceptIncidentAsync(Valid, playbook, body, default);
+
+    [Fact]
+    public async Task An_alert_added_later_starts_a_run_for_that_alert_only()
+    {
+        await Send(PlaybookTypes.RespondUser, With(Token));
+        Assert.Equal([Token], Assert.Single(_gateway.Started).Value.AlertIds!);
+
+        // Malware isn't this playbook's business, so the update changes nothing for it.
+        Assert.Equal("Already in progress or done.", (await Send(PlaybookTypes.RespondUser, With(Token, Malware))).Message);
+        Assert.Single(_gateway.Started);
+
+        // The device playbook hadn't run at all, and now it's needed.
+        await Send(PlaybookTypes.RespondDevice, With(Token, Malware));
+        Assert.Equal((false, Malware), (_gateway.Started.Last().Value.FollowUp, _gateway.Started.Last().Value.AlertIds!.Single()));
+
+        // A second identity alert does concern the first one.
+        var second = With(Token, Phish).Replace("Microsoft Defender for Office 365", "Microsoft Entra ID Protection", StringComparison.Ordinal);
+        var result = await Send(PlaybookTypes.RespondUser, second);
+        var input = _gateway.Started[result.InstanceId!];
+        Assert.Equal(("Accepted.", true, Phish, result.InstanceId), (result.Message, input.FollowUp, input.AlertIds!.Single(), input.InstanceId));
+        Assert.Equal(3, _gateway.Started.Count);
+    }
+
+    [Fact]
+    public async Task Json_playbooks_run_again_only_for_new_matching_alerts()
+    {
+        _kit.Use(Travel.Replace("[\"travel\"]", "[\"token\", \"malicious url\"]", StringComparison.Ordinal));
+        await Send(PlaybookTypes.RespondPlaybooks, With(Token));
+        await Send(PlaybookTypes.RespondPlaybooks, With(Token, Malware));
+        Assert.Single(_gateway.Started);
+
+        await Send(PlaybookTypes.RespondPlaybooks, With(Token, Malware, Phish));
+        await Send(PlaybookTypes.RespondPlaybooks, With(Token, Malware, Phish));
+        Assert.Equal(2, _gateway.Started.Count);
+        Assert.Equal([Phish], _gateway.Started.Values.Single(i => i.FollowUp).AlertIds!);
+    }
+
+    [Fact]
+    public async Task Alerts_that_moved_here_in_a_merge_arent_handled_twice()
+    {
+        await Send(PlaybookTypes.RespondUser, With(Token).Replace("a1b2c3d4-0016", "a1b2c3d4-0017", StringComparison.Ordinal));
+        await Send(PlaybookTypes.RespondUser, With(Token, Malware, Phish));
+        Assert.Single(_gateway.Started);
+    }
+
+    [Theory]
+    [InlineData(PlaybookTypes.RespondUser)]
+    [InlineData(PlaybookTypes.RespondPlaybooks)]
+    [InlineData(PlaybookTypes.Notify)]
+    public async Task An_incident_merged_into_another_is_left_alone(string playbook)
+    {
+        _kit.Use(Travel);
+        var result = await Send(playbook, Tagged("Redirected"));
+        Assert.Equal(202, result.StatusCode);
+        Assert.Contains("merged", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_gateway.Started);
+    }
+
+    [Fact]
+    public async Task Undo_still_works_on_an_incident_that_was_merged_away()
+    {
+        Assert.Equal("Accepted.", (await Send(PlaybookTypes.RespondUndo, Tagged("Redirected"))).Message);
+    }
+
+    [Fact]
+    public async Task An_alert_the_playbook_isnt_for_starts_nothing()
+    {
+        var body = Fixtures.Json("phish-malicious").Replace("Email messages containing malicious URL removed after delivery", "User restricted from sending email", StringComparison.Ordinal);
+        var result = await Send(PlaybookTypes.RespondEmail, body);
+        Assert.Equal(202, result.StatusCode);
+        Assert.Contains("None of this incident's alerts", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_gateway.Started);
+    }
+
+    [Fact]
+    public async Task Notify_runs_once_however_many_alerts_arrive()
+    {
+        await Send(PlaybookTypes.Notify, With(Token));
+        await Send(PlaybookTypes.Notify, With(Token, Malware));
+        Assert.Null(Assert.Single(_gateway.Started).Value.AlertIds);
+    }
+
+    /// <summary>The Logic App sends it again when this fails. The alert mustn't count as handled by a run that never began.</summary>
+    [Fact]
+    public async Task A_start_that_failed_is_tried_again()
+    {
+        _gateway.Fail = true;
+        await Assert.ThrowsAsync<HttpRequestException>(() => Send(PlaybookTypes.RespondUser, With(Token)));
+        Assert.Empty(_gateway.Started);
+
+        _gateway.Fail = false;
+        var result = await Send(PlaybookTypes.RespondUser, With(Token));
+        Assert.Equal("Accepted.", result.Message);
+        Assert.Equal([Token], Assert.Single(_gateway.Started).Value.AlertIds!);
+        // Undo looks actions up by the correlation ID of the run that really did them.
+        Assert.Contains(await _kit.Ledger.FindAsync([Token], default), h => h.CorrelationId == result.CorrelationId);
     }
 
     private sealed class Unavailable : Core.Playbooks.IPlaybookSource
@@ -217,7 +360,7 @@ public class IncidentIntakeTests
     {
         var service = new Core.Playbooks.JsonPlaybookService(new Unavailable(), _kit.Enrichment, null!, _kit.Planner, _kit.History, _kit.Options, _kit.Time,
             NullLogger<Core.Playbooks.JsonPlaybookService>.Instance);
-        var intake = new IncidentIntake(new CallerAuthorizer(_kit.Options), _gateway, service, _kit.Options, new Env(_environment), NullLogger<IncidentIntake>.Instance);
+        var intake = new IncidentIntake(new CallerAuthorizer(_kit.Options), _gateway, service, _kit.Ledger, _kit.Options, new Env(_environment), NullLogger<IncidentIntake>.Instance);
         Assert.Equal(503, (await intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondPlaybooks, Fixtures.Json("identity-high"), default)).StatusCode);
     }
 

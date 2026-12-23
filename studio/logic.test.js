@@ -36,6 +36,7 @@ test('says what is wrong while typing', () => {
   assert.match(messages({ steps: [] }), /at least one step/);
   assert.match(messages({ trigger: {}, steps: [{ do: 'revoke-sessions' }] }), /which incidents/);
   assert.match(messages({ trigger: { notTagged: ['x'] }, steps: [{ do: 'revoke-sessions' }] }), /which incidents/);
+  assert.match(messages({ trigger: { titleContains: ['travel'] }, steps: [{ do: 'revoke-sessions' }] }), /alertNameContains/);
   assert.match(messages({ trigger: { everyIncident: true, severity: ['High'] }, steps: [{ do: 'revoke-sessions' }] }), /never matter/);
   assert.match(messages({ steps: [{ do: 'isolate-device', approval: 'automatic' }] }), /always needs approval/);
   assert.match(messages({ steps: [{ do: 'notify-teams' }] }), /fill in "Message"/);

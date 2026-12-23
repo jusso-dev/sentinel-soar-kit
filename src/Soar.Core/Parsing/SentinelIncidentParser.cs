@@ -68,12 +68,14 @@ public static class SentinelIncidentParser
             }
         }
 
+        var alerts = ParseAlerts(props, rejected);
+
         // The 7.9 analytics rule maps CloudApplication by name only (its AppId identifier is the numeric Defender
         // for Cloud Apps ID) and carries the Entra application ID in the custom detail "AppId". Use that when no
         // entity gave us one.
         if (apps.Count == 0)
         {
-            var fromDetails = GetCustomDetailAppIds(props);
+            var fromDetails = alerts.SelectMany(a => a.AppIds).Distinct(StringComparer.Ordinal).ToList();
             if (fromDetails.Count > 0)
             {
                 apps.AddRange(fromDetails.Select(id => new ApplicationEntity(id, null)));
@@ -91,6 +93,8 @@ public static class SentinelIncidentParser
             Title = Truncate(GetString(props, "title"), 512) ?? "",
             Severity = ParseSeverity(GetString(props, "severity")),
             ProductNames = GetStringArray(props, "additionalData", "alertProductNames"),
+            Alerts = alerts,
+            AlertCount = GetInt(props, "additionalData", "alertsCount"),
             Labels = GetLabels(props),
             Tactics = GetStringArray(props, "additionalData", "tactics"),
             Accounts = DistinctBy(accounts, a => (a.ObjectId ?? a.Upn)!.ToUpperInvariant()),
@@ -279,49 +283,78 @@ public static class SentinelIncidentParser
     }
 
     /// <summary>
-    /// Reads <c>AppId</c> from the alerts' custom details. Sentinel puts them in each alert's
-    /// <c>properties.additionalData["Custom Details"]</c> as a JSON string such as <c>{"AppId":["guid"]}</c>.
-    /// Only GUIDs are kept. To verify against a captured payload (DESIGN.md 19).
+    /// The incident's alerts. The names of these fields come from a published trigger payload (Azure/logicapps issue
+    /// 1093); <c>Analytic Rule Name</c> is only there for alerts from Sentinel's own rules.
     /// </summary>
-    internal static List<string> GetCustomDetailAppIds(JsonElement props)
+    private static List<IncidentAlert> ParseAlerts(JsonElement props, List<string> rejected)
     {
-        var ids = new List<string>();
         if (props.ValueKind != JsonValueKind.Object
-            || !props.TryGetProperty("alerts", out var alerts)
-            || alerts.ValueKind != JsonValueKind.Array)
+            || !props.TryGetProperty("alerts", out var items)
+            || items.ValueKind != JsonValueKind.Array)
         {
-            return ids;
+            return [];
         }
 
-        foreach (var alert in alerts.EnumerateArray().Take(50))
+        var alerts = new List<IncidentAlert>();
+        foreach (var item in items.EnumerateArray().Take(MaxEntities))
         {
-            var raw = GetString(alert, "properties", "additionalData", "Custom Details");
-            if (raw is null || raw.Length > 65_536)
+            // Both the alert and its entity record are GUIDs; the ARM ID's last segment covers a payload without systemAlertId.
+            var armId = GetString(item, "id");
+            var id = GetString(item, "properties", "systemAlertId") ?? armId?[(armId.LastIndexOf('/') + 1)..];
+            var name = Truncate(GetString(item, "properties", "alertDisplayName") ?? GetString(item, "properties", "friendlyName"), 256);
+            if (!IsAlertId(id) || string.IsNullOrWhiteSpace(name))
             {
+                rejected.Add("Alert: no valid ID or name");
                 continue;
             }
 
-            try
+            alerts.Add(new IncidentAlert(
+                id!.ToLowerInvariant(),
+                name,
+                Truncate(GetString(item, "properties", "additionalData", "Analytic Rule Name"), 256),
+                Truncate(GetString(item, "properties", "productName"), 128))
             {
-                using var doc = JsonDocument.Parse(raw, new JsonDocumentOptions { MaxDepth = 8 });
-                if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("AppId", out var value))
-                {
-                    continue;
-                }
-
-                IEnumerable<JsonElement> values = value.ValueKind == JsonValueKind.Array ? value.EnumerateArray() : [value];
-                ids.AddRange(values
-                    .Where(v => v.ValueKind == JsonValueKind.String && EntityValidator.IsGuid(v.GetString()))
-                    .Select(v => v.GetString()!.ToLowerInvariant()));
-            }
-            catch (JsonException)
-            {
-                // Malformed custom details are ignored, not fatal.
-            }
+                Tactics = GetStringArray(item, "properties", "tactics"),
+                AppIds = CustomDetailAppIds(GetString(item, "properties", "additionalData", "Custom Details")),
+            });
         }
 
-        return [.. ids.Distinct(StringComparer.Ordinal).Take(MaxEntities)];
+        return DistinctBy(alerts, a => a.Id);
     }
+
+    /// <summary>
+    /// Reads <c>AppId</c> from an alert's custom details, a JSON string such as <c>{"AppId":["guid"]}</c>. Only GUIDs
+    /// are kept. To verify against a captured payload (DESIGN.md 19).
+    /// </summary>
+    internal static IReadOnlyList<string> CustomDetailAppIds(string? customDetails)
+    {
+        if (customDetails is null || customDetails.Length > 65_536)
+        {
+            return [];
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(customDetails, new JsonDocumentOptions { MaxDepth = 8 });
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("AppId", out var value))
+            {
+                return [];
+            }
+
+            IEnumerable<JsonElement> values = value.ValueKind == JsonValueKind.Array ? value.EnumerateArray() : [value];
+            return [.. values
+                .Where(v => v.ValueKind == JsonValueKind.String && EntityValidator.IsGuid(v.GetString()))
+                .Select(v => v.GetString()!.ToLowerInvariant()).Distinct(StringComparer.Ordinal).Take(MaxEntities)];
+        }
+        catch (JsonException)
+        {
+            // Malformed custom details are ignored, not fatal.
+            return [];
+        }
+    }
+
+    private static bool IsAlertId(string? value) =>
+        value is { Length: > 0 and <= 128 } && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
     private static bool IsNetBiosName(string value) =>
         value.Length is > 0 and <= 15 && value.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
@@ -355,6 +388,19 @@ public static class SentinelIncidentParser
         }
 
         return element.ValueKind == JsonValueKind.String ? element.GetString() : null;
+    }
+
+    private static int? GetInt(JsonElement element, params string[] path)
+    {
+        foreach (var name in path)
+        {
+            if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out element))
+            {
+                return null;
+            }
+        }
+
+        return element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var value) ? value : null;
     }
 
     private static List<string> GetStringArray(JsonElement element, params string[] path)

@@ -79,6 +79,17 @@ Describe 'Test-ClientConfig' {
         $LASTEXITCODE | Should -Be 1
     }
 
+    It 'known-benign rule with <What>: exit <Exit>' -ForEach @(
+        @{ What = 'the old titlePattern'; Exit = 0; Change = { param($r) $r.titlePattern = $r.alertNamePattern; $r.Remove('alertNamePattern') }; Say = '' }
+        @{ What = 'both names'; Exit = 1; Change = { param($r) $r.titlePattern = 'Nessus*' }; Say = 'Remove titlePattern' }
+        @{ What = 'neither'; Exit = 1; Change = { param($r) $r.Remove('alertNamePattern') }; Say = 'needs an alertNamePattern' }
+    ) {
+        $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c; & $Change $c.noiseReduction.knownBenign[0] }
+        $out = & $script:Script -Root $root -Client acme 6>&1 | Out-String
+        $LASTEXITCODE | Should -Be $Exit
+        $out | Should -Match $Say
+    }
+
     It 'fails when the folder and client name differ' {
         $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c; $c.client = 'other' }
         & $script:Script -Root $root | Out-Null

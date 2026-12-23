@@ -25,7 +25,7 @@ public static class ServiceCollectionExtensions
     /// <summary>
     /// Registers guards, actions, the decision engine and workflow services. The caller registers the
     /// API clients (<c>Soar.Clients</c>), <see cref="State.IIdempotencyStore"/>, <see cref="State.IActionHistory"/>,
-    /// <see cref="State.IRunLimiter"/>, <see cref="IPlaybookSource"/> and <see cref="IAuditSink"/>.
+    /// <see cref="State.IRunLimiter"/>, <see cref="State.IAlertLedger"/>, <see cref="IPlaybookSource"/> and <see cref="IAuditSink"/>.
     /// Everything here is transient because it depends on typed HTTP clients, which must not be captured
     /// by singletons. The objects are cheap to build.
     /// </summary>
@@ -77,6 +77,7 @@ public static class ServiceCollectionExtensions
         services.AddTransient<PlaybookLookupRunner>();
         services.AddTransient<JsonPlaybookService>();
         services.AddTransient<UndoPlanner>();
+        services.AddTransient<AlertEntityScope>();
         services.AddTransient<DecisionEngine>();
         services.AddTransient<ApprovalValidator>();
         services.AddTransient<CallerAuthorizer>();

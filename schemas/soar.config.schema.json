@@ -370,7 +370,6 @@
             "additionalProperties": false,
             "required": [
               "name",
-              "titlePattern",
               "owner",
               "reviewBy",
               "addedOn"
@@ -381,11 +380,19 @@
                 "minLength": 1,
                 "maxLength": 100
               },
+              "alertNamePattern": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 300,
+                "description": "Glob (* and ?) over the name of the alert, or of the analytics rule that raised it. Every alert on the incident must match. Must not be only wildcards.",
+                "pattern": "[^*?]"
+              },
               "titlePattern": {
                 "type": "string",
                 "minLength": 3,
                 "maxLength": 300,
-                "description": "Glob over the incident title (* and ?). Must not be only wildcards.",
+                "deprecated": true,
+                "description": "Old name of alertNamePattern. Still works, and is compared with alert names: Defender renames incidents.",
                 "pattern": "[^*?]"
               },
               "owner": {

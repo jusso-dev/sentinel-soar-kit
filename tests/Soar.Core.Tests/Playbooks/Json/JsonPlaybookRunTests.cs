@@ -45,7 +45,7 @@ public class JsonPlaybookRunTests
         return (await IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident(fixture), playbook, "corr"), "inst", ops), ops);
     }
 
-    private static string Playbook(string steps, string extra = "", string trigger = """{ "titleContains": ["travel"] }""") => $$"""
+    private static string Playbook(string steps, string extra = "", string trigger = """{ "alertNameContains": ["travel"] }""") => $$"""
         { "id": "travel", "name": "Travel", "description": "d", "owner": "SOC", "trigger": {{trigger}}, "steps": [ {{steps}} ]{{extra}} }
         """;
 
@@ -335,13 +335,13 @@ public class JsonPlaybookRunTests
     public async Task A_step_with_a_cap_and_an_undo_survives_durable_serialisation()
     {
         _kit.Use(Playbook("""{ "do": "disable-user" }"""), SoarMode.ApprovalOnly);
+        var capped = await _kit.Workflow.PlanAsync(new WorkflowInput(Fixtures.Incident("identity-high"), "travel", "c"), default);
+        Assert.Equal(SoarMode.ApprovalOnly, System.Text.Json.JsonSerializer.Deserialize<PlanResult>(System.Text.Json.JsonSerializer.Serialize(capped))!.Plan.Steps[0].ModeCap);
+
         await Run("identity-high", "travel", Approved);
         var plan = await _kit.Workflow.PlanAsync(new WorkflowInput(Fixtures.Incident("identity-high"), PlaybookTypes.RespondUndo, "c"), default);
         var back = System.Text.Json.JsonSerializer.Deserialize<PlanResult>(System.Text.Json.JsonSerializer.Serialize(plan))!;
         var (a, b) = (Assert.Single(plan.Plan.Steps), Assert.Single(back.Plan.Steps));
         Assert.Equal((a.Undo!.Key, a.Undo.At, a.Undo.ActionName), (b.Undo!.Key, b.Undo.At, b.Undo.ActionName));
-
-        var capped = await _kit.Workflow.PlanAsync(new WorkflowInput(Fixtures.Incident("identity-high"), "travel", "c"), default);
-        Assert.Equal(SoarMode.ApprovalOnly, System.Text.Json.JsonSerializer.Deserialize<PlanResult>(System.Text.Json.JsonSerializer.Serialize(capped))!.Plan.Steps[0].ModeCap);
     }
 }

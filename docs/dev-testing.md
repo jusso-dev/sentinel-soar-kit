@@ -21,7 +21,7 @@ How the kit is tested end to end in a tenant without Defender or Entra P2 licenc
 - two scheduled analytics rules, `SOAR-TEST: dev test incident` and `... (mail, app)`, that turn each row into one alert and one incident, with the row's title, severity and entities. Two rules because Sentinel allows at most five entity mappings per rule;
 - dev automation rules that route by a tag in the title (`[respond-user]`, `[respond-device]`, `[respond-email]`, `[respond-inbox-rule]`), and label rules for `[breakglass]`, `[privileged-role]` and `[respond-oauth-consent]`.
 
-Title routing is needed because these incidents report the product "Microsoft Sentinel", which the kit's product-based rules ignore by design. `respond-ioc` fires from the kit's own entity rule, and `notify` runs on every incident.
+Title routing is needed because these incidents report the product "Microsoft Sentinel", which the kit's product-based rules ignore by design. It's safe only here: the test rules are kept out of Defender's correlation (`#DONT_CORR#`), so nothing renames these incidents. The kit's own rules never use titles. `respond-ioc` fires from the kit's own entity rule, and `notify` runs on every incident.
 
 ## Raise a test incident
 

@@ -7,6 +7,7 @@ using Soar.Core.Options;
 using Soar.Core.Parsing;
 using Soar.Core.Playbooks;
 using Soar.Core.Validation;
+using Soar.Core.Workflow;
 
 namespace Soar.Cli;
 
@@ -60,8 +61,17 @@ internal sealed class PlaybookTester(string root)
         return new(playbook.Id, test.Name, problems.Count == 0, problems);
     }
 
-    public ResponsePlan Plan(PlaybookDefinition playbook, IncidentContext incident, IReadOnlyDictionary<string, FactValue>? given = null) =>
-        _planner.Plan(playbook, Pretend(incident, given ?? new Dictionary<string, FactValue>()), new PlanOptions(Given: given));
+    public ResponsePlan Plan(PlaybookDefinition playbook, IncidentContext incident, IReadOnlyDictionary<string, FactValue>? given = null)
+    {
+        var plan = _planner.Plan(playbook, Pretend(incident, given ?? new Dictionary<string, FactValue>()), new PlanOptions(Given: given));
+
+        // On an incident with other alerts too, a real run looks up which entities are on the matching ones. Here that
+        // can't be known, so this shows what a real run does when the lookup fails.
+        var about = playbook.Trigger.Match(incident).Alerts;
+        var others = incident.Alerts.Count - about.Count;
+        return about.Count == 0 || others == 0 ? plan
+            : PlanRules.ForFocus(plan, new AlertFocus([.. about.Select(a => a.Name)], others, EntitiesKnown: false, []), followUp: false, incident, new FanOutOptions());
+    }
 
     public IncidentContext Sample(string name)
     {
@@ -91,7 +101,9 @@ internal sealed class PlaybookTester(string root)
         IncidentArmId = ArmId,
         IncidentNumber = 1000,
         CreatedTime = Now,
-        Title = t.Title,
+        // Not the alert's name, so a playbook that decides on the title fails its own test, as it would in Defender.
+        Title = "Multi-stage incident",
+        Alerts = [.. (t.Products.Count > 0 ? t.Products : [null!]).Select((p, i) => new IncidentAlert($"a1b2c3d4-0001-4000-8000-{i + 1:D12}", t.AlertName, null, p) { Tactics = t.Tactics })],
         Severity = t.Severity,
         ProductNames = t.Products,
         Tactics = t.Tactics,

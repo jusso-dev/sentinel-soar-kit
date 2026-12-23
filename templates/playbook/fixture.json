@@ -26,6 +26,25 @@
           "Microsoft Entra ID Protection"
         ]
       },
+      "alerts": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Entities/d0d0d0d0-0199-4000-8000-000000000199",
+          "type": "Microsoft.SecurityInsights/Entities",
+          "kind": "SecurityAlert",
+          "properties": {
+            "systemAlertId": "d0d0d0d0-0199-4000-8000-000000000199",
+            "tactics": [],
+            "alertDisplayName": "Example alert name",
+            "severity": "Medium",
+            "vendorName": "Microsoft",
+            "productName": "Microsoft Entra ID Protection",
+            "status": "New",
+            "timeGenerated": "2026-11-17T00:58:00Z",
+            "additionalData": {},
+            "friendlyName": "Example alert name"
+          }
+        }
+      ],
       "relatedEntities": [
         {
           "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Account-1",

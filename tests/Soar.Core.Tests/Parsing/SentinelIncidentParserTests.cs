@@ -190,3 +190,51 @@ public class CustomDetailAppIdTests
         Assert.Contains(incident.RejectedEntities, r => r.StartsWith("CloudApplication", StringComparison.Ordinal));
     }
 }
+
+public class AlertParsingTests
+{
+    [Fact]
+    public void Alerts_are_read_from_the_payload()
+    {
+        var incident = Fixtures.Incident("oauth-consent-analytics");
+        var alert = Assert.Single(incident.Alerts);
+        Assert.Equal(("d0d0d0d0-0115-4000-8000-000000000115", "Risky OAuth consent (analytics rule)", "SOAR: risky OAuth app consent", "Microsoft Sentinel"),
+            (alert.Id, alert.Name, alert.RuleName, alert.ProductName));
+        Assert.Equal(alert.RuleName, alert.Kind);
+        Assert.Equal("7a7a7a7a-1111-2222-3333-444444444444", Assert.Single(alert.AppIds));
+        Assert.True(incident.AllAlertsListed);
+        Assert.Equal((3, "Anomalous Token"), (Fixtures.Incident("merged").Alerts.Count, Fixtures.Incident("merged").Alerts[0].Kind));
+    }
+
+    private static IncidentContext Parse(string from, string to)
+    {
+        var json = Fixtures.Json("identity-high");
+        Assert.Contains(from, json, StringComparison.Ordinal);
+        Assert.True(SentinelIncidentParser.TryParse(json.Replace(from, to, StringComparison.Ordinal), out var incident, out _));
+        return incident!;
+    }
+
+    private const string Id = "\"systemAlertId\": \"d0d0d0d0-0101-4000-8000-000000000101\",";
+
+    [Fact]
+    public void The_alerts_own_record_id_is_used_when_there_is_no_system_id() =>
+        Assert.Equal("d0d0d0d0-0101-4000-8000-000000000101", Assert.Single(Parse(Id, "").Alerts).Id);
+
+    [Theory]
+    [InlineData(Id, "\"systemAlertId\": \"x' or 1==1\",")]
+    [InlineData("\"alertDisplayName\": \"Impossible travel activity\"", "\"alertDisplayName\": \" \"")]
+    public void An_alert_without_a_usable_id_or_name_is_dropped_and_reported(string from, string to)
+    {
+        var incident = Parse(from, to);
+        Assert.Empty(incident.Alerts);
+        Assert.False(incident.AllAlertsListed);
+        Assert.Contains(incident.RejectedEntities, r => r.StartsWith("Alert:", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("\"alertsCount\": 4", false)]
+    [InlineData("\"alertsCount\": 0", true)]
+    [InlineData("\"bookmarksCount\": 1", true)]
+    public void Knows_when_alerts_are_missing_from_the_payload(string count, bool all) =>
+        Assert.Equal(all, Parse("\"alertsCount\": 1", count).AllAlertsListed);
+}

@@ -13,6 +13,7 @@ using Soar.Clients.Sentinel;
 using Soar.Core.Abstractions;
 using Soar.Core.Model;
 using Soar.Core.Playbooks;
+using Soar.Core.State;
 using Soar.Testing;
 
 namespace Soar.Clients.Tests;
@@ -160,6 +161,68 @@ public class TableActionHistoryTests
     {
         public override bool HasValue => true;
         public override TableEntity Value => value;
+        public override Response GetRawResponse() => Substitute.For<Response>();
+    }
+}
+
+public class TableAlertLedgerTests
+{
+    private readonly TableClient _table = Substitute.For<TableClient>();
+    private static readonly DateTimeOffset Until = new(2026, 11, 17, 5, 0, 0, TimeSpan.Zero);
+
+    private readonly List<TableEntity> _rows = [];
+
+    public TableAlertLedgerTests()
+    {
+        _table.UpsertEntityAsync(Arg.Do<TableEntity>(e => { lock (_rows) { _rows.Add(e); } }), TableUpdateMode.Replace, Arg.Any<CancellationToken>()).Returns(Substitute.For<Response>());
+        _table.QueryAsync<TableEntity>(Arg.Any<string>(), cancellationToken: Arg.Any<CancellationToken>())
+            .Returns(c => AsyncPageable<TableEntity>.FromPages([Page<TableEntity>.FromValues([.. _rows.Where(r => c.Arg<string>().Contains($"'{r.PartitionKey}'", StringComparison.Ordinal))], null, Substitute.For<Response>())]));
+    }
+
+    [Fact]
+    public async Task Alerts_round_trip_whatever_the_case_of_their_id()
+    {
+        var ledger = new TableAlertLedger(_table);
+        var alerts = Enumerable.Range(0, 25).Select(i => new HandledAlert($"alert-{i}", "respond-user", Kit.IncidentArmId, "inst", "corr")).ToArray();
+        await ledger.AddAsync(alerts, default);
+
+        Assert.Equal(25, _rows.Select(r => r.PartitionKey).Distinct().Count());
+        Assert.Equal(alerts, (await ledger.FindAsync([.. alerts.Select(a => a.AlertId.ToUpperInvariant())], default)).OrderBy(a => int.Parse(a.AlertId[6..], System.Globalization.CultureInfo.InvariantCulture)));
+        Assert.Empty(await ledger.FindAsync(["alert-99"], default));
+        Assert.Empty(await ledger.FindAsync([], default));
+    }
+
+    /// <summary>Undo needs the correlation ID of both attempts, so the second mustn't overwrite the first.</summary>
+    [Fact]
+    public async Task A_run_started_again_keeps_both_rows()
+    {
+        var ledger = new TableAlertLedger(_table);
+        var first = new HandledAlert("a", "respond-user", Kit.IncidentArmId, "inst", "one");
+        await ledger.AddAsync([first], default);
+        await ledger.AddAsync([first with { CorrelationId = "two" }], default);
+        Assert.Equal(2, _rows.Select(r => r.RowKey).Distinct().Count());
+        // Table Storage refuses these characters in a key.
+        Assert.All(_rows, r => Assert.Equal(-1, (r.PartitionKey + r.RowKey).IndexOfAny(['/', '\\', '#', '?'])));
+    }
+
+    [Fact]
+    public async Task What_approvers_were_asked_round_trips()
+    {
+        var ledger = new TableAlertLedger(_table);
+        await ledger.SetAskedAsync("abcdef", new AskedStep("inst", Until), default);
+        var row = Assert.Single(_rows);
+        Assert.Equal(("asked-ab", "abcdef"), (row.PartitionKey, row.RowKey));
+
+        _table.GetEntityIfExistsAsync<TableEntity>("asked-ab", "abcdef", cancellationToken: Arg.Any<CancellationToken>()).Returns(new Maybe(row));
+        _table.GetEntityIfExistsAsync<TableEntity>("asked-zz", "zz", cancellationToken: Arg.Any<CancellationToken>()).Returns(new Maybe(null));
+        Assert.Equal(new AskedStep("inst", Until), await ledger.FindAskedAsync("abcdef", default));
+        Assert.Null(await ledger.FindAskedAsync("zz", default));
+    }
+
+    private sealed class Maybe(TableEntity? value) : NullableResponse<TableEntity>
+    {
+        public override bool HasValue => value is not null;
+        public override TableEntity? Value => value;
         public override Response GetRawResponse() => Substitute.For<Response>();
     }
 }

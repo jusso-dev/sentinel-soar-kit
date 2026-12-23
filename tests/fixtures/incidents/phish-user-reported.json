@@ -26,6 +26,25 @@
           "Microsoft Defender for Office 365"
         ]
       },
+      "alerts": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Entities/d0d0d0d0-0106-4000-8000-000000000106",
+          "type": "Microsoft.SecurityInsights/Entities",
+          "kind": "SecurityAlert",
+          "properties": {
+            "systemAlertId": "d0d0d0d0-0106-4000-8000-000000000106",
+            "tactics": [],
+            "alertDisplayName": "Email reported by user as malware or phish",
+            "severity": "Medium",
+            "vendorName": "Microsoft",
+            "productName": "Microsoft Defender for Office 365",
+            "status": "New",
+            "timeGenerated": "2026-11-17T00:58:00Z",
+            "additionalData": {},
+            "friendlyName": "Email reported by user as malware or phish"
+          }
+        }
+      ],
       "relatedEntities": [
         {
           "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/MailMessage-1",

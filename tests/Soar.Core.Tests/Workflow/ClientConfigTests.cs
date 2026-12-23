@@ -44,7 +44,7 @@ public class ClientConfigTests
         Assert.Equal(5, options.BusinessHours.Days.Count);
         Assert.Equal(12, options.ProtectedIdentities.RoleTemplateIds.Count);
         var rule = Assert.Single(options.NoiseReduction.KnownBenign);
-        Assert.Equal(("Nessus scan from *", "secops@example.com"), (rule.TitlePattern, rule.Owner));
+        Assert.Equal(("Nessus scan from *", "secops@example.com"), (rule.AlertNamePattern, rule.Owner));
         Assert.NotNull(rule.ReviewBy);
         Assert.Equal(TimeSpan.FromDays(14), options.NoiseReduction.DefaultDryRunPeriod);
         Assert.Equal(TimeSpan.FromDays(1), options.NoiseReduction.DuplicateWindow);

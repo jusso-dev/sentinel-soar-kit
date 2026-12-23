@@ -1,0 +1,167 @@
+{
+  "eventUniqueId": "a1b2c3d4-0016-4000-8000-000000000016",
+  "objectSchemaType": "Incident",
+  "objectEventType": "Update",
+  "workspaceInfo": {
+    "SubscriptionId": "11111111-2222-3333-4444-555555555555",
+    "ResourceGroupName": "rg-sentinel",
+    "WorkspaceName": "law-sentinel"
+  },
+  "workspaceId": "99999999-8888-7777-6666-555555555555",
+  "object": {
+    "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/a1b2c3d4-0016-4000-8000-000000000016",
+    "name": "a1b2c3d4-0016-4000-8000-000000000016",
+    "type": "Microsoft.SecurityInsights/Incidents",
+    "etag": "\"0300a1b2-0000-0000-0000-000000000000\"",
+    "properties": {
+      "title": "Multi-stage incident involving Initial access & Execution on one endpoint reported by multiple sources",
+      "severity": "High",
+      "status": "New",
+      "incidentNumber": 116,
+      "createdTimeUtc": "2026-11-17T01:00:00Z",
+      "labels": [],
+      "providerName": "Microsoft XDR",
+      "additionalData": {
+        "alertsCount": 3,
+        "alertProductNames": [
+          "Microsoft Entra ID Protection",
+          "Microsoft Defender for Endpoint",
+          "Microsoft Defender for Office 365"
+        ],
+        "tactics": [
+          "InitialAccess",
+          "Execution",
+          "CredentialAccess"
+        ],
+        "providerIncidentUrl": "https://security.microsoft.com/incidents/116?tid=12345678-aaaa-bbbb-cccc-1234567890ab"
+      },
+      "alerts": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Entities/d0d0d0d0-1161-4000-8000-000000001161",
+          "type": "Microsoft.SecurityInsights/Entities",
+          "kind": "SecurityAlert",
+          "properties": {
+            "systemAlertId": "d0d0d0d0-1161-4000-8000-000000001161",
+            "tactics": [
+              "CredentialAccess"
+            ],
+            "alertDisplayName": "Anomalous Token",
+            "severity": "Medium",
+            "vendorName": "Microsoft",
+            "productName": "Microsoft Entra ID Protection",
+            "status": "New",
+            "timeGenerated": "2026-11-17T00:58:00Z",
+            "additionalData": {},
+            "friendlyName": "Anomalous Token"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Entities/d0d0d0d0-1162-4000-8000-000000001162",
+          "type": "Microsoft.SecurityInsights/Entities",
+          "kind": "SecurityAlert",
+          "properties": {
+            "systemAlertId": "d0d0d0d0-1162-4000-8000-000000001162",
+            "tactics": [
+              "Execution"
+            ],
+            "alertDisplayName": "Malware was detected on a device",
+            "severity": "Medium",
+            "vendorName": "Microsoft",
+            "productName": "Microsoft Defender for Endpoint",
+            "status": "New",
+            "timeGenerated": "2026-11-17T00:58:00Z",
+            "additionalData": {},
+            "friendlyName": "Malware was detected on a device"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Entities/d0d0d0d0-1163-4000-8000-000000001163",
+          "type": "Microsoft.SecurityInsights/Entities",
+          "kind": "SecurityAlert",
+          "properties": {
+            "systemAlertId": "d0d0d0d0-1163-4000-8000-000000001163",
+            "tactics": [
+              "InitialAccess"
+            ],
+            "alertDisplayName": "Email messages containing malicious URL removed after delivery",
+            "severity": "Medium",
+            "vendorName": "Microsoft",
+            "productName": "Microsoft Defender for Office 365",
+            "status": "New",
+            "timeGenerated": "2026-11-17T00:58:00Z",
+            "additionalData": {},
+            "friendlyName": "Email messages containing malicious URL removed after delivery"
+          }
+        }
+      ],
+      "relatedEntities": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Account-1",
+          "kind": "Account",
+          "properties": {
+            "aadUserId": "aaaaaaaa-1111-2222-3333-444444444444",
+            "accountName": "alice",
+            "upnSuffix": "contoso.com",
+            "friendlyName": "alice"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Account-2",
+          "kind": "Account",
+          "properties": {
+            "accountName": "bob",
+            "upnSuffix": "contoso.com",
+            "friendlyName": "bob"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Host-3",
+          "kind": "Host",
+          "properties": {
+            "hostName": "ws-0042",
+            "dnsDomain": "corp.contoso.com",
+            "additionalData": {
+              "MdatpDeviceId": "0123456789abcdef0123456789abcdef01234567"
+            }
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/FileHash-4",
+          "kind": "FileHash",
+          "properties": {
+            "algorithm": "SHA1",
+            "hashValue": "87662bc3d60e4200ceaf7aae249d1c343f4b83c9"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/MailMessage-5",
+          "kind": "MailMessage",
+          "properties": {
+            "networkMessageId": "73ca4154-58d8-43d0-a890-08dc18c52e6d",
+            "recipient": "bob@contoso.com",
+            "p2Sender": "billing@evil-invoices.example",
+            "subject": "Overdue invoice",
+            "threats": [
+              "Phish"
+            ],
+            "deliveryAction": "Delivered"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Url-6",
+          "kind": "Url",
+          "properties": {
+            "url": "https://evil-invoices.example/pay"
+          }
+        },
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Ip-7",
+          "kind": "Ip",
+          "properties": {
+            "address": "203.0.113.50"
+          }
+        }
+      ]
+    }
+  }
+}

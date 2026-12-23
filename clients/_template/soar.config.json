@@ -99,7 +99,7 @@
     "knownBenign": [
       {
         "name": "Example: vulnerability scanner",
-        "titlePattern": "Nessus scan from *",
+        "alertNamePattern": "Nessus scan from *",
         "owner": "secops@example.com",
         "addedOn": "2026-11-17",
         "reviewBy": "2027-02-17"

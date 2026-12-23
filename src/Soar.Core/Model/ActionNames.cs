@@ -130,7 +130,31 @@ public static class IncidentLabels
     /// </summary>
     public const string RaisedByKit = "soar-audit";
 
+    /// <summary>
+    /// Defender puts this on an incident it merged into another one. That incident is closed and empty: its alerts and
+    /// tags are on the other, which gets its own update.
+    /// </summary>
+    public const string MergedAway = "Redirected";
+
     public const string Clean = "soar-clean";
     public const string Duplicate = "soar-duplicate";
     public const string WouldClose = "soar-would-close";
+}
+
+/// <summary>The kit's analytics rules about itself (infra/modules/sentinelAnalyticsRules.bicep). A test checks these match.</summary>
+public static class KitAuditRules
+{
+    private static readonly string[] Names =
+    [
+        "automation attempted an action on a protected target",
+        "runaway automation (disables or isolations)",
+        "automated action failed",
+    ];
+
+    /// <summary>The display name has a prefix the client can change, so only the end is compared.</summary>
+    public static bool Raised(IncidentAlert alert)
+    {
+        ArgumentNullException.ThrowIfNull(alert);
+        return Names.Any(n => alert.Kind.EndsWith(": " + n, StringComparison.OrdinalIgnoreCase));
+    }
 }

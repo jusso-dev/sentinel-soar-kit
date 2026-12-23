@@ -94,7 +94,7 @@ public class NotifyDecisionTests
     {
         var rule = new KnownBenignRule
         {
-            Name = "Nessus", TitlePattern = "Nessus scan from *", Owner = "secops@contoso.com",
+            Name = "Nessus", AlertNamePattern = "Nessus scan from *", Owner = "secops@contoso.com",
             AddedOn = MondayMorningUtc.AddDays(-30), ReviewBy = MondayMorningUtc.AddDays(60),
         };
         change?.Invoke(rule);
@@ -110,6 +110,43 @@ public class NotifyDecisionTests
         Assert.Equal(ActionNames.CloseIncident, step.ActionName);
         Assert.Equal("BenignPositive", step.Parameters!["classification"]);
         Assert.Equal(ActionMode.Auto, step.Mode);
+    }
+
+    private static readonly IncidentAlert Scan = new("a", "Nessus scan from 10.0.0.50");
+
+    /// <summary>Defender can put a real alert on a noisy incident. Closing it would close the real one too.</summary>
+    [Fact]
+    public void Known_benign_must_explain_every_alert()
+    {
+        Nessus();
+        Assert.Single(Plan("known-benign", change: i => i with { Alerts = [Scan, Scan with { Id = "b" }], AlertCount = 2 }).Steps, s => s.ActionName == ActionNames.CloseIncident);
+        Assert.Empty(Plan("known-benign", change: i => i with { Alerts = [Scan, new("b", "Ransomware behaviour detected")], AlertCount = 2 }).Steps);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(null)]
+    public void Alerts_that_arent_listed_keep_the_incident_open(int? count)
+    {
+        Nessus();
+        Assert.Empty(Plan("known-benign", change: i => i with { Alerts = count is null ? [] : [Scan], AlertCount = count }).Steps);
+    }
+
+    [Fact]
+    public void Known_benign_ignores_the_incidents_title()
+    {
+        Nessus();
+        Assert.Single(Plan("known-benign", change: i => i with { Title = "Discovery incident on one endpoint" }).Steps);
+        Assert.Empty(Plan("known-benign", change: i => i with { Alerts = [new("a", "Ransomware behaviour detected")] }).Steps);
+        // With no alerts at all, somebody made the incident and its title is the name they gave it.
+        Assert.Single(Plan("known-benign", change: i => i with { Alerts = [], AlertCount = 0 }).Steps);
+    }
+
+    [Fact]
+    public void Known_benign_matches_the_rules_name_and_reads_the_old_setting()
+    {
+        Nessus(r => (r.AlertNamePattern, r.TitlePattern) = ("", "Vulnerability scanner*"));
+        Assert.Single(Plan("known-benign", change: i => i with { Alerts = [new("a", "Nessus scan from 10.0.0.50", "Vulnerability scanner activity")] }).Steps);
     }
 
     [Fact]
@@ -148,7 +185,7 @@ public class NotifyDecisionTests
     [Fact]
     public void Protected_identity_incident_is_never_closed()
     {
-        Nessus(r => r.TitlePattern = "*");
+        Nessus(r => r.AlertNamePattern = "*");
         var plan = Plan("identity-high", enrichment: new IncidentEnrichment { ProtectedAccounts = ["breakglass01 (protected)"], Sources = ["protected identities"] });
         Assert.DoesNotContain(plan.Steps, s => s.ActionName == ActionNames.CloseIncident);
         Assert.Contains(plan.Notes, n => n.Contains("Never auto-closed", StringComparison.Ordinal));
@@ -157,7 +194,7 @@ public class NotifyDecisionTests
     [Fact]
     public void Unchecked_accounts_count_as_protected()
     {
-        Nessus(r => r.TitlePattern = "*");
+        Nessus(r => r.AlertNamePattern = "*");
         var plan = Plan("identity-high", enrichment: new IncidentEnrichment { Sources = [] });
         Assert.DoesNotContain(plan.Steps, s => s.ActionName == ActionNames.CloseIncident);
     }
@@ -165,7 +202,7 @@ public class NotifyDecisionTests
     [Fact]
     public void Priority_labels_are_never_closed_as_noise()
     {
-        Nessus(r => r.TitlePattern = "*");
+        Nessus(r => r.AlertNamePattern = "*");
         Assert.Equal("BreakGlass", Kind(Plan("breakglass-signin")));
     }
 
@@ -177,10 +214,10 @@ public class NotifyDecisionTests
         Assert.DoesNotContain(Plan("known-benign").Steps, s => s.ActionName == ActionNames.CloseIncident);
     }
 
-    private static IncidentEnrichment Related(TimeSpan ago, bool sameTitle = true, string[]? shared = null) => new()
+    private static IncidentEnrichment Related(TimeSpan ago, bool sameAlerts = true, string[]? shared = null) => new()
     {
         Sources = ["protected identities"],
-        RelatedIncidents = [new RelatedIncident("orig", 50, "Impossible travel activity", "High", "Active", MondayMorningUtc - ago, "https://security.microsoft.com/incidents/50", sameTitle, shared ?? [Kit.AliceUpn])],
+        RelatedIncidents = [new RelatedIncident("orig", 50, "Impossible travel activity", "High", "Active", MondayMorningUtc - ago, "https://security.microsoft.com/incidents/50", sameAlerts, shared ?? [Kit.AliceUpn])],
     };
 
     [Fact]
@@ -195,9 +232,9 @@ public class NotifyDecisionTests
     [Theory]
     [InlineData(30, true)]
     [InlineData(3, false)]
-    public void Not_a_duplicate_when_old_or_different(int hoursAgo, bool sameTitle)
+    public void Not_a_duplicate_when_old_or_different(int hoursAgo, bool sameAlerts)
     {
-        var plan = Plan("identity-high", enrichment: Related(TimeSpan.FromHours(hoursAgo), sameTitle));
+        var plan = Plan("identity-high", enrichment: Related(TimeSpan.FromHours(hoursAgo), sameAlerts));
         Assert.Equal("Severity", Kind(plan));
     }
 

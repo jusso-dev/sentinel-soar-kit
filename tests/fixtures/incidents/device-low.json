@@ -26,6 +26,25 @@
           "Microsoft Defender for Endpoint"
         ]
       },
+      "alerts": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Entities/d0d0d0d0-0104-4000-8000-000000000104",
+          "type": "Microsoft.SecurityInsights/Entities",
+          "kind": "SecurityAlert",
+          "properties": {
+            "systemAlertId": "d0d0d0d0-0104-4000-8000-000000000104",
+            "tactics": [],
+            "alertDisplayName": "Suspicious PowerShell command line",
+            "severity": "Medium",
+            "vendorName": "Microsoft",
+            "productName": "Microsoft Defender for Endpoint",
+            "status": "New",
+            "timeGenerated": "2026-11-17T00:58:00Z",
+            "additionalData": {},
+            "friendlyName": "Suspicious PowerShell command line"
+          }
+        }
+      ],
       "relatedEntities": [
         {
           "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Host-1",

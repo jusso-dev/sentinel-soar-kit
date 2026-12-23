@@ -50,7 +50,7 @@ Describe 'Set-SoarConfig' {
         @{ Change = 'allow-file'; Extra = @{ Value = 'A' * 64 }; Check = { param($c) $c.allowlist.fileHashes -contains ('a' * 64) } }
         @{ Change = 'protect-user'; Extra = @{ Value = 'svc-*@contoso.com' }; Check = { param($c) $c.protectedIdentities.upnPatterns -contains 'svc-*@contoso.com' } }
         @{ Change = 'protect-device'; Extra = @{ Value = 'erp01.corp.contoso.com' }; Check = { param($c) $c.protectedDevices.devices -contains 'erp01.corp.contoso.com' } }
-        @{ Change = 'known-benign'; Extra = @{ Value = 'Backup job on *'; Owner = 'it@contoso.com' }; Check = { param($c) $r = $c.noiseReduction.knownBenign[-1]; $r.titlePattern -eq 'Backup job on *' -and $r.owner -eq 'it@contoso.com' -and $r.reviewBy } }
+        @{ Change = 'known-benign'; Extra = @{ Value = 'Backup job on *'; Owner = 'it@contoso.com' }; Check = { param($c) $r = $c.noiseReduction.knownBenign[-1]; $r.alertNamePattern -eq 'Backup job on *' -and $r.owner -eq 'it@contoso.com' -and $r.reviewBy } }
     ) {
         (& $script:Set -Client acme -Change $Change @Extra -Root $script:Root).Changed | Should -BeTrue
         & $Check (Get-Config $script:Root) | Should -BeTrue

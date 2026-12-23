@@ -471,7 +471,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
     {
         var incident = ctx.Incident;
         var config = ctx.Config.NoiseReduction;
-        var rule = config.KnownBenign.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.TitlePattern) && Glob.IsMatch(incident.Title, r.TitlePattern));
+        var rule = config.KnownBenign.FirstOrDefault(r => r.Explains(incident));
         if (rule is null)
         {
             return null;
@@ -513,7 +513,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         var self = ctx.Incident.CreatedTime ?? ctx.Now;
         var selfNumber = ctx.Incident.IncidentNumber ?? int.MaxValue;
         var original = (ctx.Incident.Enrichment?.RelatedIncidents ?? [])
-            .Where(r => r.SameTitle && (r.SharedEntities?.Count ?? 0) > 0 && r.CreatedTime >= self - window
+            .Where(r => r.SameAlerts && (r.SharedEntities?.Count ?? 0) > 0 && r.CreatedTime >= self - window
                 && (r.CreatedTime < self || (r.CreatedTime == self && (r.IncidentNumber ?? int.MaxValue) < selfNumber)))
             .OrderBy(r => r.CreatedTime)
             .FirstOrDefault();
@@ -524,7 +524,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
 
         ctx.Labels.Add(IncidentLabels.Duplicate);
         ctx.Notes.Add($"Likely duplicate of incident #{original.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? original.IncidentName} "
-            + $"(same title and entity {original.SharedEntities![0]}, {original.CreatedTime:yyyy-MM-dd HH:mm} UTC)"
+            + $"(same alerts and entity {original.SharedEntities![0]}, {original.CreatedTime:yyyy-MM-dd HH:mm} UTC)"
             + (original.IncidentUrl is null ? "" : $": {original.IncidentUrl}") + ". No Teams card.");
         return true;
     }

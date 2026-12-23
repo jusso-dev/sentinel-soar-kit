@@ -22,25 +22,25 @@
   "tests": [
     {
       "name": "Quiet",
-      "incident": { "title": "New app added", "severity": "Informational" },
+      "incident": { "alertName": "New app added", "severity": "Informational" },
       "given": { "incident.threatIntelMatch": false, "incident.relatedCount": 0 },
       "expect": { "automatic": ["close-incident"] }
     },
     {
       "name": "Part of something bigger",
-      "incident": { "title": "New app added", "severity": "Informational" },
+      "incident": { "alertName": "New app added", "severity": "Informational" },
       "given": { "incident.threatIntelMatch": false, "incident.relatedCount": 3 },
       "expect": { "automatic": [] }
     },
     {
       "name": "Never with a protected account",
-      "incident": { "title": "New app added", "severity": "Informational", "accounts": ["breakglass01@contoso.com"] },
+      "incident": { "alertName": "New app added", "severity": "Informational", "accounts": ["breakglass01@contoso.com"] },
       "given": { "incident.threatIntelMatch": false, "incident.relatedCount": 0, "incident.involvesProtectedIdentity": true },
       "expect": { "automatic": [] }
     },
     {
       "name": "Never when the checks fail",
-      "incident": { "title": "New app added", "severity": "Informational" },
+      "incident": { "alertName": "New app added", "severity": "Informational" },
       "expect": { "automatic": [] }
     }
   ]

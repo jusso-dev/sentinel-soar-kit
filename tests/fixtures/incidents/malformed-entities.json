@@ -26,6 +26,29 @@
           "Microsoft Sentinel"
         ]
       },
+      "alerts": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Entities/d0d0d0d0-0109-4000-8000-000000000109",
+          "type": "Microsoft.SecurityInsights/Entities",
+          "kind": "SecurityAlert",
+          "properties": {
+            "systemAlertId": "d0d0d0d0-0109-4000-8000-000000000109",
+            "tactics": [],
+            "alertDisplayName": "Entities with hostile values",
+            "severity": "Medium",
+            "vendorName": "Microsoft",
+            "productName": "Microsoft Sentinel",
+            "status": "New",
+            "timeGenerated": "2026-11-17T00:58:00Z",
+            "additionalData": {
+              "ProcessedBySentinel": "True",
+              "Analytic Rule Name": "Entities with hostile values",
+              "Analytic Rule Ids": "[\"5a5a5a5a-1111-2222-3333-000000000109\"]"
+            },
+            "friendlyName": "Entities with hostile values"
+          }
+        }
+      ],
       "relatedEntities": [
         {
           "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Account-1",

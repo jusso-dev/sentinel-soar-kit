@@ -139,12 +139,12 @@
   }
 
   function explainTrigger(t) {
-    if (t.everyIncident) return ['every new incident'];
+    if (t.everyIncident) return ['every incident'];
     const lines = [];
-    if (t.titleContains?.length) lines.push(`the title has ${or(t.titleContains.map(quote))}`);
+    if (t.alertNameContains?.length) lines.push(`it has an alert with ${or(t.alertNameContains.map(quote))} in its name`);
     if (t.severity?.length) lines.push(`the severity is ${or(t.severity)}`);
-    if (t.products?.length) lines.push(`it comes from ${or(t.products)}`);
-    if (t.tactics?.length) lines.push(`it has the tactic ${or(t.tactics)}`);
+    if (t.products?.length) lines.push(`an alert comes from ${or(t.products)}`);
+    if (t.tactics?.length) lines.push(`an alert has the tactic ${or(t.tactics)}`);
     if (t.mustHave?.length) lines.push(`it has ${t.mustHave.map(e => (/^[aei]/.test(e) ? `an ${e}` : `a ${e}`)).join(' and ')} on it`);
     if (t.tagged?.length) lines.push(`it's tagged ${or(t.tagged.map(quote))}`);
     if (t.notTagged?.length) lines.push(`it isn't tagged ${or(t.notTagged.map(quote))}`);
@@ -180,9 +180,10 @@
     if (!p.owner) add('about', 'Say who owns it.');
 
     const { notTagged, everyIncident, ...narrowing } = p.trigger;
+    if (narrowing.titleContains) add('trigger', 'titleContains is now alertNameContains. Defender renames incidents, so a title can\'t be relied on.');
     if (!everyIncident && Object.keys(narrowing).length === 0) add('trigger', 'Say which incidents it runs for.');
     if (everyIncident && Object.keys(narrowing).length > 0) add('trigger', '"Every incident" is on, so the other choices would never matter. Turn one of them off.');
-    for (const t of p.trigger.titleContains || []) if (t.trim().length < 3) add('trigger', `${quote(t)} is too short. Use at least 3 characters.`);
+    for (const t of p.trigger.alertNameContains || []) if (t.trim().length < 3) add('trigger', `${quote(t)} is too short. Use at least 3 characters.`);
 
     const lookups = new Set();
     (p.lookups || []).forEach((l, i) => {
@@ -278,7 +279,7 @@
     const targets = new Set(p.steps.map(s => s.to || actions.get(s.do)?.targets[0].name));
     const has = new Set(t.mustHave || []);
     const scopes = new Set(whens.flatMap(w => w.items.map(c => factInfo(c.fact)?.scope)));
-    const incident = { title: t.titleContains?.[0] ? `Test: ${t.titleContains[0]}` : 'Test incident', severity: t.severity?.[0] || 'Medium' };
+    const incident = { alertName: t.alertNameContains?.[0] ? `Test: ${t.alertNameContains[0]}` : 'Test alert', severity: t.severity?.[0] || 'Medium' };
     if (t.products?.length) incident.products = [t.products[0]];
     if (t.tactics?.length) incident.tactics = [t.tactics[0]];
     if (t.tagged?.length) incident.tags = [t.tagged[0]];

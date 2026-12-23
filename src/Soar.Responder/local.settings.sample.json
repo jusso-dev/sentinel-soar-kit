@@ -17,7 +17,7 @@
     "Soar__BusinessHours__TimeZone": "AUS Eastern Standard Time",
     "Soar__Enrichment__SignInTable": "EntraIdSignInEvents",
     "Soar__NoiseReduction__KnownBenign__0__Name": "Example scanner",
-    "Soar__NoiseReduction__KnownBenign__0__TitlePattern": "Nessus scan from *",
+    "Soar__NoiseReduction__KnownBenign__0__AlertNamePattern": "Nessus scan from *",
     "Soar__NoiseReduction__KnownBenign__0__Owner": "secops@example.com",
     "Soar__NoiseReduction__KnownBenign__0__AddedOn": "2026-01-01",
     "Soar__NoiseReduction__KnownBenign__0__ReviewBy": "2027-12-31",

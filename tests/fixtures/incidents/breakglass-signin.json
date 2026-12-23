@@ -33,6 +33,29 @@
         ],
         "providerIncidentUrl": "https://security.microsoft.com/incidents/112?tid=12345678-aaaa-bbbb-cccc-1234567890ab"
       },
+      "alerts": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Entities/d0d0d0d0-0112-4000-8000-000000000112",
+          "type": "Microsoft.SecurityInsights/Entities",
+          "kind": "SecurityAlert",
+          "properties": {
+            "systemAlertId": "d0d0d0d0-0112-4000-8000-000000000112",
+            "tactics": [],
+            "alertDisplayName": "Break-glass sign-in: breakglass01@contoso.com",
+            "severity": "Medium",
+            "vendorName": "Microsoft",
+            "productName": "Microsoft Sentinel",
+            "status": "New",
+            "timeGenerated": "2026-11-17T00:58:00Z",
+            "additionalData": {
+              "ProcessedBySentinel": "True",
+              "Analytic Rule Name": "SOAR: break-glass account sign-in",
+              "Analytic Rule Ids": "[\"5a5a5a5a-1111-2222-3333-000000000112\"]"
+            },
+            "friendlyName": "Break-glass sign-in: breakglass01@contoso.com"
+          }
+        }
+      ],
       "relatedEntities": [
         {
           "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Account-1",

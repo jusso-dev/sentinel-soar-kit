@@ -14,7 +14,7 @@ internal static class Explainer
         var sb = new StringBuilder();
         sb.AppendLine(CultureInfo.InvariantCulture, $"**{p.Name}** (`{p.Id}`, owner {p.Owner})").AppendLine();
         sb.AppendLine(p.Description).AppendLine();
-        sb.AppendLine("**Runs when** a new incident:").AppendLine();
+        sb.AppendLine("**Runs when** an incident is raised, or gains an alert, and it:").AppendLine();
         foreach (var line in Trigger(p.Trigger))
         {
             sb.AppendLine(CultureInfo.InvariantCulture, $"- {line}");
@@ -48,12 +48,12 @@ internal static class Explainer
     {
         if (t.EveryIncident)
         {
-            yield return "arrives. **Every incident**";
+            yield return "is any incident at all";
         }
 
-        if (t.TitleContains.Count > 0)
+        if (t.AlertNameContains.Count > 0)
         {
-            yield return $"has {Or(t.TitleContains.Select(Quote))} in its title";
+            yield return $"has an alert with {Or(t.AlertNameContains.Select(Quote))} in its name";
         }
 
         if (t.Severity.Count > 0)
@@ -63,12 +63,12 @@ internal static class Explainer
 
         if (t.Products.Count > 0)
         {
-            yield return $"comes from {Or(t.Products)}";
+            yield return $"has an alert from {Or(t.Products)}";
         }
 
         if (t.Tactics.Count > 0)
         {
-            yield return $"has the tactic {Or(t.Tactics)}";
+            yield return $"has an alert with the tactic {Or(t.Tactics)}";
         }
 
         if (t.MustHave.Count > 0)

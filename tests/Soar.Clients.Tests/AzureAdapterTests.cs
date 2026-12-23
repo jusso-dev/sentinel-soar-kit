@@ -53,6 +53,37 @@ public partial class AzureAdapterTests
         Assert.Equal(properties, columns);
     }
 
+    private static string Module(string name) => File.ReadAllText(Path.Combine(RepoRoot(), "infra", "modules", name + ".bicep"));
+
+    /// <summary>The kit recognises its own audit alerts by name, so a renamed rule would let playbooks set themselves off.</summary>
+    [Fact]
+    public void The_kits_audit_rules_are_recognised_by_name()
+    {
+        var bicep = Module("sentinelAnalyticsRules");
+        var names = System.Text.RegularExpressions.Regex.Matches(bicep, @"resource (\w+) 'Microsoft\.SecurityInsights/alertRules@[^{]*\{.*?displayName: '\$\{displayPrefix\}([^']+)'", System.Text.RegularExpressions.RegexOptions.Singleline)
+            .ToDictionary(m => m.Groups[1].Value, m => "SOC" + m.Groups[2].Value);
+        Assert.Equal(6, names.Count);
+        Assert.All(names, n => Assert.Equal(n.Key.StartsWith("audit", StringComparison.Ordinal), KitAuditRules.Raised(new IncidentAlert("a", "anything", n.Value))));
+    }
+
+    /// <summary>Defender reads this tag only at the very start of the description.</summary>
+    [Fact]
+    public void Defender_never_merges_the_kits_own_alerts_into_other_incidents()
+    {
+        var bicep = Module("sentinelAnalyticsRules");
+        Assert.Contains("var uncorrelated = '#DONT_CORR# '", bicep, StringComparison.Ordinal);
+        Assert.Equal(6, bicep.Split("    description: '${uncorrelated}").Length - 1);
+        Assert.Equal(6, bicep.Split("'Microsoft.SecurityInsights/alertRules@").Length - 1);
+    }
+
+    [Fact]
+    public void Automation_rules_never_match_on_the_title_and_run_again_when_an_alert_is_added()
+    {
+        var bicep = Module("sentinelAutomationRules");
+        Assert.DoesNotContain("prop('IncidentTitle'", bicep, StringComparison.Ordinal);
+        Assert.Matches(@"(?s)resource alertAdded .*for r in respondRules.*triggersWhen: 'Updated'.*arrayType: 'Alerts'", bicep);
+    }
+
     private static string RepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

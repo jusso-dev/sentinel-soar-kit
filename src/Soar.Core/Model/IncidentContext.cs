@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Soar.Core.Model;
 
 /// <summary>
@@ -11,10 +13,33 @@ public sealed record IncidentContext
 
     /// <summary>When Sentinel created the incident (<c>createdTimeUtc</c>), if the payload has it.</summary>
     public DateTimeOffset? CreatedTime { get; init; }
+
+    /// <summary>For showing to people only. Defender renames incidents, so never decide on this: use <see cref="Alerts"/>.</summary>
     public string Title { get; init; } = "";
     public IncidentSeverity Severity { get; init; }
     public IReadOnlyList<string> ProductNames { get; init; } = [];
     public IReadOnlyList<string> Labels { get; init; } = [];
+
+    /// <summary>The alerts on the incident, as the trigger payload listed them.</summary>
+    public IReadOnlyList<IncidentAlert> Alerts { get; init; } = [];
+
+    /// <summary>How many alerts Sentinel says there are (<c>alertsCount</c>), if the payload has it.</summary>
+    public int? AlertCount { get; init; }
+
+    /// <summary>The payload listed every alert. False also when it listed none and didn't say there were none.</summary>
+    [JsonIgnore]
+    public bool AllAlertsListed => AlertCount is { } count ? Alerts.Count >= count : Alerts.Count > 0;
+
+    /// <summary>
+    /// The alerts' names, for matching. An incident somebody made by hand has no alerts, so its title is the only
+    /// name there is.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> AlertKinds =>
+        Alerts.Count > 0 ? [.. Alerts.Select(a => a.Kind).Distinct(StringComparer.OrdinalIgnoreCase)] : Title.Length > 0 ? [Title] : [];
+
+    /// <summary>Which of the alerts this run is about. Null means all of them.</summary>
+    public AlertFocus? Focus { get; init; }
 
     /// <summary>MITRE ATT&amp;CK tactics on the incident, as Sentinel names them (for example <c>CredentialAccess</c>).</summary>
     public IReadOnlyList<string> Tactics { get; init; } = [];

@@ -28,6 +28,25 @@
         ],
         "providerIncidentUrl": "https://security.microsoft.com/incidents/110?tid=12345678-aaaa-bbbb-cccc-1234567890ab"
       },
+      "alerts": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Entities/d0d0d0d0-0110-4000-8000-000000000110",
+          "type": "Microsoft.SecurityInsights/Entities",
+          "kind": "SecurityAlert",
+          "properties": {
+            "systemAlertId": "d0d0d0d0-0110-4000-8000-000000000110",
+            "tactics": [],
+            "alertDisplayName": "Suspicious inbox forwarding rule",
+            "severity": "Medium",
+            "vendorName": "Microsoft",
+            "productName": "Microsoft Defender for Cloud Apps",
+            "status": "New",
+            "timeGenerated": "2026-11-17T00:58:00Z",
+            "additionalData": {},
+            "friendlyName": "Suspicious inbox forwarding rule"
+          }
+        }
+      ],
       "relatedEntities": [
         {
           "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Account-1",

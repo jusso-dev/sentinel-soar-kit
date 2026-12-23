@@ -96,14 +96,15 @@ public class EnrichmentServiceTests
             new JsonObject
             {
                 ["IncidentName"] = "abc", ["IncidentNumber"] = 99, ["Title"] = "Impossible travel activity", ["Severity"] = "High",
-                ["Status"] = "Closed", ["CreatedTime"] = "2026-11-16T22:00:00Z", ["SameTitle"] = true, ["SharedEntities"] = "[\"alice@contoso.com\"]",
+                ["Status"] = "Closed", ["CreatedTime"] = "2026-11-16T22:00:00Z", ["SameAlerts"] = true, ["SharedEntities"] = "[\"alice@contoso.com\"]",
             },
         ];
 
         var incident = await Enrich("identity-high", PlaybookTypes.Notify);
 
         var r = Assert.Single(incident.Enrichment!.RelatedIncidents);
-        Assert.Equal((99, true), (r.IncidentNumber, r.SameTitle));
+        Assert.Equal((99, true), (r.IncidentNumber, r.SameAlerts));
+        Assert.Contains(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("""["impossible travel activity"]""")), Assert.Single(_kit.SentinelLogs.Queries).Query, StringComparison.Ordinal);
         Assert.Equal(["alice@contoso.com"], r.SharedEntities);
     }
 
@@ -117,7 +118,7 @@ public class EnrichmentServiceTests
             new JsonObject
             {
                 ["IncidentName"] = "abc", ["IncidentNumber"] = 3, ["Title"] = "t", ["Severity"] = "High", ["Status"] = "New",
-                ["CreatedTime"] = JsonValue.Create(created), ["SameTitle"] = false, ["SharedEntities"] = "[\"alice@contoso.com\"]",
+                ["CreatedTime"] = JsonValue.Create(created), ["SameAlerts"] = false, ["SharedEntities"] = "[\"alice@contoso.com\"]",
             },
         ];
 

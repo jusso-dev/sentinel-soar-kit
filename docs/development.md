@@ -219,7 +219,7 @@ All settings are app settings with `__` as the separator. Client values come fro
 | `Soar__Clients__PostCardWorkflowUrl` | none | Post-card workflow trigger URL (notify and report cards, email). SAS: Key Vault reference only. |
 | `Soar__QuickWins__<key>` | `true` | Quick-win toggles: phishing, enrichmentComment, severityNotify, deviceMalware, riskySignIn, inboxRules, breakGlassPage, privilegedRoleOutsidePim, riskyOAuthConsent, noiseReduction, weeklyReport |
 | `Soar__BusinessHours__TimeZone`, `Start`, `End`, `Days__n` | none | For Medium-severity cards (7.3). Windows or IANA time zone. An unknown zone counts as in hours. |
-| `Soar__NoiseReduction__KnownBenign__n__*` | none | `name`, `titlePattern`, `owner`, `addedOn`, `reviewBy`, `dryRunUntil` (7.10) |
+| `Soar__NoiseReduction__KnownBenign__n__*` | none | `name`, `alertNamePattern` (or its old name, `titlePattern`), `owner`, `addedOn`, `reviewBy`, `dryRunUntil` (7.10) |
 | `Soar__NoiseReduction__DuplicateWindow` / `DefaultDryRunPeriod` | 1 day / 14 days | 7.10 |
 | `Soar__Phishing__CopySearchWindow`, `MaxCopies`, `ForcePasswordChangeWithoutRiskPolicy`, `CloseClean` | 7 days, ..., `false`, ... | 7.1. The password change is off by default; it needs `User-PasswordProfile.ReadWrite.All`. |
 | `Soar__Enrichment__SignInTable`, `SignInLookback`, `RelatedIncidentLookback`, `MaxEntities` | `EntraIdSignInEvents`, ... | 7.2 |

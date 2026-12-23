@@ -33,6 +33,30 @@
         ],
         "providerIncidentUrl": "https://security.microsoft.com/incidents/111?tid=12345678-aaaa-bbbb-cccc-1234567890ab"
       },
+      "alerts": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Entities/d0d0d0d0-0115-4000-8000-000000000115",
+          "type": "Microsoft.SecurityInsights/Entities",
+          "kind": "SecurityAlert",
+          "properties": {
+            "systemAlertId": "d0d0d0d0-0115-4000-8000-000000000115",
+            "tactics": [],
+            "alertDisplayName": "Risky OAuth consent (analytics rule)",
+            "severity": "Medium",
+            "vendorName": "Microsoft",
+            "productName": "Microsoft Sentinel",
+            "status": "New",
+            "timeGenerated": "2026-11-17T00:58:00Z",
+            "additionalData": {
+              "ProcessedBySentinel": "True",
+              "Analytic Rule Name": "SOAR: risky OAuth app consent",
+              "Analytic Rule Ids": "[\"5a5a5a5a-1111-2222-3333-000000000115\"]",
+              "Custom Details": "{\"AppId\": [\"7a7a7a7a-1111-2222-3333-444444444444\"], \"MatchedScopes\": [\"Mail.Read, offline_access\"]}"
+            },
+            "friendlyName": "Risky OAuth consent (analytics rule)"
+          }
+        }
+      ],
       "relatedEntities": [
         {
           "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Account-1",
@@ -59,18 +83,6 @@
             "appId": "11161",
             "name": "Mail Helper Pro",
             "instanceName": "Mail Helper Pro"
-          }
-        }
-      ],
-      "alerts": [
-        {
-          "id": "x",
-          "kind": "SecurityAlert",
-          "properties": {
-            "alertDisplayName": "Risky OAuth consent",
-            "additionalData": {
-              "Custom Details": "{\"AppId\": [\"7a7a7a7a-1111-2222-3333-444444444444\"], \"MatchedScopes\": [\"Mail.Read, offline_access\"]}"
-            }
           }
         }
       ]

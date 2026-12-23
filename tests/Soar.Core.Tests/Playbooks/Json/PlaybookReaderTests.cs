@@ -54,7 +54,7 @@ public class PlaybookReaderTests
     [InlineData("""{ "severity": [] }""", "run on every incident")]
     [InlineData("""{ "notTagged": ["x"] }""", "run on every incident")]
     [InlineData("""{ "everyIncident": true, "severity": ["High"] }""", "Remove one or the other")]
-    [InlineData("""{ "titleContains": ["a"] }""", "too short")]
+    [InlineData("""{ "alertNameContains": ["a"] }""", "too short")]
     [InlineData("""{ "severity": ["Critical"] }""", "not \"Critical\"")]
     [InlineData("""{ "mustHave": ["user"] }""", "isn't something an incident can have")]
     [InlineData("""{ "severity": "High" }""", "square brackets")]
@@ -114,9 +114,9 @@ public class PlaybookReaderTests
     }
 
     [Theory]
-    [InlineData("""{ "titleContains": ["TRAVEL"] }""", true)]
-    [InlineData("""{ "titleContains": ["phish", "travel"] }""", true)]
-    [InlineData("""{ "titleContains": ["travel"], "severity": ["Low"] }""", false)]
+    [InlineData("""{ "alertNameContains": ["TRAVEL"] }""", true)]
+    [InlineData("""{ "alertNameContains": ["phish", "travel"] }""", true)]
+    [InlineData("""{ "alertNameContains": ["travel"], "severity": ["Low"] }""", false)]
     [InlineData("""{ "products": ["Azure Active Directory Identity Protection"] }""", true)]
     [InlineData("""{ "mustHave": ["account", "ip"] }""", true)]
     [InlineData("""{ "mustHave": ["account", "device"] }""", false)]
@@ -126,6 +126,46 @@ public class PlaybookReaderTests
     [InlineData("""{ "everyIncident": true }""", true)]
     public void Triggers_match(string trigger, bool expected) =>
         Assert.Equal(expected, PlaybookReader.Read(Playbook(trigger)).Playbook!.Trigger.Matches(Soar.Testing.Fixtures.Incident("identity-high")));
+
+    [Theory]
+    [InlineData("""{ "alertNameContains": ["anomalous token"] }""", "Anomalous Token")]
+    [InlineData("""{ "products": ["Microsoft Defender for Endpoint"] }""", "Malware was detected on a device")]
+    [InlineData("""{ "tactics": ["InitialAccess"] }""", "Email messages containing malicious URL removed after delivery")]
+    // Each of these is on the incident, but not on one alert.
+    [InlineData("""{ "alertNameContains": ["malware"], "products": ["Microsoft Entra ID Protection"] }""", null)]
+    [InlineData("""{ "alertNameContains": ["anomalous token"], "tactics": ["Execution"] }""", null)]
+    // The words in the title Defender made up.
+    [InlineData("""{ "alertNameContains": ["multi-stage"] }""", null)]
+    public void Triggers_look_at_one_alert_at_a_time(string trigger, string? alert)
+    {
+        var match = PlaybookReader.Read(Playbook(trigger)).Playbook!.Trigger.Match(Soar.Testing.Fixtures.Incident("merged"));
+        Assert.Equal(alert is not null, match.Applies);
+        Assert.Equal(alert, match.Alerts.SingleOrDefault()?.Name);
+    }
+
+    [Fact]
+    public void A_trigger_that_isnt_about_alerts_covers_all_of_them() =>
+        Assert.Equal(3, PlaybookReader.Read(Playbook("""{ "severity": ["High"] }""")).Playbook!.Trigger.Match(Soar.Testing.Fixtures.Incident("merged")).Alerts.Count);
+
+    [Fact]
+    public void An_incident_made_by_hand_matches_on_its_title()
+    {
+        var trigger = PlaybookReader.Read(Playbook("""{ "alertNameContains": ["travel"] }""")).Playbook!.Trigger;
+        Assert.True(trigger.Matches(new IncidentContext { IncidentArmId = "x", Title = "Impossible travel for alice" }));
+        Assert.False(trigger.Matches(new IncidentContext { IncidentArmId = "x", Title = "Impossible travel for alice", Alerts = [new("a", "Something else")] }));
+    }
+
+    [Fact]
+    public void The_old_title_setting_says_what_to_use_instead() =>
+        Assert.Contains(PlaybookReader.Read(Playbook("""{ "titleContains": ["travel"] }""")).Errors, e => e.Message.Contains("alertNameContains", StringComparison.Ordinal));
+
+    [Fact]
+    public void Deciding_on_the_title_is_a_warning()
+    {
+        var read = PlaybookReader.Read(Playbook("""{ "everyIncident": true }""", """{ "do": "revoke-sessions", "when": { "fact": "incident.title", "contains": "travel" } }"""));
+        Assert.True(read.Valid);
+        Assert.Contains(read.Issues, i => i.IsWarning && i.Message.Contains("incident.alertNames", StringComparison.Ordinal));
+    }
 
     [Fact]
     public void Tactics_come_from_the_incident_payload()

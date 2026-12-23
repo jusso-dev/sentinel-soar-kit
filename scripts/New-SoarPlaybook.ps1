@@ -68,7 +68,8 @@ if ($QuickWin) {
 }
 $steps.Add('src/Soar.Core/Decisions/DecisionEngine.cs  Plan(): route PlaybookTypes.' + $const + ' to a new Plan method (templates/playbook/DecisionEngine.Plan.cs.txt).')
 $steps.Add('src/Soar.Core/Enrichment/                  Optional: an IEnrichmentSource whose AppliesTo checks the playbook; register it in Soar.Core ServiceCollectionExtensions.')
-$steps.Add("infra/modules/sentinelAutomationRules.bicep  createRules (templates/playbook/automation-rule.bicep.txt): name '$Name', next free order (56+), enabled: $gate.")
+$steps.Add("infra/modules/sentinelAutomationRules.bicep  respondRules (templates/playbook/automation-rule.bicep.txt): name '$Name', next free order (56+), enabled: $gate.")
+$steps.Add("src/Soar.Core/Workflow/AlertRouting.cs    Scopes: the products and alert names $Name is for. Without an entry each run is about every alert on the incident.")
 if ($QuickWin) {
     $steps.Add("schemas/soar.config.schema.json           quickWins.properties: `"$QuickWin`": { `"type`": `"boolean`" }.")
     $steps.Add("clients/_template/soar.config.json        quickWins: `"$QuickWin`": true (ClientConfigTests requires every key, all true).")

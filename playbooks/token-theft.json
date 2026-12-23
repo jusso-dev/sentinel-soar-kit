@@ -5,7 +5,7 @@
   "description": "An attacker is using a copied session, often after an adversary-in-the-middle phishing page. Changing the password isn't enough, so this signs the user out first, then looks for what the attacker usually does next.",
   "owner": "SOC team",
   "trigger": {
-    "titleContains": ["anomalous token", "token theft", "stolen session", "session cookie", "AiTM", "adversary-in-the-middle", "token issuer anomaly"],
+    "alertNameContains": ["anomalous token", "token theft", "stolen session", "session cookie", "AiTM", "adversary-in-the-middle", "token issuer anomaly"],
     "mustHave": ["account"]
   },
   "steps": [
@@ -36,12 +36,12 @@
   "tests": [
     {
       "name": "High severity asks to disable the account",
-      "incident": { "title": "Anomalous Token involving one user", "severity": "High", "accounts": ["alice@contoso.com"] },
+      "incident": { "alertName": "Anomalous Token involving one user", "severity": "High", "accounts": ["alice@contoso.com"] },
       "expect": { "automatic": ["revoke-sessions", "confirm-compromised", "add-incident-task", "notify-teams"], "approval": ["disable-user", "delete-inbox-rule"] }
     },
     {
       "name": "Low severity only signs out and checks",
-      "incident": { "title": "Token issuer anomaly", "severity": "Low", "accounts": ["alice@contoso.com"] },
+      "incident": { "alertName": "Token issuer anomaly", "severity": "Low", "accounts": ["alice@contoso.com"] },
       "expect": { "automatic": ["revoke-sessions", "add-incident-task", "notify-teams"], "approval": ["delete-inbox-rule"] }
     }
   ]

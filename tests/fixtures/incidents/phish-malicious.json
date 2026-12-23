@@ -26,6 +26,25 @@
           "Microsoft Defender for Office 365"
         ]
       },
+      "alerts": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Entities/d0d0d0d0-0105-4000-8000-000000000105",
+          "type": "Microsoft.SecurityInsights/Entities",
+          "kind": "SecurityAlert",
+          "properties": {
+            "systemAlertId": "d0d0d0d0-0105-4000-8000-000000000105",
+            "tactics": [],
+            "alertDisplayName": "Email messages containing malicious URL removed after delivery",
+            "severity": "Medium",
+            "vendorName": "Microsoft",
+            "productName": "Microsoft Defender for Office 365",
+            "status": "New",
+            "timeGenerated": "2026-11-17T00:58:00Z",
+            "additionalData": {},
+            "friendlyName": "Email messages containing malicious URL removed after delivery"
+          }
+        }
+      ],
       "relatedEntities": [
         {
           "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/MailMessage-1",

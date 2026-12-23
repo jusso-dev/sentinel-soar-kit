@@ -103,7 +103,7 @@ public class NewWorkflowTests
     {
         _kit.Config.NoiseReduction.KnownBenign.Add(new KnownBenignRule
         {
-            Name = "Nessus", TitlePattern = "Nessus scan from *", Owner = "secops",
+            Name = "Nessus", AlertNamePattern = "Nessus scan from *", Owner = "secops",
             AddedOn = _kit.Time.GetUtcNow().AddDays(-30), ReviewBy = _kit.Time.GetUtcNow().AddDays(30),
         });
 
@@ -120,7 +120,7 @@ public class NewWorkflowTests
         [
             new JsonObject
             {
-                ["IncidentName"] = "orig", ["IncidentNumber"] = 50, ["Title"] = "Impossible travel activity", ["SameTitle"] = true,
+                ["IncidentName"] = "orig", ["IncidentNumber"] = 50, ["Title"] = "Impossible travel activity", ["SameAlerts"] = true,
                 ["SharedEntities"] = new JsonArray(Kit.AliceUpn), ["CreatedTime"] = _kit.Time.GetUtcNow().AddHours(-2).ToString("o", System.Globalization.CultureInfo.InvariantCulture),
             },
         ];

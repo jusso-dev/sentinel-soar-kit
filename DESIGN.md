@@ -2,7 +2,7 @@
 
 **Owner:** Justin Middler
 **Clients:** the MSP's Microsoft-only clients. A reusable kit, deployed once per client tenant.
-**Status:** Draft v0.7, 23 Dec 2026. Kit fully built and tested locally (section 11.6). Not yet deployed to any tenant: phase K0 (dev tenant) is next.
+**Status:** Draft v0.8, 23 Dec 2026. Kit fully built and tested locally (section 11.6). Not yet deployed to any tenant: phase K0 (dev tenant) is next.
 **Repo:** `jusso-dev/sentinel-soar-kit` (private)
 
 **Changelog**
@@ -11,6 +11,7 @@
 - v0.2, 17 Nov 2026: Justin's decisions D1 to D7, default quick wins, Microsoft-only threat intel, multi-client kit structure.
 - v0.3, 17 Nov 2026: made provider-neutral (no MSP branding), repo moved to `jusso-dev/sentinel-soar-kit`.
 - v0.4, 17 Nov 2026: network isolation and hardening (section 10), Logic App Standard instead of Consumption, standard and strict network tiers, private deployment path, updated costs.
+- v0.8, 23 Dec 2026: ready for Sentinel leaving the Azure portal on 31 March 2027. Nothing decides on an incident's title any more, and incidents that grow or merge are handled (decision D14, new section 5.7).
 - v0.7, 23 Dec 2026: JSON playbooks, GitOps and automatic updates (decisions D10 to D13), an operator trigger for undo, six more actions, and the operations workbook. How they work is in `docs/architecture.md` section 19; how to use them in `docs/playbooks.md` and `docs/gitops.md`.
 - v0.6, 18 Nov 2026: rest of the kit built: Bicep (`infra/`), Logic App Standard workflows, Teams adaptive cards, quick wins 7.2, 7.3 and 7.6 to 7.11, the rest of the phishing flow (7.1), PowerShell onboarding scripts with Pester tests, and release and deploy pipelines. Section 11.6 rewritten with build status, the decisions the code made (C1 to C26) and deviations from this design (V1 to V14). Section 19 updated with what the dev tenant must confirm.
 - v0.5, 17 Nov 2026: responder code built (`src/`, `tests/`), with 313 unit tests. New section 11.6 lists what's built and the decisions the code made where the design was open or inconsistent. Section 11.2 structure updated to match the code. Section 13.2 notes the CI runner choice. Section 19 updated.
@@ -42,6 +43,7 @@ Decided on 23 Dec 2026, when Justin asked for a kit less technical security team
 - **D11 GitOps.** What's merged on `main` is what clients run. Playbook changes are published without a deployment; settings and release changes deploy. Client environments keep their reviewers.
 - **D12 Automatic updates by pull request.** Clients choose how far and how fast they follow releases, production can follow a pilot, and a person merges by default.
 - **D13 A builder page, not a portal.** `studio/` is a static page that writes a playbook file and opens GitHub. This narrows the "no UI" non-goal: there's still no hosted app, no sign-in and nothing that reaches a tenant.
+- **D14 Alerts, not incidents, are what the kit responds to.** In the Defender portal an incident is a container that Defender names, renames, adds to and merges. Alerts keep their ID and name. So playbooks match on alerts, each run is about the alerts it matched, and the kit remembers which alerts each playbook has had (section 5.7).
 
 ## 1. Purpose and scope
 
@@ -179,15 +181,15 @@ Managed as code (Bicep `Microsoft.SecurityInsights/automationRules`). Starter se
 
 | Order | Rule | Trigger | Actions |
 |---|---|---|---|
-| 1 | Triage: noise suppression | Incident created, title in known-benign list | Tag `auto-closed-benign`, close as Benign Positive |
+| 1 | Triage: noise suppression | Incident created, every alert in known-benign list | Tag `auto-closed-benign`, close as Benign Positive |
 | 10 | Triage: high severity | Incident created, severity High | Assign to on-call owner, tag `sev-high`, run `la-notify` |
 | 20 | Triage: medium | Incident created, severity Medium | Tag `sev-medium`, run `la-notify` (business hours only, handled in code) |
-| 50 | Compromised user | Incident created, contains Account entity and title or product matches identity alerts | Run `la-respond-user` |
+| 50 | Compromised user | Incident created, contains Account entity and product matches identity alerts | Run `la-respond-user` |
 | 51 | Compromised device | Incident created, contains Host entity, source MDE, severity Medium or above | Run `la-respond-device` |
-| 52 | Phishing | Incident created, source MDO, title matches phishing or user-reported message alerts | Run `la-respond-email` |
+| 52 | Phishing | Incident created, source MDO (the responder checks for phishing and user-reported alerts) | Run `la-respond-email` |
 | 53 | Known-bad indicator | Incident created, contains IP, URL or FileHash entity | Run `la-respond-ioc` |
 
-The conditions are deliberately loose. The responder makes the real decision in code, where it can be tested. The quick wins in section 7 add a few more rules and analytics rules; all are templated and switched per client in config.
+The conditions are deliberately loose. The responder makes the real decision in code, where it can be tested. The quick wins in section 7 add a few more rules and analytics rules; all are templated and switched per client in config. The rules from 50 up also run when an alert is added to an incident (section 5.7).
 
 ### 5.2 Thin Logic App triggers
 
@@ -263,6 +265,26 @@ Every orchestration ends by updating the incident:
 - Close only for the noise-suppression path. The responder never closes a true positive by itself in v1.
 
 Write-back uses the Sentinel incidents ARM API, for example incident comments at api-version 2025-09-01 ([Microsoft Learn](https://learn.microsoft.com/en-us/rest/api/securityinsights/incident-comments?view=rest-securityinsights-2025-09-01)). Graph `security/incidents` is an alternative once all incidents live in the Defender portal. **To verify** which gives better parity for Defender-originated incidents after the move.
+
+### 5.7 Incidents that grow, merge and change name
+
+Sentinel leaves the Azure portal on **31 March 2027**. In the Defender portal, Defender's correlation [adds alerts to incidents, merges incidents and names them itself](https://learn.microsoft.com/en-us/defender-xdr/alerts-incidents-correlation). By default, incidents from Sentinel's own analytics rules are [left out of this](https://learn.microsoft.com/en-us/defender-xdr/exclude-analytics-rules-correlation); Defender's product alerts aren't, and a tenant can turn it on for the rest.
+
+| What Defender does | What the kit does |
+|---|---|
+| Names and renames incidents | Never decides on a title. Rules, JSON triggers, known-benign rules and the duplicate check use the names of the alerts, or of the analytics rules behind them. Only an incident with no alerts at all, made by hand, falls back to its title |
+| Adds an alert to an existing incident | Every `respond-*` rule also runs on "alert added". An alert ledger in the state table records which run had which alert, so only new ones start a run |
+| Merges two incidents | Skips the one tagged `Redirected`. On the other, the ledger recognises alerts that moved, by ID, so they aren't handled twice. Undo follows them back to what was done on the old incident |
+| Puts unrelated alerts on one incident | Each run reads its alerts' own entities from `SecurityAlert` and acts only on those. It never closes an incident it looked at part of |
+| Moves tags to the merged incident | The kit's own rules start their description with `#DONT_CORR#`, so their alerts are never merged. If someone moves one by hand, JSON playbooks skip that alert and not the incident |
+
+When the entities of the matching alerts can't be read, the run keeps everyone on the incident and asks before each action. It never guesses.
+
+An incident can gain an alert every few minutes. A run that finds a step already done, or already on an open approval card, drops it, and says nothing if that leaves nothing new.
+
+Sentinel's API has a condition on an alert's name (`IncidentAlertTitle`), but only in preview versions, so the automation rules match on product and the responder checks the name. That costs some workflow runs that end straight away.
+
+**Known gap.** If an incident is merged while its approval card is open, the outcome comment goes on the old, closed one. The audit table and undo are unaffected.
 
 ## 6. Initial playbook catalogue
 
@@ -562,9 +584,9 @@ New deployments go to production in `DryRun` for at least a week before `Approva
 ### 9.4 Idempotency and loops
 
 - Idempotency key: `sha256(incidentArmId + actionName + targetId)`, stored in Table Storage with the result. A repeat call (Logic App retry, incident update re-trigger) returns the stored result and does nothing.
-- Durable orchestration instance ID = incident ARM ID + playbook type, so the same incident can't start two parallel orchestrations of the same type.
+- Durable orchestration instance ID = incident ARM ID + playbook type + the alerts the run is about, so the same alerts can't start two orchestrations of the same type.
 - Before calling Defender, check for an existing pending machine action of the same type on the device.
-- The responder's own incident updates are tagged, and automation rules exclude incidents tagged `soar-*` from "incident updated" triggers so we don't loop.
+- The responder's own incident updates are tagged, and automation rules exclude incidents tagged `soar-*` from "incident updated" triggers so we don't loop. The "alert added" rules are the exception: they need to see those incidents, and can't loop because the kit never adds alerts.
 
 ### 9.5 Audit logging
 
@@ -954,7 +976,7 @@ As built, two steps moved: the fan-out cap is applied by the decision engine whe
 | C15 | Teams cards | A new action `notify-teams` that runs in DryRun, ApprovalOnly and Enforce; only Off stops it. | Cards are how DryRun output reaches people. |
 | C16 | Business hours | An unknown time zone counts as in hours. | A config mistake sends a card rather than hiding a Medium incident. |
 | C17 | Priority cards (7.7, 7.8) | Never closed as noise and never suppressed as duplicates. | |
-| C18 | Noise reduction (7.10) | A rule with no `reviewBy` never closes. Accounts that couldn't be checked count as protected. Duplicates need the same title and a shared entity. Closes use BenignPositive / SuspiciousButExpected. | Fail closed on hiding incidents. |
+| C18 | Noise reduction (7.10) | A rule with no `reviewBy` never closes. Accounts that couldn't be checked count as protected. A rule must match every alert on the incident, so a real alert merged into a noisy incident keeps it open. Duplicates need the same alerts and a shared entity. Closes use BenignPositive / SuspiciousButExpected. | Fail closed on hiding incidents. |
 | C19 | Phishing clean path (7.1) | Needs every point positively shown: no malicious verdict, no TI match (including sender and domain), authentication known and passed, and clicks actually checked. | "Clean" must be evidence, not missing data. |
 | C20 | Phishing copies | Copies inherit the malicious verdict; more than `maxCopies` makes the soft delete approval-gated; only users who actually reached the URL are escalated. | Fan-out cap (9.6) applied to email. |
 | C21 | Force password change | Built as `force-password-change`, behind `phishing.forcePasswordChangeWithoutRiskPolicy` (default off). | 7.1 step 6. Microsoft Learn: for app-only, `User-PasswordProfile.ReadWrite.All` is the least-privileged permission (the directory-role requirement applies to delegated calls). **To verify** in the dev tenant how it behaves against users who hold admin roles; the protected-identity guard refuses those anyway. |
@@ -1296,6 +1318,8 @@ Found during the v0.6 build (also in `docs/deployment.md`):
 - `GET machines/{id}` with `Machine.Read.All` (Learn lists only `Machine.ReadWrite.All` for that endpoint).
 - Inbox-rule folder lookup (`GET mailFolders/{id}`) may need `Mail.ReadBasic.All` beyond `MailboxSettings.ReadWrite`. If it fails, those rules aren't assessed and a note says so.
 - Advanced Hunting column and ActionType names: `EntraIdSignInEvents`, `EmailPostDeliveryEvents`, `UrlClickEvents`, `AuthenticationDetails`. Also the SecurityIncident and SecurityAlert entity keys the related-incidents and weekly-report queries use.
+- "Alert added" automation rules: that they fire on merges too, and that the payload then lists every alert.
+- How long Defender alerts take to reach `SecurityAlert`. Runs on part of an incident ask before every action until then.
 - The 7.9 incident's custom details shape (the parser reads `alerts[].properties.additionalData["Custom Details"]`).
 - App-only `forceChangePasswordNextSignIn` with `User-PasswordProfile.ReadWrite.All` (C21), including against users with admin roles.
 

@@ -6,6 +6,7 @@ using Soar.Core.Options;
 using Soar.Core.Parsing;
 using Soar.Core.Playbooks;
 using Soar.Core.Security;
+using Soar.Core.State;
 using Soar.Core.Workflow;
 
 namespace Soar.Responder.Intake;
@@ -35,6 +36,7 @@ public sealed class IncidentIntake(
     CallerAuthorizer callers,
     IOrchestrationGateway orchestrations,
     JsonPlaybookService playbooks,
+    IAlertLedger ledger,
     IOptionsMonitor<SoarOptions> options,
     IHostEnvironment environment,
     ILogger<IncidentIntake> logger)
@@ -67,20 +69,41 @@ public sealed class IncidentIntake(
             return new(400, error ?? "Invalid payload.");
         }
 
-        if (dispatch)
+        // 202 whatever happens below, unless trying again would help: a Logic App retry or a re-trigger must not fail
+        // the run (DESIGN.md 9.4).
+        if (undo)
         {
-            return await DispatchAsync(incident!, ct).ConfigureAwait(false);
+            return Result(await StartAsync(incident!, playbook, new RunStart(IncidentWorkflow.InstanceIdFor(incident!.IncidentArmId, playbook), null, false, false), ct, again: true).ConfigureAwait(false));
         }
 
-        // 202 either way: a Logic App retry or a re-trigger must not fail the run (DESIGN.md 9.4).
-        var (started, instanceId, correlationId) = await StartAsync(incident!, playbook, undo, ct).ConfigureAwait(false);
-        return new(202, started ? "Accepted." : "Already in progress or done.", instanceId, started ? correlationId : null);
+        if (incident!.Labels.Contains(IncidentLabels.MergedAway, StringComparer.OrdinalIgnoreCase))
+        {
+            return new(202, "Defender merged this incident into another one, which has its alerts now.");
+        }
+
+        return dispatch ? await DispatchAsync(incident, ct).ConfigureAwait(false) : await RespondAsync(incident, playbook, ct).ConfigureAwait(false);
+    }
+
+    private static IntakeResult Result(Started run) =>
+        new(202, run.New ? "Accepted." : "Already in progress or done.", run.InstanceId, run.New ? run.CorrelationId : null);
+
+    /// <summary>Starts a built-in playbook for the alerts it hasn't had yet. Notify is about the incident, so it runs once.</summary>
+    private async Task<IntakeResult> RespondAsync(IncidentContext incident, string playbook, CancellationToken ct)
+    {
+        var match = playbook == PlaybookTypes.Notify ? new AlertMatch(true, []) : AlertRouting.ForBuiltIn(playbook, incident);
+        if (!match.Applies)
+        {
+            return new(202, $"None of this incident's alerts are ones {playbook} handles.");
+        }
+
+        var runs = await StartRunsAsync(incident, playbook, match.Alerts, await HandledAsync(match.Alerts, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        return Result(runs.LastOrDefault(r => r.New) ?? runs[^1]);
     }
 
     /// <summary>Starts one run for each JSON playbook whose trigger matches. Safe to retry: a playbook that already started isn't started twice.</summary>
     private async Task<IntakeResult> DispatchAsync(IncidentContext incident, CancellationToken ct)
     {
-        IReadOnlyList<string> matches;
+        IReadOnlyList<PlaybookMatch> matches;
         try
         {
             matches = await playbooks.MatchAsync(incident, ct).ConfigureAwait(false);
@@ -92,23 +115,56 @@ public sealed class IncidentIntake(
             return new(503, "Playbooks aren't available yet. Try again.");
         }
 
-        foreach (var id in matches)
+        var handled = await HandledAsync([.. matches.SelectMany(m => m.Alerts)], ct).ConfigureAwait(false);
+        foreach (var match in matches)
         {
-            await StartAsync(incident, id, again: false, ct).ConfigureAwait(false);
+            await StartRunsAsync(incident, match.Playbook, match.Alerts, handled, ct).ConfigureAwait(false);
         }
 
-        return new(202, matches.Count == 0 ? "No JSON playbook matches this incident." : $"Matched: {string.Join(", ", matches)}.");
+        return new(202, matches.Count == 0 ? "No JSON playbook matches this incident." : $"Matched: {string.Join(", ", matches.Select(m => m.Playbook))}.");
     }
 
-    private async Task<(bool Started, string InstanceId, string CorrelationId)> StartAsync(IncidentContext incident, string playbook, bool again, CancellationToken ct)
-    {
-        var instanceId = IncidentWorkflow.InstanceIdFor(incident.IncidentArmId, playbook);
-        var correlationId = Guid.NewGuid().ToString();
-        var started = await orchestrations.StartIfNewAsync(instanceId, new WorkflowInput(incident, playbook, correlationId), ct, again).ConfigureAwait(false);
+    private Task<IReadOnlyList<HandledAlert>> HandledAsync(IReadOnlyList<IncidentAlert> alerts, CancellationToken ct) =>
+        alerts.Count == 0 ? Task.FromResult<IReadOnlyList<HandledAlert>>([]) : ledger.FindAsync([.. alerts.Select(a => a.Id)], ct);
 
-        logger.LogInformation("{Playbook} for {Incident}: {Outcome} {InstanceId} ({CorrelationId})",
-            playbook, incident.IncidentArmId, started ? "started" : "already exists", instanceId, correlationId);
-        return (started, instanceId, correlationId);
+    /// <summary>
+    /// The ledger is written before the run starts. If the start then fails, the caller tries again and finds the row,
+    /// which leads back to the same run. The other way round, a failed write would lose track of a run that had started.
+    /// </summary>
+    private async Task<List<Started>> StartRunsAsync(
+        IncidentContext incident, string playbook, IReadOnlyList<IncidentAlert> alerts, IReadOnlyList<HandledAlert> handled, CancellationToken ct)
+    {
+        var runs = new List<Started>();
+        foreach (var start in AlertRouting.Plan(incident, playbook, alerts, handled))
+        {
+            runs.Add(await StartAsync(incident, playbook, start, ct).ConfigureAwait(false));
+        }
+
+        return runs;
+    }
+
+    private sealed record Started(bool New, string InstanceId, string CorrelationId);
+
+    private async Task<Started> StartAsync(IncidentContext incident, string playbook, RunStart start, CancellationToken ct, bool again = false)
+    {
+        var correlationId = Guid.NewGuid().ToString();
+        HandledAlert[] rows = [.. (start.AlertIds ?? []).Select(a => new HandledAlert(a, playbook, incident.IncidentArmId, start.InstanceId, correlationId))];
+        if (start.IsNew && rows.Length > 0)
+        {
+            await ledger.AddAsync(rows, ct).ConfigureAwait(false);
+        }
+
+        var input = new WorkflowInput(incident, playbook, correlationId) { AlertIds = start.AlertIds, FollowUp = start.FollowUp, InstanceId = start.InstanceId };
+        var started = await orchestrations.StartIfNewAsync(start.InstanceId, input, ct, again).ConfigureAwait(false);
+        if (started && !start.IsNew && rows.Length > 0)
+        {
+            // It failed before and has started again, with a new correlation ID that undo needs to know about.
+            await ledger.AddAsync(rows, ct).ConfigureAwait(false);
+        }
+
+        logger.LogInformation("{Playbook} for {Incident}: {Outcome} {InstanceId} ({CorrelationId}), {Alerts} alert(s){FollowUp}",
+            playbook, incident.IncidentArmId, started ? "started" : "already exists", start.InstanceId, correlationId, start.AlertIds?.Count ?? 0, start.FollowUp ? ", follow-up" : "");
+        return new(started, start.InstanceId, correlationId);
     }
 
     public async Task<IntakeResult> AcceptApprovalAsync(string? principalHeader, string instanceId, Core.Approvals.ApprovalDecision? decision, CancellationToken ct)

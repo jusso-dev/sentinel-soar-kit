@@ -108,12 +108,12 @@ static int Try(PlaybookRepo repo, string id, string? sample)
         var incident = tester.Sample(name);
         if (!playbook.Trigger.Matches(incident))
         {
-            Console.WriteLine($"{name}: doesn't run (\"{incident.Title}\", {incident.Severity})");
+            Console.WriteLine($"{name}: doesn't run (\"{string.Join("\", \"", incident.AlertKinds)}\", {incident.Severity})");
             continue;
         }
 
         var plan = tester.Plan(playbook, incident);
-        Console.WriteLine($"{name}: runs (\"{incident.Title}\", {incident.Severity})");
+        Console.WriteLine($"{name}: runs (\"{string.Join("\", \"", incident.AlertKinds)}\", {incident.Severity})");
         plan.Steps.ToList().ForEach(s => Console.WriteLine($"    {(s.Mode == Soar.Core.Model.ActionMode.RequiresApproval ? "asks to " : "does    ")} {Soar.Core.Cards.SoarCards.DescribeStep(s)}"));
         plan.Notes.ToList().ForEach(n => Console.WriteLine($"    note     {n}"));
     }

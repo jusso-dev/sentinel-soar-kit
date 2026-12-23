@@ -20,6 +20,9 @@ public interface IResponseAction
 
     Task<GuardResult> CheckGuardsAsync(ActionRequest request, CancellationToken ct);
 
+    /// <summary>Identifies this action on this target in this incident: the same key means the same thing done twice.</summary>
+    string KeyFor(ActionRequest request);
+
     /// <summary>Runs the full pipeline: switches, idempotency, guards, approval, DryRun, API call, audit.</summary>
     Task<ActionResult> ExecuteAsync(ActionRequest request, CancellationToken ct);
 

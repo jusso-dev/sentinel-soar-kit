@@ -121,7 +121,7 @@ Rules for a plan method:
 
 ### 1.4 Route incidents to it in Sentinel
 
-Copy [`templates/playbook/automation-rule.bicep.txt`](../templates/playbook/automation-rule.bicep.txt) into the `createRules` array in `infra/modules/sentinelAutomationRules.bicep`, and add it to the order list in that file's header comment:
+Copy [`templates/playbook/automation-rule.bicep.txt`](../templates/playbook/automation-rule.bicep.txt) into the `respondRules` array in `infra/modules/sentinelAutomationRules.bicep`. Each rule there deploys twice: once for new incidents, and once for incidents that gain an alert. List it in that file's header comment too:
 
 ```bicep
 {
@@ -131,14 +131,20 @@ Copy [`templates/playbook/automation-rule.bicep.txt`](../templates/playbook/auto
   enabled: qw(quickWins, 'mfaFatigue')
   conditions: [
     prop('AlertProductNames', 'Contains', products.idp)
-    prop('IncidentTitle', 'Contains', [ 'MFA fatigue', 'MFA Fatigue', 'MFA spamming' ])
   ]
   actions: [ playbook(logicAppId, tenant().tenantId, 'respond-mfa-fatigue') ]
 }
 ```
 
 - Use the next free order: 50 to 55 are taken, so 56 and up. Lower orders run first and later rules see their labels.
-- Keep conditions loose and let the code decide. `AlertProductNames` takes `Contains` only (the API rejects `Equals`), and list both capitalisations where a title match matters.
+- Keep conditions loose and let the code decide. `AlertProductNames` takes `Contains` only (the API rejects `Equals`).
+- **Never use `IncidentTitle`.** The Defender portal names incidents itself and renames them. The condition for an alert's name is only in preview API versions, so say which alerts the playbook is for in code, in `Scopes` in `src/Soar.Core/Workflow/AlertRouting.cs`:
+
+  ```csharp
+  ["respond-mfa-fatigue"] = [new([EntraIdProtection], ["mfa fatigue", "mfa spamming"])],
+  ```
+
+  A run then gets only the accounts, devices and files on those alerts. Without an entry it's about every alert on the incident.
 - A switched-off quick win deploys the rule disabled, not absent, so the kill switch and re-enabling are one property.
 - The rule has to deploy after the workflow exists. The pipeline already handles that (pass 1 without rules, zip deploy, pass 2), so nothing extra is needed.
 
@@ -158,7 +164,7 @@ After merging, a client admin re-runs `Grant-AppRoles.ps1` through PIM for each 
 
 ### 1.6 Tests and fixture
 
-1. Copy [`templates/playbook/fixture.json`](../templates/playbook/fixture.json) (or the nearest existing fixture) to `tests/fixtures/incidents/mfa-fatigue.json`. Give it a new `eventUniqueId` and incident ID, a title your automation rule would match, and the entities your plan needs. Keep it sanitised: `contoso.com` users, RFC 5737 IPs, `.example` domains.
+1. Copy [`templates/playbook/fixture.json`](../templates/playbook/fixture.json) (or the nearest existing fixture) to `tests/fixtures/incidents/mfa-fatigue.json`. Give it a new `eventUniqueId` and incident ID, an alert with a name and product your `Scopes` entry matches, and the entities your plan needs. Keep it sanitised: `contoso.com` users, RFC 5737 IPs, `.example` domains.
 2. Copy [`templates/playbook/PlaybookTests.cs`](../templates/playbook/PlaybookTests.cs) to `tests/Soar.Core.Tests/Playbooks/MfaFatigueTests.cs` and assert your plan.
 3. Add an `InlineData` row for the new quick win to `QuickWinToggleTests` in `tests/Soar.Core.Tests/Playbooks/QuickWinDecisionTests.cs`.
 4. Update `Plan_snapshot_across_all_fixtures` in `tests/Soar.Core.Tests/Decisions/DecisionEngineTests.cs`. Every fixture's row gains a `respond-mfa-fatigue=…` entry and there is a row for your new fixture. The test is meant to fail until you update it deliberately: read the diff, check each count is what you intended, then paste the new values.

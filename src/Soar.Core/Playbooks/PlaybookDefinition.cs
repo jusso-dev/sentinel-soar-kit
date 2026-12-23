@@ -1,4 +1,5 @@
 using Soar.Core.Model;
+using Soar.Core.Workflow;
 
 namespace Soar.Core.Playbooks;
 
@@ -24,11 +25,16 @@ public sealed record PlaybookDefinition
     public const int DefaultMaxRunsPerHour = 25;
 }
 
-/// <summary>Which incidents a playbook runs for. Every filled-in field must match; within a field, any one value is enough.</summary>
+/// <summary>
+/// Which incidents a playbook runs for. Every filled-in field must match; within a field, any one value is enough.
+/// Alert name, product and tactic must all match on the same alert: an incident can hold unrelated ones.
+/// </summary>
 public sealed record PlaybookTrigger
 {
     public bool EveryIncident { get; init; }
-    public IReadOnlyList<string> TitleContains { get; init; } = [];
+
+    /// <summary>In the name of the alert, or of the analytics rule that raised it. Never the incident's title, which Defender changes.</summary>
+    public IReadOnlyList<string> AlertNameContains { get; init; } = [];
     public IReadOnlyList<IncidentSeverity> Severity { get; init; } = [];
     public IReadOnlyList<string> Products { get; init; } = [];
     public IReadOnlyList<string> Tactics { get; init; } = [];
@@ -40,17 +46,40 @@ public sealed record PlaybookTrigger
 
     public static IReadOnlyList<string> EntityNames { get; } = ["account", "device", "ip", "domain", "url", "file", "email", "app"];
 
-    public bool Matches(IncidentContext incident)
+    public bool Matches(IncidentContext incident) => Match(incident).Applies;
+
+    /// <summary>Whether it runs, and for which of the incident's alerts.</summary>
+    public AlertMatch Match(IncidentContext incident)
     {
         ArgumentNullException.ThrowIfNull(incident);
-        return Any(TitleContains, t => incident.Title.Contains(t, StringComparison.OrdinalIgnoreCase))
-            && Any(Severity, s => s == incident.Severity)
-            && Any(Products, p => incident.ProductNames.Any(i => ProductNames.Same(p, i)))
-            && Any(Tactics, t => incident.Tactics.Contains(t, StringComparer.OrdinalIgnoreCase))
+        var matches = Any(Severity, s => s == incident.Severity)
             && Any(Tagged, t => incident.Labels.Contains(t, StringComparer.OrdinalIgnoreCase))
             && !NotTagged.Any(t => incident.Labels.Contains(t, StringComparer.OrdinalIgnoreCase))
             && MustHave.All(e => Has(incident, e));
+        if (!matches)
+        {
+            return AlertMatch.No;
+        }
+
+        // Made by hand, or a payload that didn't list its alerts: the incident's own fields are all there is.
+        if (incident.Alerts.Count == 0)
+        {
+            return Any(AlertNameContains, t => incident.Title.Contains(t, StringComparison.OrdinalIgnoreCase))
+                && AnyProduct(incident.ProductNames) && AnyTactic(incident.Tactics) ? new(true, []) : AlertMatch.No;
+        }
+
+        // Some products leave these off their alerts. Then the incident's list is the best answer for all of them.
+        var products = incident.Alerts.Any(a => a.ProductName is not null);
+        var tactics = incident.Alerts.Any(a => a.Tactics.Count > 0);
+        var alerts = incident.Alerts.Where(a => Any(AlertNameContains, a.NameContains)
+            && AnyProduct(products ? a.ProductName is { } p ? [p] : [] : incident.ProductNames)
+            && AnyTactic(tactics ? a.Tactics : incident.Tactics)).ToList();
+        return alerts.Count > 0 ? new(true, alerts) : AlertMatch.No;
     }
+
+    private bool AnyProduct(IReadOnlyList<string> have) => Any(Products, p => have.Any(h => ProductNames.Same(p, h)));
+
+    private bool AnyTactic(IReadOnlyList<string> have) => Any(Tactics, t => have.Contains(t, StringComparer.OrdinalIgnoreCase));
 
     private static bool Any<T>(IReadOnlyList<T> wanted, Func<T, bool> matches) => wanted.Count == 0 || wanted.Any(matches);
 
@@ -116,7 +145,7 @@ public sealed record PlaybookTest(
 
 public sealed record PlaybookTestIncident
 {
-    public string Title { get; init; } = "";
+    public string AlertName { get; init; } = "";
     public IncidentSeverity Severity { get; init; } = IncidentSeverity.Medium;
     public IReadOnlyList<string> Products { get; init; } = [];
     public IReadOnlyList<string> Tactics { get; init; } = [];

@@ -134,14 +134,14 @@ internal static class Generated
         return root;
     }
 
-    private static JsonObject Trigger() => Object("Which incidents it runs for. Every field you fill in must match; within a field, any one value is enough.", new JsonObject
+    private static JsonObject Trigger() => Object("Which incidents it runs for. Every field you fill in must match; within a field, any one value is enough. Alert name, product and tactic must match on the same alert.", new JsonObject
     {
-        ["everyIncident"] = new JsonObject { ["type"] = "boolean", ["description"] = "Run on every new incident. Use instead of the other fields." },
-        ["titleContains"] = List(new JsonObject { ["type"] = "string", ["minLength"] = 3 }, "Words or phrases in the incident's title. Capitals don't matter."),
+        ["everyIncident"] = new JsonObject { ["type"] = "boolean", ["description"] = "Run on every incident. Use instead of the other fields." },
+        ["alertNameContains"] = List(new JsonObject { ["type"] = "string", ["minLength"] = 3 }, "Words or phrases in the name of the alert, or of the analytics rule that raised it. Capitals don't matter. Not the incident's title: Defender changes that."),
         ["severity"] = List(Enum(PlaybookFacts.Severities, "Severity"), "Incident severity."),
         // anyOf with a free string: known names complete in the editor, and an unlisted product still works.
         ["products"] = List(new JsonObject { ["anyOf"] = new JsonArray(Enum(ProductNames.Current, "Product"), new JsonObject { ["type"] = "string", ["minLength"] = 1 }) }, "Microsoft product that raised the alert."),
-        ["tactics"] = List(Enum(PlaybookReader.Tactics, "MITRE ATT&CK tactic"), "MITRE ATT&CK tactics on the incident."),
+        ["tactics"] = List(Enum(PlaybookReader.Tactics, "MITRE ATT&CK tactic"), "MITRE ATT&CK tactics on the alert."),
         ["mustHave"] = List(Enum(PlaybookTrigger.EntityNames, "Entity"), "Things the incident must have on it. It needs all of these."),
         ["tagged"] = List(Text("Tag"), "The incident has one of these tags."),
         ["notTagged"] = List(Text("Tag"), "The incident has none of these tags."),
@@ -255,7 +255,7 @@ internal static class Generated
                 ["description"] = "The incident, or the name of a sample in tests/fixtures/incidents.",
                 ["anyOf"] = new JsonArray(new JsonObject { ["type"] = "string", ["minLength"] = 1 }, Object("A made-up incident.", new JsonObject
                 {
-                    ["title"] = Text("Incident title."),
+                    ["alertName"] = Text("Name of the alert."),
                     ["severity"] = Enum(PlaybookFacts.Severities, "Default Medium."),
                     ["products"] = Values("Products that raised it."),
                     ["tactics"] = Values("MITRE tactics."),
@@ -275,7 +275,7 @@ internal static class Generated
                             ["from"] = Text("Sender."), ["to"] = Text("Recipient."), ["subject"] = Text("Subject."), ["verdict"] = Values("Defender's verdict, for example Phish."),
                         }, "from", "to"),
                     },
-                }, "title")),
+                }, "alertName")),
             },
             ["given"] = new JsonObject
             {

@@ -86,7 +86,7 @@ public class PlaybookVocabularyTests
         var incident = new IncidentContext
         {
             IncidentArmId = Kit.IncidentArmId, IncidentNumber = 1042, Title = "Travel", Severity = IncidentSeverity.High,
-            ProductNames = ["Microsoft Sentinel"], Labels = ["vip"], Tactics = ["InitialAccess"],
+            ProductNames = ["Microsoft Sentinel"], Labels = ["vip"], Tactics = ["InitialAccess"], Alerts = [new IncidentAlert("a", "Impossible travel")],
             Accounts = [account], Hosts = [host], MailMessages = [mail], Indicators = [indicator],
             Enrichment = new IncidentEnrichment
             {
@@ -108,7 +108,7 @@ public class PlaybookVocabularyTests
 
         var expected = new Dictionary<string, string>
         {
-            ["incident.title"] = "Travel", ["incident.severity"] = "High", ["incident.products"] = "Microsoft Sentinel", ["incident.tags"] = "vip",
+            ["incident.title"] = "Travel", ["incident.alertNames"] = "Impossible travel", ["incident.severity"] = "High", ["incident.products"] = "Microsoft Sentinel", ["incident.tags"] = "vip",
             ["incident.tactics"] = "InitialAccess", ["incident.number"] = "1042", ["incident.accountCount"] = "1", ["incident.deviceCount"] = "1",
             ["incident.relatedCount"] = "2", ["incident.repeatCount"] = "1", ["incident.threatIntelMatch"] = "true", ["incident.involvesProtectedIdentity"] = "true",
             ["incident.usersWhoClickedCount"] = "1", ["time.businessHours"] = "true",

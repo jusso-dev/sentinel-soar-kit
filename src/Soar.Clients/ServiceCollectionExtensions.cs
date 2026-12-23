@@ -81,6 +81,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(sp => new StateTable(sp));
         services.AddSingleton<IIdempotencyStore>(sp => sp.GetRequiredService<StateTable>().Client is { } table
             ? new TableIdempotencyStore(table) : new InMemoryIdempotencyStore());
+        services.AddSingleton<IAlertLedger>(sp => sp.GetRequiredService<StateTable>().Client is { } table
+            ? new TableAlertLedger(table) : new InMemoryAlertLedger());
         services.AddSingleton<InMemoryActionHistory>();
         services.AddSingleton<IActionHistory>(sp => sp.GetRequiredService<StateTable>().Client is { } table
             ? new TableActionHistory(table) : sp.GetRequiredService<InMemoryActionHistory>());
@@ -169,7 +171,7 @@ public static class ServiceCollectionExtensions
             var o = Options(sp);
             if (o.StateTableEndpoint is null)
             {
-                Warn(sp, "Soar:Clients:StateTableEndpoint not set; idempotency, undo records and run counts are in memory only.");
+                Warn(sp, "Soar:Clients:StateTableEndpoint not set; idempotency, undo records, run counts and the alert ledger are in memory only.");
                 return;
             }
 

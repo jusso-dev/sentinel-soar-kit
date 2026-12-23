@@ -5,7 +5,7 @@
   "description": "Minutes matter. Collects evidence straight away, asks to isolate the device and restrict what it can run, pages the priority channel, and lists what to do next.",
   "owner": "SOC team",
   "trigger": {
-    "titleContains": ["ransomware", "file encryption", "shadow copies", "backup deletion"],
+    "alertNameContains": ["ransomware", "file encryption", "shadow copies", "backup deletion"],
     "severity": ["Medium", "High"],
     "mustHave": ["device"]
   },
@@ -45,7 +45,7 @@
   "tests": [
     {
       "name": "Asks to isolate and collects evidence",
-      "incident": { "title": "Ransomware activity on one endpoint", "severity": "High", "devices": ["ws-0042"], "files": ["87662bc3d60e4200ceaf7aae249d1c343f4b83c9"] },
+      "incident": { "alertName": "Ransomware activity on one endpoint", "severity": "High", "devices": ["ws-0042"], "files": ["87662bc3d60e4200ceaf7aae249d1c343f4b83c9"] },
       "given": { "indicator.threatIntelMatch": true },
       "expect": {
         "automatic": ["set-incident-severity", "collect-package", "block-indicator", "add-incident-task", "notify-teams"],
@@ -54,7 +54,7 @@
     },
     {
       "name": "A file nobody has seen before needs a person",
-      "incident": { "title": "Possible ransomware", "severity": "Medium", "devices": ["ws-0042"], "files": ["87662bc3d60e4200ceaf7aae249d1c343f4b83c9"] },
+      "incident": { "alertName": "Possible ransomware", "severity": "Medium", "devices": ["ws-0042"], "files": ["87662bc3d60e4200ceaf7aae249d1c343f4b83c9"] },
       "given": { "indicator.threatIntelMatch": false },
       "expect": {
         "automatic": ["set-incident-severity", "collect-package", "add-incident-task", "notify-teams"],

@@ -66,13 +66,13 @@
     const list = key => ({ on: v => (t[key] || []).includes(v), set: (v, on) => { t[key] = toggle(t[key], v, on); } });
     const pick = (key, legend, values, more) => { const l = list(key); return choices(key, legend, asOptions(values), l.on, l.set, more); };
     const text = (key, label, hint, placeholder) => field(label, input(key, (t[key] || []).join(', '), v => { t[key] = words(v); }, { placeholder }), hint);
-    const titles = text('titleContains', 'Words in the title', 'Separate with commas. Capitals don\'t matter.', 'impossible travel, atypical travel');
+    const names = text('alertNameContains', 'Words in the alert\'s name', 'Separate with commas. Capitals don\'t matter. Use the name of the alert or its analytics rule, not the incident\'s title: Defender changes titles.', 'impossible travel, atypical travel');
     // A product this release doesn't list (typed in the JSON) still shows, so it can be seen and removed.
     const products = [...new Set([...L.catalog.products, ...(t.products || [])])];
     $('trigger').replaceChildren(
-      choices('every', '', [{ value: 'every', text: 'Every new incident' }], () => !!t.everyIncident, (_, on) => { t.everyIncident = on; }),
+      choices('every', '', [{ value: 'every', text: 'Every incident' }], () => !!t.everyIncident, (_, on) => { t.everyIncident = on; }),
       ...(t.everyIncident ? [] : [
-        titles,
+        names,
         pick('severity', 'Severity', L.catalog.severities),
         pick('products', 'Raised by', products),
         pick('mustHave', 'It must have', L.catalog.entities, { hint: 'It needs all of these. Choose what your steps act on.' }),
@@ -207,7 +207,7 @@
     const p = L.clean(playbook);
     const triggers = L.explainTrigger(p.trigger);
     $('explain').replaceChildren(
-      el('p', { textContent: p.trigger.everyIncident ? 'Runs for every new incident.' : 'Runs for a new incident when:' }),
+      el('p', { textContent: p.trigger.everyIncident ? 'Runs for every incident, and again when an alert is added.' : 'Runs for an incident when:' }),
       p.trigger.everyIncident ? '' : el('ul', {}, (triggers.length ? triggers : ['nothing chosen yet']).map(t => el('li', { textContent: t }))),
       el('p', { textContent: 'Then:' }), el('ol', {}, p.steps.map(s => el('li', { textContent: L.explainStep(s) }))));
 

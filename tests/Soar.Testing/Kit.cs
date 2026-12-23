@@ -56,8 +56,9 @@ public sealed class Kit
     public const string IncidentArmId =
         "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/a1b2c3d4-0001-4000-8000-000000000001";
 
-    public Kit(SoarMode mode = SoarMode.Enforce)
+    public Kit(SoarMode mode = SoarMode.Enforce, IAlertLedger? ledger = null)
     {
+        Ledger = ledger ?? new InMemoryAlertLedger();
         Options = new TestOptionsMonitor<SoarOptions>(new SoarOptions
         {
             Mode = mode,
@@ -149,7 +150,8 @@ public sealed class Kit
         JsonPlaybooks = new JsonPlaybookService(Playbooks, Enrichment, new PlaybookLookupRunner(Hunting, SentinelLogs, NullLogger<PlaybookLookupRunner>.Instance),
             Planner, History, Options, Time, NullLogger<JsonPlaybookService>.Instance);
         Workflow = new WorkflowServices(Decisions, Actions, Enrichment, Incidents, ApprovalRequester, Options, Audit, Time, Services.Build,
-            JsonPlaybooks, new UndoPlanner(History, Actions), NullLogger<WorkflowServices>.Instance);
+            JsonPlaybooks, new UndoPlanner(History, Actions, Ledger), new AlertEntityScope(SentinelLogs, NullLogger<AlertEntityScope>.Instance), Idempotency, Ledger,
+            NullLogger<WorkflowServices>.Instance);
         Reports = new WeeklyReportService(SentinelLogs, Notifications, Options, Time, NullLogger<WeeklyReportService>.Instance);
     }
 
@@ -173,6 +175,7 @@ public sealed class Kit
     public WeeklyReportService Reports { get; }
     public InMemoryIdempotencyStore Idempotency { get; } = new();
     public InMemoryActionHistory History { get; } = new();
+    public IAlertLedger Ledger { get; }
     public StaticPlaybookSource Playbooks { get; } = new(PlaybookSet.Empty);
     public PlaybookPlanner Planner { get; }
     public JsonPlaybookService JsonPlaybooks { get; }

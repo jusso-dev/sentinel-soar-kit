@@ -124,8 +124,10 @@ public static class PlaybookFacts
 
     public static IReadOnlyList<PlaybookFact> All { get; } =
     [
-        Text("incident.title", FactScope.Incident, null, "The incident's title.", "Impossible travel activity",
+        Text("incident.title", FactScope.Incident, null, "The incident's title, for messages. Defender renames incidents, so use incident.alertNames in conditions.", "Impossible travel activity",
             c => FactValue.Text(c.Incident.Title)),
+        List("incident.alertNames", FactScope.Incident, null, "Names of the alerts on the incident.", "Impossible travel activity",
+            c => c.Incident.Alerts.Count > 0 ? FactValue.List(c.Incident.Alerts.Select(a => a.Name).Distinct(StringComparer.OrdinalIgnoreCase)) : FactValue.Unknown),
         Level("incident.severity", FactScope.Incident, null, "The incident's severity.", "High", Severities,
             c => FactValue.Text(c.Incident.Severity.ToString())),
         List("incident.products", FactScope.Incident, null, "Microsoft products that raised the alerts.", "Microsoft Entra ID Protection",
@@ -140,10 +142,10 @@ public static class PlaybookFacts
             c => FactValue.Number(c.Incident.Accounts.Count)),
         Number("incident.deviceCount", FactScope.Incident, null, "How many devices are on the incident.", "2",
             c => FactValue.Number(c.Incident.Hosts.Count)),
-        Number("incident.relatedCount", FactScope.Incident, SourceNames.Related, "Other recent incidents that share a user, device, indicator or title.", "4",
+        Number("incident.relatedCount", FactScope.Incident, SourceNames.Related, "Other recent incidents that share a user, device, indicator or the same alerts.", "4",
             c => c.Ran(SourceNames.Related) ? FactValue.Number(c.Enrichment!.RelatedIncidents.Count) : FactValue.Unknown),
-        Number("incident.repeatCount", FactScope.Incident, SourceNames.Related, "Other recent incidents with the same title.", "3",
-            c => c.Ran(SourceNames.Related) ? FactValue.Number(c.Enrichment!.RelatedIncidents.Count(r => r.SameTitle)) : FactValue.Unknown),
+        Number("incident.repeatCount", FactScope.Incident, SourceNames.Related, "Other recent incidents with the same alerts.", "3",
+            c => c.Ran(SourceNames.Related) ? FactValue.Number(c.Enrichment!.RelatedIncidents.Count(r => r.SameAlerts)) : FactValue.Unknown),
         YesNo("incident.threatIntelMatch", FactScope.Incident, SourceNames.ThreatIntel, "Any indicator or email sender on the incident is in the client's threat intelligence.",
             c => c.Ran(SourceNames.ThreatIntel) ? FactValue.YesNo(c.Incident.Indicators.Any(i => i.ThreatIntelMatch) || c.Enrichment!.ThreatIntelMatches.Count > 0)
                 : c.Incident.Indicators.Count == 0 && !c.Incident.MailMessages.Any(m => m.Sender is not null) ? FactValue.YesNo(false)

@@ -180,16 +180,22 @@ public static partial class PlaybookReader
         private PlaybookTrigger? Trigger(JsonElement e)
         {
             const string where = "trigger";
-            if (!Object(e, where, "\"trigger\"", ["everyIncident", "titleContains", "severity", "products", "tactics", "mustHave", "tagged", "notTagged"]))
+            if (e.ValueKind == JsonValueKind.Object && e.TryGetProperty("titleContains", out _))
+            {
+                Error(where, "Use \"alertNameContains\" instead of \"titleContains\". Defender renames incidents, so a title can't be relied on. The name of the alert doesn't change.");
+                return null;
+            }
+
+            if (!Object(e, where, "\"trigger\"", ["everyIncident", "alertNameContains", "severity", "products", "tactics", "mustHave", "tagged", "notTagged"]))
             {
                 return null;
             }
 
             var every = Bool(e, "everyIncident", where) ?? false;
-            var titles = Strings(e, "titleContains", where);
-            foreach (var shortText in titles.Where(x => x.Trim().Length < 3))
+            var names = Strings(e, "alertNameContains", where);
+            foreach (var shortText in names.Where(x => x.Trim().Length < 3))
             {
-                Error(where, $"titleContains \"{shortText}\" is too short to be safe. Use at least 3 characters.");
+                Error(where, $"alertNameContains \"{shortText}\" is too short to be safe. Use at least 3 characters.");
             }
 
             var products = Strings(e, "products", where);
@@ -213,7 +219,7 @@ public static partial class PlaybookReader
             var trigger = new PlaybookTrigger
             {
                 EveryIncident = every,
-                TitleContains = titles,
+                AlertNameContains = names,
                 Severity = Severities(e, "severity", where),
                 Products = products,
                 Tactics = tactics,
@@ -222,7 +228,7 @@ public static partial class PlaybookReader
                 NotTagged = Strings(e, "notTagged", where),
             };
 
-            var narrowed = trigger.TitleContains.Count + trigger.Severity.Count + trigger.Products.Count + trigger.Tactics.Count + trigger.MustHave.Count + trigger.Tagged.Count > 0;
+            var narrowed = trigger.AlertNameContains.Count + trigger.Severity.Count + trigger.Products.Count + trigger.Tactics.Count + trigger.MustHave.Count + trigger.Tagged.Count > 0;
             if (!every && !narrowed)
             {
                 Error(where, "This would run on every incident. Say which ones you want, or set \"everyIncident\": true if you mean it.");
@@ -317,6 +323,10 @@ public static partial class PlaybookReader
             {
                 when = Conditions(w, $"{where}, when", 1);
                 CheckScopes(when, target, where);
+                if (when?.Facts.Contains("incident.title") == true)
+                {
+                    Warn(where, "Defender renames incidents, so this can stop matching. Use incident.alertNames.");
+                }
             }
 
             if (unknownText is not null && when is null)
@@ -668,7 +678,7 @@ public static partial class PlaybookReader
 
         private PlaybookTestIncident? TestIncident(JsonElement e, string where)
         {
-            if (!Object(e, where, "A test incident", ["title", "severity", "products", "tactics", "tags", "accounts", "devices", "ips", "domains", "urls", "files", "emails"]))
+            if (!Object(e, where, "A test incident", ["alertName", "severity", "products", "tactics", "tags", "accounts", "devices", "ips", "domains", "urls", "files", "emails"]))
             {
                 return null;
             }
@@ -687,7 +697,7 @@ public static partial class PlaybookReader
             var severity = Choice(e, "severity", where, PlaybookFacts.Severities, required: false);
             return new PlaybookTestIncident
             {
-                Title = Text(e, "title", where, required: true, max: 300),
+                AlertName = Text(e, "alertName", where, required: true, max: 300),
                 Severity = severity is null ? IncidentSeverity.Medium : Enum.Parse<IncidentSeverity>(severity),
                 Products = Strings(e, "products", where),
                 Tactics = Strings(e, "tactics", where),

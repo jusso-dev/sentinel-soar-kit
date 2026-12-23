@@ -82,7 +82,7 @@ public sealed record RelatedIncident(
     string? Status,
     DateTimeOffset CreatedTime,
     string? IncidentUrl,
-    bool SameTitle = false,
+    bool SameAlerts = false,
     IReadOnlyList<string>? SharedEntities = null);
 
 /// <summary>Phishing data from Advanced Hunting (DESIGN.md 7.1 steps 2, 3 and 5).</summary>

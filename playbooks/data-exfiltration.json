@@ -5,7 +5,7 @@
   "description": "A large or unusual download or share. It can be a compromised account, someone leaving, or a normal project, so a person decides before anything happens to the account.",
   "owner": "SOC team",
   "trigger": {
-    "titleContains": ["mass download", "mass file", "exfiltration", "unusual volume", "mass share"],
+    "alertNameContains": ["mass download", "mass file", "exfiltration", "unusual volume", "mass share"],
     "mustHave": ["account"]
   },
   "steps": [
@@ -30,7 +30,7 @@
   "tests": [
     {
       "name": "Doesn't touch the account without a person",
-      "incident": { "title": "Mass download by a single user", "products": ["Microsoft Defender for Cloud Apps"], "accounts": ["alice@contoso.com"] },
+      "incident": { "alertName": "Mass download by a single user", "products": ["Microsoft Defender for Cloud Apps"], "accounts": ["alice@contoso.com"] },
       "expect": { "automatic": ["tag-incident", "add-incident-task", "notify-teams"], "approval": ["revoke-sessions"] }
     }
   ]

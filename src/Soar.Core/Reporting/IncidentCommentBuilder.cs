@@ -146,7 +146,7 @@ public static class IncidentCommentBuilder
             + (g.HighRiskScopes.Count > 0 ? $". High risk: {string.Join(' ', g.HighRiskScopes)}" : "")));
         lines.AddRange(e.RelatedIncidents.Take(10).Select(r =>
             $"Related incident #{r.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? r.IncidentName} {r.Title} ({r.Severity}, {r.Status}, {r.CreatedTime:yyyy-MM-dd})"
-            + (r.SameTitle ? ", same title" : "") + (r.SharedEntities is { Count: > 0 } se ? $", shares {Join(se)}" : "")));
+            + (r.SameAlerts ? ", same alerts" : "") + (r.SharedEntities is { Count: > 0 } se ? $", shares {Join(se)}" : "")));
         lines.AddRange(e.ProtectedAccounts.Select(a => $"Protected identity: {a}"));
         foreach (var lookup in e.Lookups)
         {

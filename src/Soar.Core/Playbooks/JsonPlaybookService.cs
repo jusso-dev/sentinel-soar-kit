@@ -9,6 +9,9 @@ using Soar.Core.Workflow;
 
 namespace Soar.Core.Playbooks;
 
+/// <param name="Alerts">The alerts its trigger matched. Empty means the whole incident.</param>
+public sealed record PlaybookMatch(string Playbook, IReadOnlyList<IncidentAlert> Alerts);
+
 /// <summary>Matches incidents to the client's JSON playbooks, and plans a run of one.</summary>
 public sealed class JsonPlaybookService(
     IPlaybookSource source,
@@ -20,17 +23,27 @@ public sealed class JsonPlaybookService(
     TimeProvider time,
     ILogger<JsonPlaybookService> logger)
 {
-    /// <summary>IDs of the playbooks whose trigger matches. Throws <see cref="PlaybooksUnavailableException"/> when none could ever be loaded.</summary>
-    public async Task<IReadOnlyList<string>> MatchAsync(IncidentContext incident, CancellationToken ct)
+    /// <summary>
+    /// The playbooks whose trigger matches, and the alerts each matched. Throws <see cref="PlaybooksUnavailableException"/>
+    /// when none could ever be loaded.
+    /// </summary>
+    public async Task<IReadOnlyList<PlaybookMatch>> MatchAsync(IncidentContext incident, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(incident);
-        if (incident.Labels.Contains(IncidentLabels.RaisedByKit, StringComparer.OrdinalIgnoreCase))
+
+        // Never on alerts the kit raised about itself (IncidentLabels.RaisedByKit says why). The tag alone isn't enough
+        // to skip the incident: when Defender merges incidents, the tag moves to one with a real attack on it.
+        var real = incident.Alerts.Where(a => !KitAuditRules.Raised(a)).ToList();
+        var some = real.Count < incident.Alerts.Count;
+        if ((some && real.Count == 0) || (!some && incident.Labels.Contains(IncidentLabels.RaisedByKit, StringComparer.OrdinalIgnoreCase)))
         {
             return [];
         }
 
+        var candidate = some ? incident with { Alerts = real } : incident;
         var set = await source.GetAsync(ct).ConfigureAwait(false);
-        return [.. set.Playbooks.Where(p => p.Definition.Trigger.Matches(incident)).Select(p => p.Definition.Id)];
+        return [.. set.Playbooks.Select(p => (p.Definition.Id, Match: p.Definition.Trigger.Match(candidate)))
+            .Where(m => m.Match.Applies).Select(m => new PlaybookMatch(m.Id, m.Match.Alerts))];
     }
 
     public async Task<PlanResult> PlanAsync(WorkflowInput input, CancellationToken ct)

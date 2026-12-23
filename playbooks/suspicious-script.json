@@ -5,7 +5,7 @@
   "description": "Often an admin or an installer, sometimes the start of an attack. Scans every time, and goes further only when Defender already sees the device as risky.",
   "owner": "SOC team",
   "trigger": {
-    "titleContains": ["suspicious PowerShell", "encoded command", "suspicious script", "suspicious command"],
+    "alertNameContains": ["suspicious PowerShell", "encoded command", "suspicious script", "suspicious command"],
     "mustHave": ["device"]
   },
   "steps": [

@@ -519,7 +519,16 @@ globalThis.SOAR_CATALOG = {
       "kind": "Text",
       "scope": "Incident",
       "source": null,
-      "description": "The incident's title.",
+      "description": "The incident's title, for messages. Defender renames incidents, so use incident.alertNames in conditions.",
+      "example": "Impossible travel activity",
+      "levels": []
+    },
+    {
+      "name": "incident.alertNames",
+      "kind": "List",
+      "scope": "Incident",
+      "source": null,
+      "description": "Names of the alerts on the incident.",
       "example": "Impossible travel activity",
       "levels": []
     },
@@ -596,7 +605,7 @@ globalThis.SOAR_CATALOG = {
       "kind": "Number",
       "scope": "Incident",
       "source": "related incidents",
-      "description": "Other recent incidents that share a user, device, indicator or title.",
+      "description": "Other recent incidents that share a user, device, indicator or the same alerts.",
       "example": "4",
       "levels": []
     },
@@ -605,7 +614,7 @@ globalThis.SOAR_CATALOG = {
       "kind": "Number",
       "scope": "Incident",
       "source": "related incidents",
-      "description": "Other recent incidents with the same title.",
+      "description": "Other recent incidents with the same alerts.",
       "example": "3",
       "levels": []
     },

@@ -174,6 +174,7 @@ public class DecisionEngineTests
             ["malformed-entities"] = "notify=0a/0r/1n | respond-device=0a/0r | respond-email=0a/0r | respond-inbox-rule=0a/0r | respond-ioc=0a/0r | respond-oauth-consent=0a/0r | respond-user=2a/1r",
             ["oauth-consent"] = "notify=0a/0r/1n | respond-device=0a/0r | respond-email=0a/0r | respond-inbox-rule=0a/0r | respond-ioc=0a/0r | respond-oauth-consent=0a/0r | respond-user=2a/2r",
             ["oauth-consent-analytics"] = "notify=0a/0r/1n | respond-device=0a/0r | respond-email=0a/0r | respond-inbox-rule=0a/0r | respond-ioc=0a/0r | respond-oauth-consent=0a/0r | respond-user=2a/2r",
+            ["merged"] = "notify=0a/0r/1n | respond-device=2a/1r | respond-email=1a/0r | respond-inbox-rule=0a/0r | respond-ioc=0a/0r | respond-oauth-consent=0a/0r | respond-user=4a/2r",
             ["phish-malicious"] = "notify=0a/0r/1n | respond-device=0a/0r | respond-email=1a/0r | respond-inbox-rule=0a/0r | respond-ioc=0a/0r | respond-oauth-consent=0a/0r | respond-user=0a/0r",
             ["phish-user-reported"] = "notify=0a/0r | respond-device=0a/0r | respond-email=0a/1r | respond-inbox-rule=0a/0r | respond-ioc=0a/0r | respond-oauth-consent=0a/0r | respond-user=0a/0r",
             ["privileged-role"] = "notify=0a/0r/1n | respond-device=0a/0r | respond-email=0a/0r | respond-inbox-rule=0a/0r | respond-ioc=0a/0r | respond-oauth-consent=0a/0r | respond-user=2a/1r",

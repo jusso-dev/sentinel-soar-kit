@@ -6,7 +6,17 @@ using Soar.Core.Reporting;
 namespace Soar.Core.Workflow;
 
 /// <summary>Input to one orchestration.</summary>
-public sealed record WorkflowInput(IncidentContext Incident, string Playbook, string CorrelationId);
+public sealed record WorkflowInput(IncidentContext Incident, string Playbook, string CorrelationId)
+{
+    /// <summary>The alerts this run is about. Null means the whole incident.</summary>
+    public IReadOnlyList<string>? AlertIds { get; init; }
+
+    /// <summary>These alerts joined an incident this playbook had already handled.</summary>
+    public bool FollowUp { get; init; }
+
+    /// <summary>This orchestration's own instance ID, so it can tell its approval card from another run's.</summary>
+    public string? InstanceId { get; init; }
+}
 
 /// <summary>
 /// Plan plus the mode and approval timeout captured at the start of the run, and the incident after
@@ -184,9 +194,13 @@ public static class IncidentWorkflow
     }
 
     /// <summary>One orchestration per incident and playbook (DESIGN.md 9.4). Durable instance IDs can't contain '/'.</summary>
-    public static string InstanceIdFor(string incidentArmId, string playbook)
+    public static string InstanceIdFor(string incidentArmId, string playbook) => InstanceIdFor(incidentArmId, playbook, []);
+
+    /// <summary>One orchestration per incident, playbook and set of alerts, so the same trigger sent twice starts one run.</summary>
+    public static string InstanceIdFor(string incidentArmId, string playbook, IReadOnlyCollection<string> alertIds)
     {
-        var hash = State.IdempotencyKey.Compute(incidentArmId, playbook, "orchestration");
+        var alerts = string.Join(',', alertIds.Select(a => a.ToUpperInvariant()).Order(StringComparer.Ordinal));
+        var hash = State.IdempotencyKey.Compute(incidentArmId, playbook, alerts.Length == 0 ? "orchestration" : $"orchestration:{alerts}");
         return $"{playbook}-{hash[..32]}";
     }
 }

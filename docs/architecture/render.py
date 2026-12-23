@@ -403,7 +403,7 @@ with diagram("11-playbooks", "Playbook catalogue: automation rule, workflow, pla
         ("2  Notify: every new incident", "notify", "notify-teams (High; Medium in hours;\nbreak-glass and PIM priority)\nclose-incident (known benign)"),
         ("50  Respond: compromised user\nIdP, MDI, MDCA + Entra account", "respond-user", "revoke-sessions  AUTO\nconfirm-compromised  AUTO High / APPROVAL\ndisable-user  APPROVAL (High)"),
         ("51  Respond: compromised device\nMDE, Medium or High", "respond-device", "run-av-scan  AUTO\ncollect-package  AUTO\nisolate-device  APPROVAL\nblock-indicator (hash)"),
-        ("52  Respond: phishing\nMDO phish / malware titles", "respond-email", "soft-delete-email  AUTO / APPROVAL\nclickers: revoke, confirm,\nforce password change  APPROVAL"),
+        ("52  Respond: phishing\nMDO phish / malware alerts", "respond-email", "soft-delete-email  AUTO / APPROVAL\nclickers: revoke, confirm,\nforce password change  APPROVAL"),
         ("53  Respond: known-bad indicator\nIP, URL or file hash", "respond-ioc", "block-indicator (TI match only)\nhash, URL  AUTO\nIP, domain  APPROVAL"),
         ("54  Respond: inbox rule\nor forwarding", "respond-inbox-rule", "delete-inbox-rule  APPROVAL"),
         ("55  Respond: risky OAuth consent", "respond-oauth-consent", "revoke-oauth-grant  APPROVAL\nrevoke-sessions  APPROVAL"),

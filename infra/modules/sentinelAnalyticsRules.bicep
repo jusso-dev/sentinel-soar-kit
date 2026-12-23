@@ -4,9 +4,11 @@
 // sentinelAutomationRules.bicep adds soar-breakglass, soar-privileged-role and soar-oauth-consent with order-1
 // automation rules keyed on these rule IDs, so the labels are on the incident before any playbook runs.
 //
-// After the Defender portal move (DESIGN.md 3), incidents from these rules are created by Defender XDR's
-// correlation, which can merge them with other alerts and change the title. Keying on IncidentRelatedAnalyticRuleIds
-// rather than titles keeps the labels right.
+// After the Defender portal move (DESIGN.md 3), Defender XDR's correlation can put an alert on an existing incident, or
+// merge incidents, and change the title. That would break these rules: a break-glass sign-in added to an old incident
+// pages nobody, and the audit rules' tag would land on a real attack. So every description starts with #DONT_CORR#,
+// which keeps the rule's alerts on incidents of their own whatever the tenant's default is
+// (https://learn.microsoft.com/defender-xdr/exclude-analytics-rules-correlation). It must be the very first text.
 
 param workspaceName string
 
@@ -57,6 +59,8 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2025-02-01' existin
   name: workspaceName
 }
 
+var uncorrelated = '#DONT_CORR# '
+
 var breakGlassLower = map(breakGlassAccounts, a => toLower(string(a)))
 
 // Rule names must be stable GUIDs so redeployments update rather than duplicate.
@@ -90,7 +94,7 @@ resource breakGlass 'Microsoft.SecurityInsights/alertRules@2025-09-01' = {
   kind: 'Scheduled'
   properties: {
     displayName: '${displayPrefix}: break-glass account sign-in'
-    description: 'A break-glass account signed in (DESIGN.md 7.7). Either an emergency or a compromise: page on-call now. The kit takes no action on the account.'
+    description: '${uncorrelated}A break-glass account signed in (DESIGN.md 7.7). Either an emergency or a compromise: page on-call now. The kit takes no action on the account.'
     severity: 'High'
     enabled: enableBreakGlass && !empty(breakGlassAccounts)
     query: replace('''
@@ -143,7 +147,7 @@ resource privilegedRole 'Microsoft.SecurityInsights/alertRules@2025-09-01' = {
   kind: 'Scheduled'
   properties: {
     displayName: '${displayPrefix}: privileged role assigned outside PIM'
-    description: 'A privileged Entra role was assigned directly rather than through PIM (DESIGN.md 7.8). Check it was intended. No automatic removal.'
+    description: '${uncorrelated}A privileged Entra role was assigned directly rather than through PIM (DESIGN.md 7.8). Check it was intended. No automatic removal.'
     severity: 'High'
     enabled: enablePrivilegedRole
     query: replace('''
@@ -212,7 +216,7 @@ resource oauthConsent 'Microsoft.SecurityInsights/alertRules@2025-09-01' = {
   kind: 'Scheduled'
   properties: {
     displayName: '${displayPrefix}: risky OAuth app consent'
-    description: 'Consent was granted to an app with high-risk delegated permissions (DESIGN.md 7.9). The respond-oauth-consent playbook proposes revoking the grant on approval.'
+    description: '${uncorrelated}Consent was granted to an app with high-risk delegated permissions (DESIGN.md 7.9). The respond-oauth-consent playbook proposes revoking the grant on approval.'
     severity: 'Medium'
     enabled: enableOAuthConsent
     query: replace('''
@@ -294,7 +298,7 @@ resource auditProtected 'Microsoft.SecurityInsights/alertRules@2025-09-01' = {
   kind: 'Scheduled'
   properties: {
     displayName: '${displayPrefix}: automation attempted an action on a protected target'
-    description: 'The responder refused an action because the target is protected (DESIGN.md 9.2, 9.5). Should be zero: find out why automation picked a break-glass, admin or protected device.'
+    description: '${uncorrelated}The responder refused an action because the target is protected (DESIGN.md 9.2, 9.5). Should be zero: find out why automation picked a break-glass, admin or protected device.'
     severity: 'High'
     enabled: enableAuditAlerts
     query: '''
@@ -330,7 +334,7 @@ resource auditRunaway 'Microsoft.SecurityInsights/alertRules@2025-09-01' = {
   kind: 'Scheduled'
   properties: {
     displayName: '${displayPrefix}: runaway automation (disables or isolations)'
-    description: 'More than ${auditRunawayThreshold} account disables or device isolations in an hour (DESIGN.md 9.5). Consider the kill switch (9.3).'
+    description: '${uncorrelated}More than ${auditRunawayThreshold} account disables or device isolations in an hour (DESIGN.md 9.5). Consider the kill switch (9.3).'
     severity: 'High'
     enabled: enableAuditAlerts
     query: replace('''
@@ -367,7 +371,7 @@ resource auditFailures 'Microsoft.SecurityInsights/alertRules@2025-09-01' = {
   kind: 'Scheduled'
   properties: {
     displayName: '${displayPrefix}: automated action failed'
-    description: 'One or more SOAR actions failed in the last hour (DESIGN.md 9.5). Trace the CorrelationId in Application Insights.'
+    description: '${uncorrelated}One or more SOAR actions failed in the last hour (DESIGN.md 9.5). Trace the CorrelationId in Application Insights.'
     severity: 'Medium'
     enabled: enableAuditAlerts
     query: '''

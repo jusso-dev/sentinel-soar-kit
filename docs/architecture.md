@@ -78,7 +78,7 @@ All names follow `infra/main.bicep`. `<client>` is the client name, `<env>` the 
 
 | Component | Purpose |
 |---|---|
-| Automation rules (Bicep `sentinelAutomationRules.bicep`) | Order 1: label rules for break-glass, privileged role and OAuth consent incidents, and for incidents the kit raises about itself. Order 2: `notify` on every new incident. Orders 10 and 20: severity triage. Orders 50 to 55: run the `respond-*` workflows. Order 90: `respond-playbooks` on every new incident. |
+| Automation rules (Bicep `sentinelAutomationRules.bicep`) | Order 1: label rules for break-glass, privileged role and OAuth consent incidents, and for incidents the kit raises about itself. Order 2: `notify` on every new incident. Orders 10 and 20: severity triage. Orders 50 to 55: run the `respond-*` workflows. Order 90: `respond-playbooks` on every incident. Orders 50 to 90 also run when an alert is added to an incident. None matches on the title, which Defender changes. |
 | Analytics rules (`sentinelAnalyticsRules.bicep`) | Break-glass account sign-in, privileged role assigned outside PIM, risky OAuth consent, and three rules on `SoarAudit_CL`: action attempted on a protected target, runaway automation, failed actions |
 | `SoarAudit_CL` custom table | One row per planned step: incident, playbook, action, target, mode, decision, approver, result, error code, correlation ID, idempotency key, duration, Git SHA |
 
@@ -97,7 +97,7 @@ All names follow `infra/main.bicep`. `<client>` is the client name, `<env>` the 
 
 | Area | What it does |
 |---|---|
-| Intake (`Triggers/IncidentHttpTrigger`, `Intake/`) | Validates the caller's claims, parses the incident, starts one orchestration per incident and playbook type (instance ID = incident ARM ID + type) |
+| Intake (`Triggers/IncidentHttpTrigger`, `Intake/`) | Validates the caller's claims, parses the incident, finds the alerts each playbook is for (`AlertRouting`), and starts one orchestration for the ones it hasn't had yet |
 | Orchestration (`Orchestrations/IncidentOrchestrator`, `Core/Workflow`) | Enrich, decide, request approval, wait (30 minutes for High, 4 hours otherwise), run steps, write back |
 | Enrichment (`Core/Enrichment`) | Graph user, groups and roles; risky user (P2); Defender machine; TI matches from `ThreatIntelIndicators`; Advanced Hunting for email, clicks and sign-ins |
 | Decision engine (`Core/Decisions`) | Turns an enriched incident into planned steps, each marked Auto or Approval |
@@ -238,9 +238,9 @@ Nothing in an incident payload is trusted. Entity values are format-validated be
 
 ![Incident and approval flow](architecture/img/06-incident-flow.png)
 
-1. Automation rule runs a `respond-*` workflow (or `notify` for every new incident).
+1. Automation rule runs a `respond-*` workflow when an incident is created or gains an alert (or `notify`, once, for every new incident).
 2. The workflow POSTs to `/api/incidents/{playbookType}` with its managed identity and fails its run if the responder doesn't return 202, so failures show in Sentinel and the Logic App run-failure alert.
-3. The responder starts (or dedupes) the orchestration, enriches and plans.
+3. The responder starts (or dedupes) the orchestration, narrows the incident to the entities on the matching alerts, enriches and plans.
 4. Approval-gated steps: the responder calls the `approval` workflow with the card and the orchestration instance ID. The URL comes from Key Vault; the workflow builds the callback URL itself from its own app settings.
 5. The card is posted to the SOC channel and the workflow waits.
 6. An approver responds.
@@ -281,7 +281,7 @@ The Aspire AppHost (`src/Soar.AppHost`) is a local development harness only. It 
 | Runaway limit | A JSON playbook that runs more than 25 times in an hour (configurable) needs approval for everything. A count that fails means the same | `JsonPlaybookService` |
 | Fan-out caps | 5 users, 10 devices, 20 indicators per incident; above that, approval is forced | `DecisionEngine` |
 | Approval | Named approver in `SOAR-Approvers`, no self-approval, re-validated in code | `Core/Approvals` |
-| Idempotency | `sha256(incident + action + target)` in Table Storage; one orchestration per incident and type; pending Defender actions checked first | `ResponseActionBase`, Durable instance IDs |
+| Idempotency | `sha256(incident + action + target)` in Table Storage; one orchestration per incident, type and set of alerts; an alert ledger, so no alert is handled twice; pending Defender actions checked first | `ResponseActionBase`, Durable instance IDs |
 | Least privilege | Per-quick-win app roles; separate deploy and runtime identities; set-only vault role | Section 4 |
 | Audit | `SoarAudit_CL` (one row per step), App Insights with correlation IDs, Entra audit log and Defender action centre as independent records | Section 2.2 |
 | Detection on the kit itself | Analytics rules: action on a protected target, runaway automation, failed actions. Metric alerts: Logic App run failures, Function exceptions; log alert: zero invocations | `sentinelAnalyticsRules.bicep`, `monitoringAlerts.bicep` |
@@ -371,9 +371,15 @@ Every HTTP client shares one resilience policy (`Soar.Clients/Http/RetryPolicy.c
 
 ![The orchestration](architecture/img/09-orchestration.png)
 
-There is one orchestration per incident and playbook. The instance ID is `{playbook}-{first 32 hex of sha256(incident ARM ID, playbook)}`. `DurableOrchestrationGateway.StartIfNewAsync` starts it only if no instance exists or the previous one is `Failed` or `Terminated`; a completed run stays done, and a lost race on a parallel start is treated as already started. The correlation ID (a new GUID) is returned in the 202, stamped on every audit row, card and comment, and used in log templates.
+There is one orchestration per incident, playbook and set of alerts. The instance ID is `{playbook}-{first 32 hex of sha256(incident ARM ID, playbook, alert IDs)}`. `notify` leaves out the alerts, so it runs once per incident.
 
-1. **`PlanActivity`** enriches the incident, runs the decision engine, and captures the mode and approval timeout once, so the plan can't change mid-run.
+**Alerts added later.** Before starting anything, `AlertRouting` compares the alerts the playbook is for with the alert ledger. New ones get a run of their own, marked as a follow-up. An alert keeps its ID when Defender merges incidents, so one that moved here isn't new. The ledger is written before the run starts: if starting fails, the Logic App's retry finds the row and leads back to the same run.
+
+**Which entities.** The payload lists entities for the whole incident. When a run is about only some of its alerts, `AlertEntityScope` reads those alerts from `SecurityAlert` and removes everyone else. If it can't, nobody is removed and `PlanRules` makes every action on an entity ask first. `PlanRules` also stops such a run closing the incident, and applies the fan-out caps to the whole incident.
+
+`DurableOrchestrationGateway.StartIfNewAsync` starts it only if no instance exists or the previous one is `Failed` or `Terminated`; a completed run stays done, and a lost race on a parallel start is treated as already started. The correlation ID (a new GUID) is returned in the 202, stamped on every audit row, card and comment, and used in log templates.
+
+1. **`PlanActivity`** narrows and enriches the incident, runs the decision engine, drops steps already done or already on an open approval card, and captures the mode and approval timeout once, so the plan can't change mid-run.
 2. **Mode Off** returns immediately: no actions, no cards, no write-back.
 3. **Each planned step** is resolved by `ModePolicy`:
 
@@ -433,19 +439,19 @@ Actions that can be reversed leave an undo record. The `respond-undo` workflow, 
 
 ![Playbook catalogue](architecture/img/11-playbooks.png)
 
-Each Sentinel automation rule runs one thin workflow on incident creation. Every workflow does the same two things: POST the incident to `/api/incidents/<playbook>` with its managed identity, and fail the run unless the responder returns 202. All the logic is in the responder. A quick win that is switched off deploys its rule disabled rather than removing it, and the responder checks the same switch in code.
+Each Sentinel automation rule runs one thin workflow when an incident is created. The rules from order 50 up have a twin that runs when an alert is added to an incident. Every workflow does the same two things: POST the incident to `/api/incidents/<playbook>` with its managed identity, and fail the run unless the responder returns 202. All the logic is in the responder. A quick win that is switched off deploys its rule disabled rather than removing it, and the responder checks the same switch in code.
 
 | Order | Rule | Condition | Workflow | Quick win | Planned actions (Enforce defaults) |
 |---|---|---|---|---|---|
 | 1 | Label rules | Incident from the kit's own analytics rules | none | `breakGlassPage`, `privilegedRoleOutsidePim`, `riskyOAuthConsent` | Add `soar-breakglass`, `soar-privileged-role` or `soar-oauth-consent` |
-| 2 | Notify: every new incident | none | `notify` | any of `enrichmentComment`, `severityNotify`, `breakGlassPage`, `privilegedRoleOutsidePim`, `noiseReduction` | `close-incident` for a known-benign title (`noiseReduction`), otherwise a Teams card: priority card for break-glass and PIM labels, High always, Medium within business hours |
+| 2 | Notify: every new incident | none | `notify` | any of `enrichmentComment`, `severityNotify`, `breakGlassPage`, `privilegedRoleOutsidePim`, `noiseReduction` | `close-incident` when every alert is known benign (`noiseReduction`), otherwise a Teams card: priority card for break-glass and PIM labels, High always, Medium within business hours |
 | 10, 20 | Triage | High, Medium (and severity raised to High) | none | `severityNotify` | Labels `sev-high` / `sev-medium`, owner for High |
 | 50 | Respond: compromised user | Entra ID Protection, Defender for Identity or Defender for Cloud Apps alert with an Entra account | `respond-user` | `riskySignIn` | `revoke-sessions` auto; `confirm-compromised` auto for High, approval otherwise (P2 only); `disable-user` approval, High only |
 | 51 | Respond: compromised device | Defender for Endpoint, Medium or High | `respond-device` | `deviceMalware` | `run-av-scan` and `collect-package` auto, `isolate-device` approval, per host with a machine ID; file hashes with a TI match blocked |
-| 52 | Respond: phishing | Defender for Office 365 phishing or malware titles | `respond-email` | `phishing` | Clean verdict: close as false positive (if `closeClean`). Malicious: `soft-delete-email` auto under the copy cap (200), approval above. Users who clicked: `revoke-sessions`, `confirm-compromised`, `force-password-change` (if enabled), all approval. Sender block stays manual |
+| 52 | Respond: phishing | Defender for Office 365. The responder checks for phishing and malware alerts | `respond-email` | `phishing` | Clean verdict: close as false positive (if `closeClean`). Malicious: `soft-delete-email` auto under the copy cap (200), approval above. Users who clicked: `revoke-sessions`, `confirm-compromised`, `force-password-change` (if enabled), all approval. Sender block stays manual |
 | 53 | Respond: known-bad indicator | IP, URL or file hash entity | `respond-ioc` | always on | `block-indicator` only with a TI match: hashes and URLs auto, IPs and domains approval |
-| 54 | Respond: inbox rule or forwarding | Defender for Office 365 or Cloud Apps inbox rule titles | `respond-inbox-rule` | `inboxRules` | `delete-inbox-rule` approval per suspicious rule; mailbox forwarding is a manual note |
-| 55 | Respond: risky OAuth consent | `soar-oauth-consent` label, App Governance, or Cloud Apps consent alert | `respond-oauth-consent` | `riskyOAuthConsent` | `revoke-oauth-grant` approval (high-risk scopes only) and `revoke-sessions` approval per user. Disabling the service principal stays manual |
+| 54 | Respond: inbox rule or forwarding | Defender for Office 365 or Cloud Apps. The responder checks for inbox rule and forwarding alerts | `respond-inbox-rule` | `inboxRules` | `delete-inbox-rule` approval per suspicious rule; mailbox forwarding is a manual note |
+| 55 | Respond: risky OAuth consent | The kit's consent rule, App Governance, or Cloud Apps. The responder checks for consent alerts | `respond-oauth-consent` | `riskyOAuthConsent` | `revoke-oauth-grant` approval (high-risk scopes only) and `revoke-sessions` approval per user. Disabling the service principal stays manual |
 | 90 | Respond: JSON playbooks | none | `respond-playbooks` | always on | Every JSON playbook the client has switched on whose own trigger matches (section 19) |
 
 ![Adding a playbook](architecture/img/16-extending.png)
@@ -463,6 +469,7 @@ After planning, the fan-out caps (5 users, 10 devices, 20 indicators per inciden
 | Durable task hub `SoarResponder` | `stsoarfn` tables (`SoarResponderInstances`, `SoarResponderHistory`), queues and blobs | Orchestration state, history, pending approvals (the external event wait) | `id-soar-responder` only; shared key off |
 | `SoarIdempotency` table | `stsoarfn` | PartitionKey = first 2 hex of the key, RowKey = key; `Status`, `Message`, `ExternalId`, `ErrorCode` | `id-soar-responder` only |
 | Undo records and run counts | Same table, partitions `undo-<hash>` and `runs` | What was done and how to reverse it, for each incident; how often each JSON playbook ran this hour | `id-soar-responder` only |
+| Alert ledger | Same table, partitions `alert-<hash>` and `asked-<hex>` | Which run of which playbook had each alert, and which steps are on an approval card that hasn't timed out | `id-soar-responder` only |
 | JSON playbook bundle | `stsoarfn` container `soar-content`, blob `playbooks.json` | The client's playbooks with their modes, tenant ID and Git commit. No secrets | Deploy identity writes, responder reads |
 | Flex deployment package | `stsoarfn` container `app-package` | The published Function zip | Deploy identity writes, the host reads |
 | Logic App runtime | `stsoarla` | Workflow run state and content share | Logic App (shared key, see section 9) |
@@ -545,7 +552,7 @@ How to use them: [playbooks.md](playbooks.md) and [gitops.md](gitops.md). This s
 | One playbook in the bundle can't be read, or uses something this release doesn't have | Leaves that one out and raises an alert. The rest run |
 | There's no bundle | Runs no JSON playbooks |
 
-**From incident to action.** The `respond-playbooks` workflow posts every new incident to `/api/incidents/respond-playbooks`. The responder starts one orchestration for each playbook whose trigger matches, with the same instance ID rule as the built-in playbooks, so a retry can't run one twice. A JSON playbook can't be started by name, only by its trigger. From there `PlaybookPlanner` returns the same `ResponsePlan` as the decision engine, and sections 11 and 12 apply unchanged.
+**From incident to action.** The `respond-playbooks` workflow posts every new incident, and every incident that gains an alert, to `/api/incidents/respond-playbooks`. The responder starts one orchestration for each playbook whose trigger matches, with the same instance ID rule as the built-in playbooks, so a retry can't run one twice. A JSON playbook can't be started by name, only by its trigger. From there `PlaybookPlanner` returns the same `ResponsePlan` as the decision engine, and sections 11 and 12 apply unchanged.
 
 **What keeps it safe:**
 
@@ -553,7 +560,7 @@ How to use them: [playbooks.md](playbooks.md) and [gitops.md](gitops.md). This s
 - Conditions have three answers: yes, no and unknown. A fact that couldn't be looked up is unknown, and unknown never counts as yes, even inside a `not`.
 - `PlaybookPlanner` sends to approval anything the built-in playbooks would, whatever the JSON says. `ResponseActionBase` then checks approval again.
 - A playbook's mode is carried on every step and applied inside the action, so it holds even if the client's mode is looser.
-- Incidents from the kit's own audit rules are labelled `soar-audit` by an order 1 automation rule, and JSON playbooks skip them. Without that, a playbook refused on a protected account would raise an incident with that account on it, run again, and loop.
+- Incidents from the kit's own audit rules are labelled `soar-audit` by an order 1 automation rule, and JSON playbooks skip them. The rules also start their description with `#DONT_CORR#`, so Defender keeps their alerts apart from real incidents. Without that, a playbook refused on a protected account would raise an incident with that account on it, run again, and loop.
 - KQL lookups get incident values as base64 literals, never as text in the query, and can't use anything that reaches outside the tenant (`externaldata`, `http_request`, `cluster()`, `workspace()` and similar).
 
 **One vocabulary.** `PlaybookActions` and `PlaybookFacts` list everything a playbook can use. The JSON schema, `playbooks/catalog.json` (read by the permission scripts) and the builder page's data are generated from them, and CI fails if they're out of date.

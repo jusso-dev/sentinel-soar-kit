@@ -224,7 +224,7 @@ public sealed class ThreatIntelEnrichmentSource(IThreatIntelLookup threatIntel) 
     }
 }
 
-/// <summary>Other incidents in the last 7 days sharing an entity or the title (Log Analytics Reader on the workspace).</summary>
+/// <summary>Other incidents in the last 7 days sharing an entity or the same alerts (Log Analytics Reader on the workspace).</summary>
 public sealed class RelatedIncidentSource(ISentinelLogsClient logs, Microsoft.Extensions.Options.IOptionsMonitor<SoarOptions> options) : IEnrichmentSource
 {
     public string Name => "related incidents";
@@ -243,7 +243,7 @@ public sealed class RelatedIncidentSource(ISentinelLogsClient logs, Microsoft.Ex
             .Concat(incident.Hosts.Select(h => h.MachineId))
             .Concat(incident.Indicators.Select(i => i.Value))
             .OfType<string>().ToList();
-        var rows = await logs.QueryAsync(SentinelQueries.RelatedIncidents(name, incident.Title, values, lookback), lookback, ct).ConfigureAwait(false);
+        var rows = await logs.QueryAsync(SentinelQueries.RelatedIncidents(name, incident.AlertKinds, values, lookback), lookback, ct).ConfigureAwait(false);
 
         var related = rows.Select(r => new RelatedIncident(
                 r.Str("IncidentName") ?? "",
@@ -253,7 +253,7 @@ public sealed class RelatedIncidentSource(ISentinelLogsClient logs, Microsoft.Ex
                 r.Str("Status"),
                 r.Date("CreatedTime") ?? DateTimeOffset.MinValue,
                 r.Str("IncidentUrl"),
-                string.Equals(r.Str("SameTitle"), "true", StringComparison.OrdinalIgnoreCase),
+                string.Equals(r.Str("SameAlerts"), "true", StringComparison.OrdinalIgnoreCase),
                 r.Strings("SharedEntities")))
             .Where(r => r.IncidentName.Length > 0)
             .ToList();

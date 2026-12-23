@@ -20,7 +20,7 @@ public sealed class CliTests : IDisposable
         return dir!.FullName;
     }
 
-    private static string Playbook(string id, string steps = """{ "do": "revoke-sessions" }""", string tests = """, "tests": [ { "name": "t", "incident": { "title": "Odd travel", "accounts": ["a@contoso.com"] }, "expect": { "automatic": ["revoke-sessions"] } } ]""", string trigger = """{ "titleContains": ["travel"] }""") =>
+    private static string Playbook(string id, string steps = """{ "do": "revoke-sessions" }""", string tests = """, "tests": [ { "name": "t", "incident": { "alertName": "Odd travel", "accounts": ["a@contoso.com"] }, "expect": { "automatic": ["revoke-sessions"] } } ]""", string trigger = """{ "alertNameContains": ["travel"] }""") =>
         $$"""{ "$schema": "x", "id": "{{id}}", "name": "{{id}}", "description": "D", "owner": "O", "trigger": {{trigger}}, "steps": [ {{steps}} ]{{tests}} }""";
 
     private static string Client(string playbooks, string mode = "Enforce", string extra = "") =>

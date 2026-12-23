@@ -42,9 +42,30 @@ To make the change permanent, change `mode` in `soar.config.json` as well. Level
 
 ## Undo what the kit did
 
-On the incident in Sentinel: **Actions > Run playbook > `respond-undo`**. An approval card lists everything on that incident that can be reversed, newest first. When someone in `SOAR-Approvers` approves it, the kit reverses all of it, comments on the incident and tags it `soar-undone`. Nothing happens without an approval, and you can run it again later if more was done. It covers the built-in playbooks and the JSON ones.
+In the Defender portal, select the incident in the **Incidents** list, choose **Run playbook** and run `respond-undo`. On the newer case pages it's under the three dots > **Actions > Run playbook**. In the Azure portal, until Sentinel leaves it on 31 March 2027, it's **Actions > Run playbook** on the incident.
+
+You need the **Microsoft Sentinel Playbook Operator** role on the SOAR resource group and **Microsoft Sentinel Responder** on the Sentinel one. An incident that's only a few minutes old may say it can't access the data yet: Defender incidents take up to 5 minutes to reach Sentinel.
+
+An approval card lists everything on that incident that can be reversed, newest first. When someone in `SOAR-Approvers` approves it, the kit reverses all of it, comments on the incident and tags it `soar-undone`. Nothing happens without an approval, and you can run it again later if more was done. It covers the built-in playbooks and the JSON ones.
+
+If Defender merged another incident into this one, what the kit did for the alerts that came with it is on the card too. You can't open the old incident in the Defender portal.
 
 Only actions taken since the release that added this are listed. For anything else, or to reverse just one action, use the table below.
+
+## Incidents that grow or merge
+
+Defender adds alerts to incidents that already exist, renames them, and merges ones it thinks are the same attack. What the kit does about it:
+
+| What you see | Why |
+|---|---|
+| A second comment from the same playbook, "added after this playbook first ran" | An alert joined the incident. The playbook ran again, for that alert only |
+| A comment that lists people or devices "left alone" | They're on the incident's other alerts, which this playbook isn't for |
+| Everything needs approval, because entities "couldn't be checked" | The alert wasn't in Sentinel's `SecurityAlert` table yet, or the lookup failed. The kit couldn't tell whose alert it is. Check each target on the card |
+| "Approvers were already asked" | An earlier card for the same action on the same target is still open, or was answered. It isn't asked again until that card's time is up |
+| The kit did nothing on an incident tagged `Redirected` | Defender merged it into another incident and closed it. The kit works on the other one |
+| "None of this incident's alerts are ones respond-email handles" in the workflow's run history | The rule fires on the product. The responder then checks the alert's name |
+
+**One gap.** If Defender merges an incident while its approval card is open, the approved action still runs, but its comment goes on the old, closed incident. `SoarAudit_CL` has it, and undo finds it from the new incident.
 
 ## Rolling back one action by hand
 

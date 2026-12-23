@@ -14,7 +14,7 @@ You don't need to write code for any of these.
 | Make a new playbook | Open [`studio/index.html`](studio/index.html) in a browser and fill in the form |
 | See what a playbook does | Read the comment on its pull request, or [the library](docs/playbooks.md#the-library) |
 | Stop everything now | Actions > **Kill switch** |
-| Undo what was done on an incident | In Sentinel, on the incident: Actions > Run playbook > `respond-undo` |
+| Undo what was done on an incident | In the Defender portal: open the incident > **Run playbook** > `respond-undo` ([who can](docs/runbook.md#undo-what-the-kit-did)) |
 | See what the kit has been doing | The **SOAR operations** workbook in Azure Monitor |
 
 Guides: [playbooks](docs/playbooks.md), [going live, updates and setup](docs/gitops.md), [runbook](docs/runbook.md).
@@ -50,9 +50,9 @@ To run the whole Function app locally with no tenant, see [Run with Aspire](docs
 
 ## How it works
 
-1. A Sentinel automation rule runs a thin Logic App workflow: `notify` and `respond-playbooks` (JSON playbooks) for every new incident, plus one of `respond-user`, `respond-device`, `respond-email`, `respond-ioc`, `respond-inbox-rule` or `respond-oauth-consent` when the incident matches.
+1. A Sentinel automation rule runs a thin Logic App workflow: `notify` and `respond-playbooks` (JSON playbooks) for every new incident, plus one of `respond-user`, `respond-device`, `respond-email`, `respond-ioc`, `respond-inbox-rule` or `respond-oauth-consent` when the incident matches. All but `notify` run again when an alert is added to an incident.
 2. The workflow POSTs the incident trigger body unchanged to `POST /api/incidents/{playbookType}`.
-3. The responder checks the caller, validates every entity, and starts one Durable orchestration per incident and playbook. It returns 202.
+3. The responder checks the caller, validates every entity, and starts one Durable orchestration per playbook for the alerts that playbook hasn't had yet. It returns 202.
 4. The orchestration enriches the incident, asks the **decision engine** (or the JSON playbook) what to do, runs the Auto steps, puts approval-gated steps on one Teams adaptive card, waits, re-checks the approver, then runs them.
 5. Every action goes through the same pipeline: kill switch, per-action switch, idempotency, **guards**, approval check, DryRun, the API call, one audit row in `SoarAudit_CL`.
 6. It ends with one incident comment and `soar-*` tags.

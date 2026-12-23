@@ -37,7 +37,7 @@ body:
     attributes:
       label: Value
       description: |
-        The playbook's id (its file name in playbooks/), domain, IP address or range, file hash, sign-in name (can use *), device name, or the incident title (can use * at one end). Leave empty for the overall mode.
+        The playbook's id (its file name in playbooks/), domain, IP address or range, file hash, sign-in name (can use *), device name, or the name of the alert (can use * at one end). Leave empty for the overall mode.
       placeholder: ransomware
   - type: dropdown
     id: mode

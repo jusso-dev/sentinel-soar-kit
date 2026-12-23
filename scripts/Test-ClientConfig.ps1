@@ -83,6 +83,17 @@ foreach ($file in $files) {
     $valid = Test-Json -Json $json -SchemaFile $schema -ErrorVariable errors -ErrorAction SilentlyContinue
     $problems = @($errors | ForEach-Object { "$_" })
 
+    # Here rather than in the schema, which can only say it in a way that shows up next to every other mistake.
+    if ($valid) {
+        foreach ($rule in @((($json | ConvertFrom-Json -AsHashtable)['noiseReduction'] ?? @{})['knownBenign'] | Where-Object { $_ })) {
+            $patterns = @('alertNamePattern', 'titlePattern' | Where-Object { $rule.Contains($_) })
+            if ($patterns.Count -ne 1) {
+                $valid = $false
+                $problems += "known-benign rule '$($rule['name'])' " + ($patterns.Count -eq 0 ? "needs an alertNamePattern: the name of the alert it's about" : 'has both alertNamePattern and titlePattern. Remove titlePattern, the old name')
+            }
+        }
+    }
+
     if ($valid -and $folder -ne '_template') {
         $config = $json | ConvertFrom-Json -AsHashtable
         if ($config.client -ne $folder) {

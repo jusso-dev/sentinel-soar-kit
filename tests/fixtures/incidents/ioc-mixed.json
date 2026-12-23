@@ -26,6 +26,29 @@
           "Microsoft Sentinel"
         ]
       },
+      "alerts": [
+        {
+          "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Entities/d0d0d0d0-0107-4000-8000-000000000107",
+          "type": "Microsoft.SecurityInsights/Entities",
+          "kind": "SecurityAlert",
+          "properties": {
+            "systemAlertId": "d0d0d0d0-0107-4000-8000-000000000107",
+            "tactics": [],
+            "alertDisplayName": "Connection to known malicious IP",
+            "severity": "Medium",
+            "vendorName": "Microsoft",
+            "productName": "Microsoft Sentinel",
+            "status": "New",
+            "timeGenerated": "2026-11-17T00:58:00Z",
+            "additionalData": {
+              "ProcessedBySentinel": "True",
+              "Analytic Rule Name": "Connection to known malicious IP",
+              "Analytic Rule Ids": "[\"5a5a5a5a-1111-2222-3333-000000000107\"]"
+            },
+            "friendlyName": "Connection to known malicious IP"
+          }
+        }
+      ],
       "relatedEntities": [
         {
           "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/x/Entities/Ip-1",

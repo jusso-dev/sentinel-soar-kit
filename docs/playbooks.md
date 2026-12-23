@@ -1,6 +1,6 @@
 # Playbooks in JSON
 
-A playbook says what should happen when a certain kind of incident arrives in Sentinel. Each one is a short JSON file in [`playbooks/`](../playbooks). You don't need to write code, and you don't deploy anything: merge the change on GitHub and it's live in about a minute.
+A playbook says what should happen when a certain kind of alert arrives in Sentinel. Each one is a short JSON file in [`playbooks/`](../playbooks). You don't need to write code, and you don't deploy anything: merge the change on GitHub and it's live in about a minute.
 
 ```json
 {
@@ -10,7 +10,7 @@ A playbook says what should happen when a certain kind of incident arrives in Se
   "description": "Microsoft found the user's password in a leak. Signs them out and asks to force a new password.",
   "owner": "SOC team",
   "trigger": {
-    "titleContains": ["leaked credential"],
+    "alertNameContains": ["leaked credential"],
     "mustHave": ["account"]
   },
   "steps": [
@@ -20,7 +20,7 @@ A playbook says what should happen when a certain kind of incident arrives in Se
 }
 ```
 
-In words: when an incident has "leaked credential" in its title and an account on it, sign the user out straight away, and ask in Teams before forcing a new password.
+In words: when an incident has an alert with "leaked credential" in its name, and an account on it, sign the user out straight away, and ask in Teams before forcing a new password.
 
 ## Turn on a playbook that already exists
 
@@ -74,7 +74,7 @@ To give one client its own version, put a file with the same name in `clients/<c
 | `suspicious-script` | Suspicious PowerShell or scripts. Goes further only when Defender sees the device as risky | `run-av-scan`, `collect-package` | `restrict-app-execution` |
 | `token-theft` | A stolen session, often from a fake sign-in page | `revoke-sessions`, `confirm-compromised`, `add-incident-task`, `notify-teams` | `disable-user`, `delete-inbox-rule` |
 
-The incidents titled phishing, malware, risky sign-in, inbox rule and app consent are already handled by the playbooks built into the kit ([architecture.md section 13](architecture.md#13-playbook-catalogue)). Yours run as well as those. If both do the same thing to the same user or device, it happens once.
+Phishing, malware, risky sign-in, inbox rule and app consent alerts are already handled by the playbooks built into the kit ([architecture.md section 13](architecture.md#13-playbook-catalogue)). Yours run as well as those. If both do the same thing to the same user or device, it happens once.
 
 ## What goes in the file
 
@@ -84,13 +84,21 @@ Fill in one or more. Every line you fill in must match. Within a line, any one v
 
 | Setting | Matches when |
 |---|---|
-| `titleContains` | The title has one of these phrases. Capitals don't matter |
+| `alertNameContains` | An alert's name, or the name of the analytics rule that raised it, has one of these phrases. Capitals don't matter |
 | `severity` | `Informational`, `Low`, `Medium` or `High` |
 | `products` | One of these Microsoft products raised it. Old and new product names both work |
 | `tactics` | It has one of these MITRE ATT&CK tactics, for example `CredentialAccess` |
 | `mustHave` | It has **all** of these on it: `account`, `device`, `ip`, `domain`, `url`, `file`, `email`, `app` |
 | `tagged`, `notTagged` | It has one of these tags, or none of them |
 | `everyIncident` | `true` runs on everything. Use it instead of the others |
+
+**Use the alert's name, not the incident's title.** The Defender portal makes up titles, such as "Multi-stage incident involving Initial access", and changes them as an incident grows. To find an alert's name, open the incident and look at its **Alerts** tab.
+
+`alertNameContains`, `products` and `tactics` must all match on the same alert. An incident can hold alerts that have nothing to do with each other.
+
+**When an incident has other alerts too**, the playbook acts only on the accounts, devices, files and emails that are on the alerts it matched. If the kit can't tell which those are, it asks before every action. It never closes an incident it only looked at part of.
+
+**When an alert is added later**, the playbook runs again for that alert if it matches. It doesn't repeat anything it has already done, or ask again while an earlier card is open.
 
 ### steps: what to do
 
@@ -191,7 +199,7 @@ A test is an example incident and what should happen. They run on every change, 
 "tests": [
   {
     "name": "Acts on a risky user",
-    "incident": { "title": "Password Spray", "severity": "High", "accounts": ["alice@contoso.com"] },
+    "incident": { "alertName": "Password Spray", "severity": "High", "accounts": ["alice@contoso.com"] },
     "given": { "user.riskLevel": "high" },
     "expect": { "automatic": ["revoke-sessions"], "approval": ["force-password-change"] }
   }
@@ -242,7 +250,8 @@ The JSON chooses actions. It can't switch off the kit's own rules, which are in 
 
 | Fact | Kind | What it says |
 |---|---|---|
-| `incident.title` | text | The incident's title. |
+| `incident.title` | text | The incident's title, for messages. Defender renames incidents, so use incident.alertNames in conditions. |
+| `incident.alertNames` | list | Names of the alerts on the incident. |
 | `incident.severity` | level: Informational, Low, Medium, High | The incident's severity. |
 | `incident.products` | list | Microsoft products that raised the alerts. |
 | `incident.tags` | list | Tags on the incident when it arrived. |
@@ -250,8 +259,8 @@ The JSON chooses actions. It can't switch off the kit's own rules, which are in 
 | `incident.number` | number | The incident number shown in Sentinel. |
 | `incident.accountCount` | number | How many accounts are on the incident. |
 | `incident.deviceCount` | number | How many devices are on the incident. |
-| `incident.relatedCount` | number | Other recent incidents that share a user, device, indicator or title. |
-| `incident.repeatCount` | number | Other recent incidents with the same title. |
+| `incident.relatedCount` | number | Other recent incidents that share a user, device, indicator or the same alerts. |
+| `incident.repeatCount` | number | Other recent incidents with the same alerts. |
 | `incident.threatIntelMatch` | yes or no | Any indicator or email sender on the incident is in the client's threat intelligence. |
 | `incident.involvesProtectedIdentity` | yes or no | Any account on the incident is protected (break-glass, admin or in the protected group). |
 | `incident.usersWhoClickedCount` | number | How many people reached a link in the emails on this incident. |
@@ -299,9 +308,10 @@ dotnet run --project tools/soar -- new my-playbook --from ransomware
 | What you see | What to do |
 |---|---|
 | The pull request check fails | Open the check. Each line says which step is wrong and what to change |
-| The playbook didn't run | Is it in the client's `playbooks` list, and does the title really contain those words? Try the incident's title in a test |
+| The playbook didn't run | Is it in the client's `playbooks` list, and does an alert's name really contain those words? Look at the incident's **Alerts** tab, not its title. Try the name in a test |
 | The incident comment says a step was skipped because something "isn't known" | A lookup failed, or the client doesn't have the licence. Set `"ifUnknown": "ask"` if a person should decide |
 | The comment says it "has run more than 25 times this hour" | The trigger matches more than you meant. Narrow it, or raise `maxRunsPerHour` |
 | Publishing stops with "need a Graph or Defender role" | A client admin has to grant it: [gitops.md](gitops.md#permissions) |
 | Publishing stops with "no action called" | The playbook uses something newer than this client's release. Update the client first |
+| Everything needs approval, because entities "couldn't be checked" | The incident has other alerts, and the kit couldn't look up whose this one is. [More](runbook.md#incidents-that-grow-or-merge) |
 | No comment from a playbook at all | If its conditions were checked and none applied, it says nothing on purpose |

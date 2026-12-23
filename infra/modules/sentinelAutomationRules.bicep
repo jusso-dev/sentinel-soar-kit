@@ -8,14 +8,21 @@
 //   20  Medium: tag sev-medium (7.3). Business-hours logic for the card is in code.
 //   50  Compromised user        respond-user           (riskySignIn)
 //   51  Compromised device      respond-device         (deviceMalware; MDE, Medium or above)
-//   52  Phishing                respond-email          (phishing; MDO)
+//   52  Phishing                respond-email          (phishing; MDO, phishing and malware alerts)
 //   53  Known-bad indicator     respond-ioc            (always on; no quick-win key gates it in code)
-//   54  Inbox rule              respond-inbox-rule     (inboxRules; MDO or MDCA)
-//   55  OAuth consent           respond-oauth-consent  (riskyOAuthConsent; label or MDCA app governance)
+//   54  Inbox rule              respond-inbox-rule     (inboxRules; MDO or MDCA, inbox rule and forwarding alerts)
+//   55  OAuth consent           respond-oauth-consent  (riskyOAuthConsent; the kit's rule, or MDCA app governance)
 //   90  JSON playbooks          respond-playbooks      (always on; the responder matches each playbook's own trigger)
-// respond-undo has no rule: an analyst runs it by hand from an incident (Actions > Run playbook).
+// respond-undo has no rule: an analyst runs it by hand from an incident (Run playbook).
 // Update trigger (separate queue, runs after all create rules):
 //   10  Severity raised to High: assign on-call, tag sev-high. Excludes soar-* tagged incidents (9.4).
+//   50 to 90  The respond rules again, when an alert is added. Defender adds alerts to incidents that already exist,
+//       and moves them across when it merges two, so running only on new incidents would miss them (5.7).
+//       notify isn't repeated: one card per incident.
+//
+// No condition here is on IncidentTitle. The Defender portal names incidents itself and renames them. The name of an
+// alert doesn't change, but the condition for it (IncidentAlertTitle) is only in preview API versions, so rules match
+// on product and the responder checks the names (Soar.Core AlertRouting).
 //
 // A switched-off quick win deploys its rule disabled rather than removing it, so the kill switch (9.3 level 2)
 // and re-enabling are one property. 7.1's "known benign" close (DESIGN 5.1 order 1) is not an automation rule:
@@ -28,7 +35,8 @@
 //     are listed, because which one the automation rule engine compares against isn't documented.
 //     The API rejects Equals on AlertProductNames ("Operator 'Equals' cannot be used"; found in the dev tenant,
 //     18-11-2026), so these use Contains.
-//   - Title matching case sensitivity. Both capitalisations are listed where it matters.
+//   - PropertyArrayChanged with Alerts/Added: that it fires when Defender merges incidents as well as when it adds
+//     one alert, and that the payload's alerts list is the full, new one.
 //   - IncidentLabel NotStartsWith semantics on the update rule (any label vs the whole collection).
 //   - The playbooks must exist before these rules deploy (Sentinel validates them): the pipeline deploys infra
 //     with deployAutomationRules=false, zip deploys the workflows, then deploys again with it true.
@@ -91,14 +99,6 @@ func anyOf(conditions array) object => {
   }
 }
 
-func allOf(conditions array) object => {
-  conditionType: 'Boolean'
-  conditionProperties: {
-    operator: 'And'
-    innerConditions: conditions
-  }
-}
-
 func playbook(logicAppId string, tenantId string, workflow string) object => {
   order: 1
   actionType: 'RunPlaybook'
@@ -130,7 +130,7 @@ var ownerAction = empty(onCallOwnerObjectId) ? [] : [
 ]
 
 // Rule definitions. name is a stable seed for the rule's GUID.
-var createRules = [
+var triageRules = [
   {
     name: 'label-breakglass'
     displayName: 'Label: break-glass sign-in'
@@ -188,6 +188,9 @@ var createRules = [
     conditions: [ prop('IncidentSeverity', 'Equals', [ 'Medium' ]) ]
     actions: [ label(1, 'sev-medium') ]
   }
+]
+
+var respondRules = [
   {
     name: 'respond-user'
     displayName: 'Respond: compromised user'
@@ -219,18 +222,6 @@ var createRules = [
     enabled: qw(quickWins, 'phishing')
     conditions: [
       prop('AlertProductNames', 'Contains', products.mdo)
-      prop('IncidentTitle', 'Contains', [
-        'phish'
-        'Phish'
-        'malware'
-        'Malware'
-        'reported by user'
-        'malicious URL'
-        'Malicious URL'
-        'removed after delivery'
-        'campaign'
-        'Campaign'
-      ])
     ]
     actions: [ playbook(logicAppId, tenant().tenantId, 'respond-email') ]
   }
@@ -257,14 +248,6 @@ var createRules = [
     enabled: qw(quickWins, 'inboxRules')
     conditions: [
       prop('AlertProductNames', 'Contains', concat(products.mdo, products.mdca))
-      prop('IncidentTitle', 'Contains', [
-        'inbox rule'
-        'Inbox rule'
-        'inbox manipulation'
-        'Inbox manipulation'
-        'forwarding'
-        'Forwarding'
-      ])
     ]
     actions: [ playbook(logicAppId, tenant().tenantId, 'respond-inbox-rule') ]
   }
@@ -276,17 +259,14 @@ var createRules = [
     conditions: [
       anyOf([
         prop('IncidentLabel', 'Equals', [ 'soar-oauth-consent' ])
-        prop('AlertProductNames', 'Contains', products.appGovernance)
-        allOf([
-          prop('AlertProductNames', 'Contains', products.mdca)
-          prop('IncidentTitle', 'Contains', [ 'consent', 'Consent', 'OAuth', 'app governance', 'App governance' ])
-        ])
+        prop('IncidentRelatedAnalyticRuleIds', 'Contains', [ oauthConsentRuleId ])
+        prop('AlertProductNames', 'Contains', concat(products.appGovernance, products.mdca))
       ])
     ]
     actions: [ playbook(logicAppId, tenant().tenantId, 'respond-oauth-consent') ]
   }
   {
-    // Every new incident, always on. Which JSON playbooks run is decided by the client's list in Git, which changes
+    // Every incident, always on. Which JSON playbooks run is decided by the client's list in Git, which changes
     // without a deployment, so this rule can't depend on it. With none switched on the responder accepts and stops.
     // Last, so tags added by the rules above are there for "tagged" and "notTagged".
     name: 'respond-playbooks'
@@ -297,6 +277,8 @@ var createRules = [
     actions: [ playbook(logicAppId, tenant().tenantId, 'respond-playbooks') ]
   }
 ]
+
+var createRules = concat(triageRules, respondRules)
 
 resource created 'Microsoft.SecurityInsights/automationRules@2025-09-01' = [for r in createRules: {
   scope: workspace
@@ -314,8 +296,35 @@ resource created 'Microsoft.SecurityInsights/automationRules@2025-09-01' = [for 
   }
 }]
 
-// 9.4: rules on the update trigger never fire on incidents the kit has tagged, so the kit's own write-back
-// can't loop. Any update-trigger rule added later must include this condition.
+// 5.7: the same respond rules when an alert joins an incident. The responder remembers which alerts each playbook has
+// had, so it runs only for new ones. No soar-* tag condition here, because an incident the kit has already handled is
+// exactly the one to look at again. It can't loop: the kit adds comments, tags and tasks to incidents, never alerts.
+resource alertAdded 'Microsoft.SecurityInsights/automationRules@2025-09-01' = [for r in respondRules: {
+  scope: workspace
+  name: guid(workspace.id, 'soar-automation', 'alert-added', r.name)
+  properties: {
+    displayName: '${displayPrefix}: ${r.displayName} (alert added)'
+    order: r.order
+    triggeringLogic: {
+      isEnabled: r.enabled
+      triggersOn: 'Incidents'
+      triggersWhen: 'Updated'
+      conditions: concat([
+        {
+          conditionType: 'PropertyArrayChanged'
+          conditionProperties: {
+            arrayType: 'Alerts'
+            changeType: 'Added'
+          }
+        }
+      ], r.conditions)
+    }
+    actions: r.actions
+  }
+}]
+
+// 9.4: any other rule on the update trigger never fires on incidents the kit has tagged, so the kit's own write-back
+// can't loop. Any added later must include this condition, or a change the kit never makes, as above.
 var notSoarTagged = prop('IncidentLabel', 'NotStartsWith', [ 'soar-' ])
 
 resource raisedToHigh 'Microsoft.SecurityInsights/automationRules@2025-09-01' = {
@@ -346,3 +355,4 @@ resource raisedToHigh 'Microsoft.SecurityInsights/automationRules@2025-09-01' = 
 }
 
 output ruleIds array = [for (r, i) in createRules: created[i].id]
+output alertAddedRuleIds array = [for (r, i) in respondRules: alertAdded[i].id]

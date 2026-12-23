@@ -93,7 +93,7 @@ public sealed class NoiseReductionOptions
 {
     public List<KnownBenignRule> KnownBenign { get; set; } = [];
 
-    /// <summary>Same title and same entity within this window is treated as a duplicate.</summary>
+    /// <summary>The same alerts and a shared entity within this window is treated as a duplicate.</summary>
     public TimeSpan DuplicateWindow { get; set; } = TimeSpan.FromHours(24);
 
     /// <summary>A new rule only comments "would have closed" for this long after <see cref="KnownBenignRule.AddedOn"/>.</summary>
@@ -104,8 +104,33 @@ public sealed class KnownBenignRule
 {
     public string Name { get; set; } = "";
 
-    /// <summary>Glob over the incident title, for example <c>Nessus scan from *</c>.</summary>
+    /// <summary>
+    /// Glob over the alert's name or its analytics rule's name, for example <c>Nessus scan from *</c>. Every alert on
+    /// the incident must match one rule, so a real alert merged into a noisy incident keeps it open.
+    /// </summary>
+    public string AlertNamePattern { get; set; } = "";
+
+    /// <summary>The setting's old name. Still read, and compared with alert names too.</summary>
     public string TitlePattern { get; set; } = "";
+
+    public string Pattern => string.IsNullOrWhiteSpace(AlertNamePattern) ? TitlePattern : AlertNamePattern;
+
+    /// <summary>
+    /// Whether this rule explains everything on the incident. Never true when some alerts weren't listed. An incident
+    /// with no alerts at all was made by hand, and its title is the name its author gave it.
+    /// </summary>
+    public bool Explains(Model.IncidentContext incident)
+    {
+        ArgumentNullException.ThrowIfNull(incident);
+        if (string.IsNullOrWhiteSpace(Pattern) || !incident.AllAlertsListed)
+        {
+            return false;
+        }
+
+        return incident.Alerts.Count == 0
+            ? Guards.Glob.IsMatch(incident.Title, Pattern)
+            : incident.Alerts.All(a => Guards.Glob.IsMatch(a.Name, Pattern) || (a.RuleName is { } rule && Guards.Glob.IsMatch(rule, Pattern)));
+    }
 
     /// <summary>Named owner (DESIGN.md 7.10: every rule needs one).</summary>
     public string Owner { get; set; } = "";

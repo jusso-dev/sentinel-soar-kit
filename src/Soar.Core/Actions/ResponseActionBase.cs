@@ -73,13 +73,19 @@ public abstract class ResponseActionBase : IResponseAction
     protected virtual Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct) =>
         Task.FromResult(ActionResult.Skipped($"{Name} has no automated rollback."));
 
+    public string KeyFor(ActionRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return IdempotencyKey.Compute(request.IncidentArmId, Name, IdempotencyTarget(request));
+    }
+
     public async Task<ActionResult> ExecuteAsync(ActionRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         var started = Stopwatch.GetTimestamp();
         var options = Options;
         var mode = ModePolicy.Cap(options.Mode, request.ModeCap);
-        var key = IdempotencyKey.Compute(request.IncidentArmId, Name, IdempotencyTarget(request));
+        var key = KeyFor(request);
 
         string decision;
         ActionResult result;
