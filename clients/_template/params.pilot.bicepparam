@@ -36,6 +36,8 @@ param deployPrincipalObjectId = deployment.?deployPrincipalObjectId ?? ''
 param deployVaultWriterRoleId = deployment.?deployVaultWriterRoleId ?? ''
 param sentinelAutomationPrincipalObjectId = deployment.?sentinelAutomationPrincipalObjectId ?? ''
 param alertEmailAddresses = deployment.?alertEmailAddresses ?? []
+// Pilot and prod read the same Sentinel workspace, so only one of them may have the rules that run playbooks.
+param handlesIncidents = (deployment.?incidentsHandledBy ?? 'pilot') == 'pilot'
 
 // Set by the deploy job: --parameters gitSha=$GITHUB_SHA soarAppSettings=@settings.json
 param gitSha = 'unknown'

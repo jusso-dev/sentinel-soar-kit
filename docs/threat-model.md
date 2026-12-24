@@ -104,7 +104,7 @@ STRIDE: **S**poofing, **T**ampering, **R**epudiation, **I**nformation disclosure
 | TM-21 | T, I | A playbook's KQL sends data out or reads another tenant | Queries are read-only; operators that reach outside are refused in CI and again in the responder; incident values are bound as literals; rows and time range are capped | `LookupQuery` | Mitigated |
 | TM-22 | T | Text in a "SOAR change" issue runs commands or changes something else | Only people with access to the repository; the text reaches scripts only as an environment variable; `Set-SoarConfig.ps1` makes one of 8 known changes, checks the value and the schema, and refuses very broad ones; a person still approves the pull request | `change-request.yml`, `Read-ChangeRequest.ps1`, `Set-SoarConfig.ps1` | Mitigated |
 | TM-23 | E | An automatic deployment switches the kit back on while the kill switch is on | The kill switch leaves a marker and `deploy-client.yml` stops when it's there; the kill switch button can only make things stricter | `Set-KillSwitch.ps1`, `deploy-client.yml`, `kill-switch.yml` | Mitigated |
-| TM-24 | T | An automatic update puts a bad release into production | Waits a set number of days; production can follow a pilot and only takes a release that ran there; major versions need a person by default; environment reviewers still approve; `pause` stops it | `Get-UpdatePlan.ps1`, `release.json` | Mitigated |
+| TM-24 | T | An automatic update puts a bad release into production | Waits a set number of days; production can follow a pilot and only takes a release that ran there; the pilot can't take over production's incidents; major versions need a person by default; environment reviewers still approve; `pause` stops it | `Get-UpdatePlan.ps1`, `release.json` | Mitigated |
 | TM-18 | T | A placeholder value ships to production (all-zero group ID, `REPLACE` channel, contoso break-glass UPN) and the kit runs with a broken guard or posts nowhere | `Test-ClientConfig.ps1` refuses any client config still holding a template value, in CI and in the deploy job; the guards also fail closed on an unset group | `Test-ClientConfig.ps1`, `ProtectedIdentityGuard` | Mitigated |
 
 ## 5. Attack paths
@@ -145,7 +145,7 @@ One list of every control, grouped so a reviewer can check each layer in turn.
 - Managed identities for everything that runs; no client secrets, certificates or passwords anywhere in code, config or pipelines.
 - Separate runtime (`id-soar-responder`), trigger (Logic App) and deploy (`gh-deploy-<client>`) identities, each with the least it needs.
 - App roles per enabled quick win, granted by a client admin through PIM, never by the pipeline. Drift fails the deployment.
-- Humans: PIM for client admins and Lighthouse eligible roles for MSP engineers. No standing access.
+- Humans: PIM for client admins and Lighthouse eligible roles for MSP engineers. No standing access, apart from Reader and one limited role: the MSP deploy group can always assign two Sentinel roles to managed identities in the SOAR resource group, because Lighthouse doesn't allow that one to be eligible.
 
 **Network**
 - Responder, storage, Key Vault and telemetry have public access off and private endpoints.
@@ -189,12 +189,13 @@ Items from [architecture.md section 9](architecture.md#9-residual-risks-and-open
 | R3 | Logic App storage keeps shared key | TM-08 | Workflow Service Plan requirement | Private endpoints and public access off already apply; rotate keys after staff changes |
 | R4 | Managed identities can't be targeted by Conditional Access or ID Protection | TM-07 | Microsoft platform limit | Quarterly access review of `id-soar-responder` (Workload ID Premium + P2) |
 | R5 | `svc-soar-teams` is a licensed user with a password | TM-04 | The Teams connector needs a user | Conditional Access for it: block outside the runner's egress IP, require compliant device or phishing-resistant MFA for interactive sign-in |
-| R6 | No CODEOWNERS or branch protection in the repo | TM-10, TM-19 | Not set up yet. **Matters more once GitOps is on, because merging is what goes live** | Before setting `GITOPS_ENABLED`: add CODEOWNERS for `playbooks/`, `clients/`, `infra/`, `scripts/SoarPermissionMap.psd1` and `.github/`; protect `main` with required reviews and status checks |
+| R6 | No CODEOWNERS or branch protection in the repo, and no required reviewers on environments | TM-10, TM-19 | Not set up yet, and in a private repository they need a paid GitHub plan: Pro or Team for branch protection, **Enterprise for required reviewers** ([gitops.md](gitops.md#what-it-needs-from-github)). **Matters more once GitOps is on, because merging is what goes live** | Before setting `GITOPS_ENABLED`: get a plan that has them; protect `main` with required reviews and status checks; add CODEOWNERS for `playbooks/`, `clients/`, `infra/`, `scripts/SoarPermissionMap.psd1` and `.github/` |
 | R7 | No signed build provenance | TM-16 | Not set up yet | GitHub artifact attestations on release assets; verify them in `deploy-client.yml` |
-| R8 | No secret or dependency scanning in CI | TM-08, TM-16 | DESIGN 13.2 lists it; not built | Enable GitHub secret scanning and push protection; `dotnet list package --vulnerable` in CI |
+| R8 | No secret scanning in CI | TM-08, TM-16 | DESIGN 13.2 lists it; not built. Packages are covered: the build fails on a NuGet package with a known vulnerability, and Dependabot updates them | Enable GitHub secret scanning and push protection, if the plan has them |
 | R9 | `MailboxSettings.ReadWrite` is tenant-wide | TM-07 | No narrower Graph role | Exchange RBAC for Applications to scope it to user mailboxes (to verify) |
 | R10 | Not yet proven against a tenant with Defender licences | All | The dev tenant has none | DESIGN 19 lists what's left |
 | R11 | Someone who is only *eligible to join* a group that holds an admin role (PIM for Groups) isn't recognised as an admin until they activate it | TM-06 | Reading those eligibilities needs another Graph permission (`PrivilegedEligibilitySchedule.Read.AzureADGroup`), which nothing else in the kit needs | Put those people in `SOAR-Protected-Identities`, or match their UPNs with `protectedIdentities.upnPatterns` |
+| R12 | Someone with Contributor on the SOAR resource group could change Easy Auth, a network rule or a role assignment, or read a secret, without an alert from the kit | TM-07, TM-11 | Every deployment makes the same changes, so a simple alert would fire each time (DESIGN V13). Removing a lock does raise one | Defender for Key Vault and Defender for Resource Manager (`enableDefenderSubscriptionPlans`); a rule on `AzureActivity` in the client's Sentinel that leaves out the deploy identity |
 
 ## 9. Keeping this model current
 

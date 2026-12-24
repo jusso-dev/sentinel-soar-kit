@@ -7,6 +7,7 @@ using Soar.Core.Approvals;
 using Soar.Core.Cards;
 using Soar.Core.Decisions;
 using Soar.Core.Enrichment;
+using Soar.Core.Guards;
 using Soar.Core.Model;
 using Soar.Core.State;
 using Soar.Core.Workflow;
@@ -274,6 +275,57 @@ public class SafetyRegressionTests
         Assert.NotEmpty(plan.Plan.Steps);
         Assert.All(plan.Plan.Steps, s => Assert.Equal(ActionMode.RequiresApproval, s.Mode));
     }
+
+    // ----- A pilot group -----
+
+    private const string PilotGroup = "0c0c0c0c-1111-2222-3333-444444444444";
+
+    /// <summary>The setting was in the schema and the go-live steps, and nothing read it.</summary>
+    [Fact]
+    public async Task With_a_pilot_group_only_its_members_are_acted_on()
+    {
+        _kit.Config.Pilot.UserGroupId = PilotGroup;
+        _kit.Directory.AddToGroup(PilotGroup, Kit.BobId);
+        var incident = Fixtures.Incident("identity-high") with { Accounts = [new AccountEntity(Kit.AliceUpn, Kit.AliceId), new AccountEntity(Kit.BobUpn, Kit.BobId)] };
+        var ops = new Ops(_kit, Yes);
+        var outcomes = await IncidentWorkflow.RunAsync(Input(PlaybookTypes.RespondUser, incident), "inst", ops);
+
+        Assert.All(outcomes.Where(o => o.Step.TargetId == Kit.AliceId), o => Assert.Equal(ActionStatus.DryRun, o.Result.Status));
+        Assert.All(outcomes.Where(o => o.Step.TargetId == Kit.BobId), o => Assert.Equal(ActionStatus.Succeeded, o.Result.Status));
+        Assert.DoesNotContain(_kit.Identity.Calls, c => c.Contains(Kit.AliceId, StringComparison.Ordinal));
+        Assert.All(ops.Asked.SelectMany(a => a.Steps), s => Assert.Equal(Kit.BobId, s.TargetId));
+        Assert.Contains("Outside the pilot group", Assert.Single(_kit.Incidents.Comments).Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(ActionNames.IsolateDevice, TargetKind.Device, Kit.Workstation, null, false)]
+    [InlineData(ActionNames.IsolateDevice, TargetKind.Device, Kit.TaggedServer, null, true)]
+    [InlineData(ActionNames.SoftDeleteEmail, TargetKind.Email, "73ca4154-58d8-43d0-a890-08dc18c52e6d", "bob@contoso.com", true)]
+    [InlineData(ActionNames.SoftDeleteEmail, TargetKind.Email, "73ca4154-58d8-43d0-a890-08dc18c52e6d", "bob@contoso.com,alice@contoso.com", false)]
+    [InlineData(ActionNames.BlockIndicator, TargetKind.Indicator, "evil.example", null, false)]
+    [InlineData(ActionNames.CloseIncident, TargetKind.Incident, Kit.IncidentArmId, null, false)]
+    [InlineData(ActionNames.TagIncident, TargetKind.Incident, Kit.IncidentArmId, null, true)]
+    public async Task What_counts_as_in_the_pilot(string action, TargetKind kind, string target, string? recipients, bool covered)
+    {
+        _kit.Config.Pilot.UserGroupId = PilotGroup;
+        _kit.Config.Pilot.DeviceTag = "soar-no-isolate";
+        _kit.Directory.AddToGroup(PilotGroup, Kit.BobId);
+        var step = new PlannedStep(action, kind, target, ActionMode.Auto, "why", recipients is null ? null : new Dictionary<string, string> { [SoftDeleteEmailAction.RecipientsParameter] = recipients });
+        Assert.Equal(covered ? null : SoarMode.DryRun, Assert.Single((await Pilot().ApplyAsync(new ResponsePlan("p", [step], []), default)).Steps).ModeCap);
+    }
+
+    [Fact]
+    public async Task Not_being_able_to_check_means_not_in_the_pilot()
+    {
+        _kit.Config.Pilot.UserGroupId = PilotGroup;
+        _kit.Directory.AddToGroup(PilotGroup, Kit.BobId).ThrowOnLookup = new HttpRequestException("503");
+        var plan = new ResponsePlan("p", [new PlannedStep(ActionNames.RevokeSessions, TargetKind.User, Kit.BobId, ActionMode.Auto, "why", ModeCap: SoarMode.Off)], []);
+        // And it never loosens a playbook that's stricter already.
+        Assert.Equal(SoarMode.Off, Assert.Single((await Pilot().ApplyAsync(plan, default)).Steps).ModeCap);
+        Assert.Equal(SoarMode.DryRun, Assert.Single((await Pilot().ApplyAsync(plan with { Steps = [plan.Steps[0] with { ModeCap = null }] }, default)).Steps).ModeCap);
+    }
+
+    private PilotScope Pilot() => new(_kit.Directory, _kit.Defender, _kit.Options, Microsoft.Extensions.Logging.Abstractions.NullLogger<PilotScope>.Instance);
 
     // ----- "Nothing found" means "looked" -----
 

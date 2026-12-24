@@ -171,12 +171,6 @@
         },
         "defaultTimeout": {
           "$ref": "#/$defs/duration"
-        },
-        "teamId": {
-          "$ref": "#/$defs/guid"
-        },
-        "channelId": {
-          "type": "string"
         }
       }
     },
@@ -491,12 +485,17 @@
     "pilot": {
       "type": "object",
       "additionalProperties": false,
+      "description": "Limits actions to a pilot group while a client tries the kit out (DESIGN.md 13.1). Everyone and everything else stays in DryRun, whatever the mode. Remove the whole block to act on everyone.",
+      "minProperties": 1,
       "properties": {
         "userGroupId": {
-          "$ref": "#/$defs/guid"
+          "$ref": "#/$defs/guid",
+          "description": "Entra group of the people in the pilot. Without it, nobody is, so no user action runs."
         },
         "deviceTag": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "description": "Defender tag of the devices in the pilot. Without it, no device is, so no device action runs."
         }
       }
     },
@@ -597,6 +596,14 @@
         "sentinelAutomationPrincipalObjectId": {
           "$ref": "#/$defs/guidOrEmpty",
           "description": "Object ID of the Azure Security Insights service principal in the client tenant. Empty: a client admin grants it in the portal."
+        },
+        "incidentsHandledBy": {
+          "enum": [
+            "dev",
+            "pilot",
+            "prod"
+          ],
+          "description": "Which environment Sentinel sends incidents to. Pilot and prod read the same workspace, so if both ran playbooks every incident would be handled twice. Required once both are deployed. The other one is deployed and smoke-tested, but gets no incidents."
         },
         "alertEmailAddresses": {
           "type": "array",

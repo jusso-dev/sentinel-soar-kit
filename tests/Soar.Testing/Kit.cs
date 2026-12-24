@@ -150,7 +150,8 @@ public sealed class Kit
         JsonPlaybooks = new JsonPlaybookService(Playbooks, Enrichment, new PlaybookLookupRunner(Hunting, SentinelLogs, NullLogger<PlaybookLookupRunner>.Instance),
             Planner, History, Options, Time, NullLogger<JsonPlaybookService>.Instance);
         Workflow = new WorkflowServices(Decisions, Actions, Enrichment, Incidents, ApprovalRequester, Options, Audit, Time, Services.Build,
-            JsonPlaybooks, new UndoPlanner(History, Actions, Ledger), new AlertEntityScope(SentinelLogs, NullLogger<AlertEntityScope>.Instance), Idempotency, Ledger,
+            JsonPlaybooks, new UndoPlanner(History, Actions, Ledger), new AlertEntityScope(SentinelLogs, NullLogger<AlertEntityScope>.Instance),
+            new PilotScope(Directory, Defender, Options, NullLogger<PilotScope>.Instance), Idempotency, Ledger,
             NullLogger<WorkflowServices>.Instance);
         Reports = new WeeklyReportService(SentinelLogs, Notifications, Options, Time, NullLogger<WeeklyReportService>.Instance);
     }

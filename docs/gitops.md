@@ -51,22 +51,37 @@ Every night, `auto-update.yml` opens a pull request for each environment that's 
 | `automatic` | `false` stops the pull requests. You can still change the version by hand |
 | `allow` | The biggest step: `patch` (fixes), `minor` (new features) or `major` (anything) |
 | `waitDays` | How long a release must have been out |
-| `merge` | `review`: a person merges. `automatic`: it merges once the required checks pass. Either way, the environment's reviewers still approve the deployment |
+| `merge` | `review`: a person merges. `automatic`: it merges once the required checks pass. Either way, if the environment has required reviewers, they still approve the deployment |
 | `pause` | Any text stops updates for this client, for example `"change freeze until 10 January"` |
 | `follows`, `soakDays` | Only take a release that has run in that environment for this many days |
 
 **To go back**, set the version to the earlier release (`scripts/Set-ClientRelease.ps1` does it) and merge. Also set `pause`, or the update comes back the next night.
 
-The kit's own dependencies are kept up to date by Dependabot. They reach clients in the next release, which you still make by pushing a `vX.Y.Z` tag.
+The kit's own dependencies are kept up to date by Dependabot: GitHub Actions, and NuGet packages apart from major versions. They reach clients in the next release, which you still make by pushing a `vX.Y.Z` tag.
 
 ## Safety
 
-- **Nobody can push past review.** Everything comes from `main`. Protect it: require a pull request, one approval, and the `ci` checks.
-- **Deployments keep their own gate.** Give `<client>-<environment>` required reviewers.
+- **Nobody can push past review**, once you protect `main`: require a pull request, one approval, and the `ci` checks.
+- **Deployments keep their own gate**, once you give `<client>-<environment>` required reviewers.
+- **Both depend on your GitHub plan** ([what it needs from GitHub](#what-it-needs-from-github)). Without them, anyone who can push to `main` can change what happens in a client's tenant.
 - **The kill switch wins.** While it's on, deployments to that environment stop with a message, so an automatic update can't switch things back on during an incident. See [runbook.md](runbook.md#kill-switch).
 - **Playbooks are checked by the release that runs them.** Each release carries the `soar` tool. A playbook that needs something newer stops before it's published.
 - **A bad file can't stop the good ones.** The responder keeps the last good playbooks if storage is down or a new file can't be read, refuses a file made for another tenant, and leaves out only the playbook that's broken. An alert says so.
 - **Every change can be traced.** The incident comment names the Git commit its playbook came from.
+
+## What it needs from GitHub
+
+This repository should be private, and GitHub limits what a private one gets ([environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments), checked 24 December 2026):
+
+| The kit relies on | For | In a private repository |
+|---|---|---|
+| Branch protection or rulesets on `main` | Review before a change goes live | GitHub Pro, Team or Enterprise |
+| Environment variables, and deployment branch rules | Each client's IDs, and deploying from `main` only | GitHub Pro, Team or Enterprise |
+| **Required reviewers on an environment** | The second gate, before each deployment | **GitHub Enterprise only** |
+
+On Free, `deploy-client.yml` stops, because it can't read `RESOURCE_GROUP` from the environment. Don't work around that with repository variables: every client would share them.
+
+On Pro or Team, protect `main` before you turn GitOps on. Merging is then the **only** gate: a deployment starts straight after it, so review `release.json` and `soar.config.json` changes as if they were the deployment. Leave `updates.merge` on `review`.
 
 ## Set it up
 
@@ -82,7 +97,7 @@ Nothing here runs until you do this. Until then the new workflows skip themselve
 ### Once for each client
 
 1. Deploy a release that supports JSON playbooks, by hand, the usual way ([deployment.md](deployment.md)).
-2. Copy `clients/_template/release.json` into the client's folder and fill in the version each environment runs now, and today's date as `since`.
+2. Copy `clients/_template/release.json` into the client's folder and fill in the version each environment runs now, and today's date as `since`. With both pilot and prod, also set `deployment.incidentsHandledBy` ([deployment.md](deployment.md#pilot-and-prod-side-by-side)).
 3. Create the extra GitHub environments. Each needs the same four variables as the main one (`AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID`, `RESOURCE_GROUP`) and a deployment branch rule of `main` only:
 
    | Environment | For | Reviewers |

@@ -21,6 +21,9 @@ param sentinelWorkspaceResourceId string
 @description('Email receivers for the action group. Empty means alerts fire with no receiver (wire up later in the portal or here).')
 param alertEmailAddresses array = []
 
+@description('False for an environment Sentinel sends nothing to: no invocations is then what it should have.')
+param handlesIncidents bool = true
+
 @description('Exceptions in one hour that count as "above a threshold".')
 param exceptionThreshold int = 5
 
@@ -116,7 +119,7 @@ resource zeroInvocations 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = {
     displayName: 'SOAR responder: no invocations in 24h while incidents exist'
     description: 'Incidents were created but the responder received none (DESIGN.md 15). Check automation rules, Logic App runs, the Sentinel connection and the Function app.'
     severity: 1
-    enabled: true
+    enabled: handlesIncidents
     scopes: [ sentinelWorkspaceResourceId ]
     evaluationFrequency: 'PT1H'
     windowSize: 'P1D'
@@ -178,6 +181,27 @@ union isfuzzy=true (datatable(TimeGenerated: datetime, AppName: string, Message:
       ]
     }
     actions: { actionGroups: [ actionGroup.id ] }
+  }
+}
+
+// The pipeline never removes a lock, so this is always a person (DESIGN.md 10.8). Unlike role, network and Easy Auth
+// changes, which every deployment also makes, it can't cry wolf.
+resource lockRemoved 'Microsoft.Insights/activityLogAlerts@2020-10-01' = {
+  name: 'alert-${namePrefix}-lock-removed'
+  location: 'global'
+  tags: tags
+  properties: {
+    description: 'Someone removed a resource lock in the SOAR resource group (DESIGN.md 10.8). Find out who and why, and put it back.'
+    enabled: true
+    scopes: [ resourceGroup().id ]
+    condition: {
+      allOf: [
+        { field: 'category', equals: 'Administrative' }
+        { field: 'operationName', equals: 'Microsoft.Authorization/locks/delete' }
+        { field: 'status', equals: 'Succeeded' }
+      ]
+    }
+    actions: { actionGroups: [ { actionGroupId: actionGroup.id } ] }
   }
 }
 

@@ -292,7 +292,7 @@ with diagram("07-deployment", "Deployment path"):
 
     with Cluster("Client tenant", graph_attr=TENANT):
         with Cluster("vnet-soar-<client>", graph_attr=VNET):
-            runner = VMLinux("runner\n[soar-deploy, <client>]")
+            runner = VMLinux("runner\n[soar-deploy,\n<client>, <env>]")
         sp = AppRegistrations("gh-deploy-<client>")
         arm = Policy("1 Bicep pass 1\nno automation rules")
         func = FunctionApps("2 Flex publish\nprivate SCM")

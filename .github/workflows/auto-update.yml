@@ -2,7 +2,7 @@ name: auto-update
 
 # Opens a pull request for each client environment that's ready for a newer release of the kit (docs/gitops.md).
 # The rules are in clients/<client>/release.json; scripts/Get-UpdatePlan.ps1 applies them. Merging the pull request is
-# what deploys it, through gitops.yml, and the GitHub environment's reviewers still approve the deployment.
+# what deploys it, through gitops.yml, and the GitHub environment's reviewers, if it has them, still approve it.
 #
 # Needs Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
 # Off until the repository variable GITOPS_ENABLED is 'true'.

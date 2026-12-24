@@ -23,6 +23,7 @@ public sealed class SoarOptions
     public ProtectedDeviceOptions ProtectedDevices { get; set; } = new();
     public AllowlistOptions Allowlist { get; set; } = new();
     public ApprovalOptions Approvals { get; set; } = new();
+    public PilotOptions Pilot { get; set; } = new();
     public FanOutOptions FanOut { get; set; } = new();
     public IndicatorOptions Indicators { get; set; } = new();
     public CallerOptions Callers { get; set; } = new();
@@ -41,6 +42,19 @@ public sealed class SoarOptions
         !Actions.TryGetValue(ActionNames.ToConfigKey(actionName), out var sw) || sw.Enabled;
 
     public bool IsQuickWinEnabled(string key) => !QuickWins.TryGetValue(key, out var enabled) || enabled;
+}
+
+/// <summary>Who actions are limited to while a client is trying the kit out (DESIGN.md 13.1). Empty: everyone.</summary>
+public sealed class PilotOptions
+{
+    /// <summary>Entra group of the people in the pilot.</summary>
+    public string UserGroupId { get; set; } = "";
+
+    /// <summary>Defender tag of the devices in the pilot.</summary>
+    public string DeviceTag { get; set; } = "";
+
+    /// <summary>Either one limits everything: with only a group, no device is in the pilot.</summary>
+    public bool IsOn => !string.IsNullOrWhiteSpace(UserGroupId) || !string.IsNullOrWhiteSpace(DeviceTag);
 }
 
 /// <summary>Licence flags (DESIGN.md 12). Defaults assume full E5 so nothing is silently skipped.</summary>

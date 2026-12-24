@@ -225,6 +225,46 @@ jobs:
           EOF
           bash "$RUNNER_TEMP/kill-switch.sh" start
 
+      # Pilot and prod of one client share its Sentinel workspace, and must share nothing else. In one resource group,
+      # each one's policies would block the other's storage, and their private DNS records would overwrite each other.
+      # Test-ClientConfig.ps1 checks who handles incidents from release.json; this checks what's really deployed, for a
+      # client that's deployed by hand.
+      - name: Check for another environment of this client
+        run: |
+          set -euo pipefail
+          other=$(az resource list --resource-group "$RESOURCE_GROUP" --resource-type Microsoft.Web/sites \
+            --query "[?tags.\"soar-kit\" == 'true' && tags.\"soar-environment\" != '$DEPLOY_ENV'].tags.\"soar-environment\" | [0]" -o tsv)
+          if [ -n "$other" ]; then
+            echo "::error::$RESOURCE_GROUP already holds $CLIENT $other. Give $DEPLOY_ENV a resource group of its own (docs/deployment.md)."; exit 1
+          fi
+
+          # shellcheck disable=SC2016 # $env: is PowerShell, expanded by pwsh.
+          config='$d = (Get-Content "clients/$env:CLIENT/soar.config.json" -Raw | ConvertFrom-Json -AsHashtable).deployment;'
+          handled_by=$(pwsh -NoProfile -Command "$config \$d['incidentsHandledBy']")
+          if [ -n "$handled_by" ]; then echo "Incidents go to $handled_by."; exit 0; fi
+          workspace=$(pwsh -NoProfile -Command "$config \$d['sentinelWorkspaceResourceId']")
+          mine=$(az resource list --resource-group "$RESOURCE_GROUP" --resource-type Microsoft.Web/sites \
+            --query "[?contains(kind, 'workflowapp') && tags.\"soar-client\" == '$CLIENT'].id | [0]" -o tsv)
+          url="https://management.azure.com$workspace/providers/Microsoft.SecurityInsights/automationRules?api-version=2025-09-01"
+          while [ -n "$url" ]; do
+            az rest --method get --url "$url" -o json > "$RUNNER_TEMP/rules.json"
+            # The kit's rules run workflows on a site called la-soar-<client>...
+            theirs=$(MINE="$mine" python3 -I -c '
+          import json, os, sys
+          mine = os.environ["MINE"].lower()
+          for rule in json.load(open(sys.argv[1]))["value"]:
+              for action in rule["properties"].get("actions", []):
+                  site = ((action.get("actionConfiguration") or {}).get("logicAppResourceId") or "").split("/workflows/")[0]
+                  if "/sites/la-soar-" in site.lower() and site.lower() != mine:
+                      print(site); sys.exit()
+          ' "$RUNNER_TEMP/rules.json")
+            if [ -n "$theirs" ]; then
+              echo "::error::Sentinel sends this client's incidents to ${theirs##*/}. Deploying $CLIENT $DEPLOY_ENV would take them over. Say which environment handles incidents: deployment.incidentsHandledBy in clients/$CLIENT/soar.config.json (docs/deployment.md)."; exit 1
+            fi
+            url=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("nextLink") or "")' "$RUNNER_TEMP/rules.json")
+          done
+          echo "No other environment has this workspace's incidents."
+
       - name: Build app settings from soar.config.json
         shell: pwsh
         run: |
@@ -253,7 +293,6 @@ jobs:
           name="${name:0:64}"
 
           seed=true
-          # Pilot and prod can share a resource group, so match on the kit's client and environment tags.
           vault=$(az resource list --resource-group "$RESOURCE_GROUP" --resource-type Microsoft.KeyVault/vaults \
             --query "[?tags.\"soar-client\" == '$CLIENT' && tags.\"soar-environment\" == '$DEPLOY_ENV'].id | [0]" -o tsv)
           if [ -n "$vault" ]; then

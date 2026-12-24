@@ -15,7 +15,7 @@
 //   90  JSON playbooks          respond-playbooks      (always on; the responder matches each playbook's own trigger)
 // respond-undo has no rule: an analyst runs it by hand from an incident (Run playbook).
 // Update trigger (separate queue, runs after all create rules):
-//   10  Severity raised to High: assign on-call, tag sev-high. Excludes soar-* tagged incidents (9.4).
+//   10  Severity raised to High: assign on-call, tag sev-high.
 //   50 to 90  The respond rules again, when an alert is added. Defender adds alerts to incidents that already exist,
 //       and moves them across when it merges two, so running only on new incidents would miss them (5.7).
 //       notify isn't repeated: one card per incident.
@@ -37,7 +37,6 @@
 //     18-11-2026), so these use Contains.
 //   - PropertyArrayChanged with Alerts/Added: that it fires when Defender merges incidents as well as when it adds
 //     one alert, and that the payload's alerts list is the full, new one.
-//   - IncidentLabel NotStartsWith semantics on the update rule (any label vs the whole collection).
 //   - The playbooks must exist before these rules deploy (Sentinel validates them): the pipeline deploys infra
 //     with deployAutomationRules=false, zip deploys the workflows, then deploys again with it true.
 
@@ -323,9 +322,9 @@ resource alertAdded 'Microsoft.SecurityInsights/automationRules@2025-09-01' = [f
   }
 }]
 
-// 9.4: any other rule on the update trigger never fires on incidents the kit has tagged, so the kit's own write-back
-// can't loop. Any added later must include this condition, or a change the kit never makes, as above.
-var notSoarTagged = prop('IncidentLabel', 'NotStartsWith', [ 'soar-' ])
+// 9.4: a rule on the update trigger must need a change that neither it nor the kit's write-back (comments, tags, tasks)
+// makes, or it can loop. "Changed to High" is one: this rule sets a tag and an owner. It has no condition on soar-* tags,
+// because an incident the kit has worked on that then turns High is one somebody needs to see.
 
 resource raisedToHigh 'Microsoft.SecurityInsights/automationRules@2025-09-01' = {
   scope: workspace
@@ -347,7 +346,6 @@ resource raisedToHigh 'Microsoft.SecurityInsights/automationRules@2025-09-01' = 
             propertyValues: [ 'High' ]
           }
         }
-        notSoarTagged
       ]
     }
     actions: concat([ label(1, 'sev-high') ], ownerAction)

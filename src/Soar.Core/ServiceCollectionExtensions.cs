@@ -37,6 +37,7 @@ public static class ServiceCollectionExtensions
 
         services.AddTransient<ProtectedIdentityGuard>();
         services.AddTransient<ProtectedDeviceGuard>();
+        services.AddTransient<PilotScope>();
         services.AddTransient<AllowlistGuard>();
 
         services.AddTransient<IResponseAction, RevokeSessionsAction>();

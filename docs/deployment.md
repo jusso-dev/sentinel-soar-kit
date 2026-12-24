@@ -35,7 +35,7 @@ az deployment sub create -l australiaeast -f infra/onboarding/secretWriterRole.b
 # Put the output roleDefinitionId into soar.config.json as deployment.deployVaultWriterRoleId.
 ```
 
-Also by hand (DESIGN.md 18 checklist): the Lighthouse offer (`infra/lighthouse/delegation.bicep`), the `gh-deploy-<client>` app registration with a GitHub OIDC federated credential, the resource group, the Teams service account, attack disruption exclusions for break-glass accounts, and GitHub environments `<client>-pilot` and `<client>-prod`, each with variables `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID` and `RESOURCE_GROUP` and required reviewers. No secrets.
+Also by hand (DESIGN.md 18 checklist): the Lighthouse offer (`infra/lighthouse/delegation.bicep`), the `gh-deploy-<client>` app registration with a GitHub OIDC federated credential, the resource group, the Teams service account, attack disruption exclusions for break-glass accounts, and GitHub environments `<client>-pilot` and `<client>-prod`, each with variables `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID` and `RESOURCE_GROUP` and required reviewers. No secrets. Not every GitHub plan has these for a private repository: check [what it needs from GitHub](gitops.md#what-it-needs-from-github) first.
 
 Give each environment a deployment branch rule that allows `main` only (Settings > Environments > Deployment branches and tags; the `dev` environment also needs the `v*.*.*` tag pattern for `release.yml`). `deploy-client.yml` takes `infra/`, `scripts/`, `schemas/` and `tests/fixtures/` from the release tag, but `clients/` and the workflow file itself come from the dispatched ref, so without the rule anyone who can push a branch could deploy their own client config or pipeline changes.
 
@@ -78,6 +78,7 @@ CI and the deploy job run the same check, so a config with a leftover placeholde
 | `deployment.deployPrincipalObjectId` | Object ID of the `gh-deploy-<client>` service principal |
 | `deployment.deployVaultWriterRoleId` | `secretWriterRole.bicep` output (section 1c) |
 | `deployment.sentinelAutomationPrincipalObjectId` | Optional. Object ID of the "Azure Security Insights" service principal |
+| `deployment.incidentsHandledBy` | Only with both a pilot and a prod environment: which one Sentinel sends incidents to (see below) |
 | `deployment.alertEmailAddresses` | MSP on-call addresses. They're emailed when the kit itself fails. `[]` is allowed, and means nobody is |
 | `network.tier`, `network.addressSpace` | `standard` (/24) or `strict` (/23) |
 | `noiseReduction.knownBenign` | Delete the example rule or give it a real owner |
@@ -89,6 +90,14 @@ Also in the folder: `release.json`, the release each environment runs and how it
 A release tag made before this change has a schema without `deployment`, so deploy a release that includes it.
 
 The strict tier needs a /23 address space; standard fits in a /24.
+
+### Pilot and prod side by side
+
+You don't need two environments to try the kit out: `mode` and the pilot group (section 6) do that. A pilot environment is for trying a **new release** of the kit before production gets it. Both read the client's one Sentinel workspace, so:
+
+- **Each has its own resource group**, for example `rg-soar-pilot` and `rg-soar-prod`. The deployment refuses to put one in the other's: their policies would block each other and their private DNS records would clash. For the same reason they can't both use central private DNS zones.
+- **One of them handles incidents**, named in `deployment.incidentsHandledBy`. The other is deployed and smoke-tested, but Sentinel sends it nothing. If both had the rules, every incident would be handled twice. Without the setting the deployment stops rather than take over the other one's incidents.
+- To prove a release on real incidents first, set it to `pilot` for a while, then back to `prod`. Each change is a pull request and a deployment.
 
 ## 3. Runner
 
@@ -176,7 +185,17 @@ Azure roles (Log Analytics Reader, Sentinel Responder, Monitoring Metrics Publis
 
 ## 6. Go live
 
-DESIGN.md 13.1: at least a week in `DryRun`, then `ApprovalOnly` with a pilot group, then `Enforce` for the agreed Auto actions. Change `mode` in `soar.config.json` and redeploy, or use `scripts/Set-KillSwitch.ps1` for an immediate change (see the runbook).
+DESIGN.md 13.1: at least a week in `DryRun`, then `ApprovalOnly` with a pilot group, then `Enforce` for the agreed Auto actions.
+
+The pilot group limits what the kit does to people and devices you choose:
+
+```json
+"pilot": { "userGroupId": "<Entra group object ID>", "deviceTag": "<Defender tag>" }
+```
+
+Everyone and everything else stays in DryRun, whatever the mode: the incident comment says what would have happened, and nobody is asked about it. So does anything that isn't about one person or device, which is blocking an indicator and closing an incident. An email is only removed when everyone it would be removed from is in the group. Leave out `deviceTag` and no device action runs; the same goes for `userGroupId` and people. Remove the block to act on everyone.
+
+Change `mode` in `soar.config.json` and redeploy, or use `scripts/Set-KillSwitch.ps1` for an immediate change (see the runbook).
 
 ## Releases (`release.yml`)
 

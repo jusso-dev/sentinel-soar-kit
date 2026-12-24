@@ -118,6 +118,9 @@ param runnerSshPublicKey string = ''
 @description('Deploy the Sentinel automation rules. False on the first pass, before the workflows are zip deployed.')
 param deployAutomationRules bool = true
 
+@description('Whether Sentinel sends this environment its incidents. Pilot and prod of one client read the same workspace: only one of them can own the kit\'s Sentinel rules, or each incident is handled twice, or by whichever was deployed last. False deploys everything else.')
+param handlesIncidents bool = true
+
 @description('Write placeholder values to the two workflow URL secrets, which resets the real URLs and stops approvals. Only the pipeline sets it, for a new environment.')
 param seedWorkflowUrlSecrets bool = false
 
@@ -380,7 +383,10 @@ module logicApp 'modules/logicAppStandard.bicep' = {
 // The caller list starts at 100, so it adds to callers.allowedAppIds in soar.config.json (0, 1, ...) instead of
 // replacing its first entry. .NET reads every index into one list, whatever the gaps.
 var smokeTest = !empty(smokeTestClientId) && !empty(deployPrincipalObjectId)
-var infraSettings = union(smokeTest ? { Soar__Callers__AllowedAppIds__101: smokeTestClientId } : {}, {
+//
+// Pilot and prod write to the same audit table, so only the one that handles incidents posts the weekly report. The name
+// is spelled as ConvertTo-AppSettings.ps1 writes it, so it replaces that setting.
+var infraSettings = union(smokeTest ? { Soar__Callers__AllowedAppIds__101: smokeTestClientId } : {}, handlesIncidents ? {} : { Soar__quickWins__weeklyReport: 'false' }, {
   Soar__TenantId: tenant().tenantId
   Soar__GitSha: gitSha
   Soar__Clients__ManagedIdentityClientId: identity.outputs.clientId
@@ -536,7 +542,7 @@ module rbacWorkspace 'modules/rbacWorkspace.bicep' = {
 // Sentinel content
 // ---------------------------------------------------------------------------------------------------------
 
-module analyticsRules 'modules/sentinelAnalyticsRules.bicep' = {
+module analyticsRules 'modules/sentinelAnalyticsRules.bicep' = if (handlesIncidents) {
   name: 'soar-analytics-rules'
   scope: resourceGroup(wsSubscriptionId, wsResourceGroup)
   dependsOn: [ audit ]
@@ -551,7 +557,7 @@ module analyticsRules 'modules/sentinelAnalyticsRules.bicep' = {
   }
 }
 
-module automationRules 'modules/sentinelAutomationRules.bicep' = if (deployAutomationRules) {
+module automationRules 'modules/sentinelAutomationRules.bicep' = if (deployAutomationRules && handlesIncidents) {
   name: 'soar-automation-rules'
   scope: resourceGroup(wsSubscriptionId, wsResourceGroup)
   dependsOn: [ rbac, rbacWorkspace ]
@@ -560,10 +566,10 @@ module automationRules 'modules/sentinelAutomationRules.bicep' = if (deployAutom
     logicAppId: logicApp.outputs.id
     quickWins: quickWins
     onCallOwnerObjectId: onCallOwnerObjectId
-    breakGlassRuleId: analyticsRules.outputs.breakGlassRuleId
-    privilegedRoleRuleId: analyticsRules.outputs.privilegedRoleRuleId
-    oauthConsentRuleId: analyticsRules.outputs.oauthConsentRuleId
-    auditRuleIds: analyticsRules.outputs.auditRuleIds
+    breakGlassRuleId: analyticsRules!.outputs.breakGlassRuleId
+    privilegedRoleRuleId: analyticsRules!.outputs.privilegedRoleRuleId
+    oauthConsentRuleId: analyticsRules!.outputs.oauthConsentRuleId
+    auditRuleIds: analyticsRules!.outputs.auditRuleIds
   }
 }
 
@@ -581,6 +587,7 @@ module alerts 'modules/monitoringAlerts.bicep' = {
     appInsightsId: monitoring.outputs.appInsightsId
     sentinelWorkspaceResourceId: sentinelWorkspaceResourceId
     alertEmailAddresses: alertEmailAddresses
+    handlesIncidents: handlesIncidents
     tags: allTags
   }
 }

@@ -11,7 +11,7 @@ name: gitops
 # matters: a pull request merged by a workflow (automatic updates) doesn't trigger a push run.
 #
 # Off until the repository variable GITOPS_ENABLED is 'true'. Each deployment still waits for its GitHub environment's
-# reviewers.
+# reviewers, if it has them (docs/gitops.md, "What it needs from GitHub").
 
 on:
   push:

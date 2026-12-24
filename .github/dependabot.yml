@@ -1,5 +1,5 @@
-# Keeps the SHA-pinned actions in .github/workflows current. Updates arrive as pull requests, so CI checks them
-# before anyone merges.
+# Keeps the SHA-pinned actions in .github/workflows and the NuGet packages current. Updates arrive as pull requests, so
+# CI checks them before anyone merges. Major versions of packages are left for a person: they follow the .NET version.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -8,4 +8,14 @@ updates:
       interval: weekly
     groups:
       github-actions:
+        patterns: ['*']
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+    groups:
+      nuget:
         patterns: ['*']

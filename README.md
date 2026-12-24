@@ -19,7 +19,7 @@ You don't need to write code for any of these.
 
 Guides: [playbooks](docs/playbooks.md), [going live, updates and setup](docs/gitops.md), [runbook](docs/runbook.md).
 
-**Status:** JSON playbooks, GitOps, automatic updates and undo are new and off by default. They're tested locally, including on a real Functions host, but not yet on GitHub or in a tenant ([what's left to check](docs/gitops.md#to-verify-in-a-real-tenant)). The rest of the kit is built: responder code, Bicep, Logic App workflows, Teams cards, every quick win in [DESIGN.md](DESIGN.md) section 7, the PowerShell onboarding scripts, and the CI, release and deploy pipelines. It's tested locally (unit tests, Pester, Bicep lint, a local Functions host) and end to end in a dev tenant without Defender licences, including the Teams approval round trip ([docs/dev-testing.md](docs/dev-testing.md)). Not yet run against real Defender incidents; what that must confirm is in [docs/deployment.md](docs/deployment.md#to-verify-in-the-dev-tenant) and DESIGN.md section 19.
+**Status:** JSON playbooks, GitOps, automatic updates and undo are new and off by default. They're tested locally, including on a real Functions host, but not yet on GitHub or in a tenant ([what's left to check](docs/gitops.md#to-verify-in-a-real-tenant)). The rest of the kit is built: responder code, Bicep, Logic App workflows, Teams cards, every quick win in [DESIGN.md](DESIGN.md) section 7, the PowerShell onboarding scripts, and the CI, release and deploy pipelines. It's tested locally (unit tests, Pester, Bicep lint, a local Functions host) and end to end in a dev tenant without Defender licences, including the Teams approval round trip ([docs/dev-testing.md](docs/dev-testing.md)). Not yet run against real Defender incidents; what that must confirm is in [docs/deployment.md](docs/deployment.md#to-verify-in-the-dev-tenant) and DESIGN.md section 19. Before you turn GitOps on, check [what it needs from GitHub](docs/gitops.md#what-it-needs-from-github): in a private repository, its review gates need a paid plan.
 
 - Design: [DESIGN.md](DESIGN.md) (section 11.6 lists what's built and the decisions the code made)
 - **JSON playbooks**: how to write and switch them on, with every action and fact: [docs/playbooks.md](docs/playbooks.md)
@@ -66,8 +66,8 @@ To run the whole Function app locally with no tenant, see [Run with Aspire](docs
 | GitOps and updates | `.github/workflows`, `scripts/` | Publish playbooks in about a minute, deploy on merge, update pull requests with waiting time and pilot-first rollout, changes by issue form, plain-English pull request reviews, kill switch button. |
 | Playbook builder | `studio/` | A form that writes the JSON, explains it, checks it and writes a test. Runs from disk; sends nothing. |
 | Workbook | `infra/workbooks` | What was done, by whom, how fast, what was refused, and what's ready to leave DryRun. |
-| Action pipeline | `ResponseActionBase` | Kill switch, per-action switch, idempotency, guards, approval, DryRun, audit (DESIGN.md 11.3). |
-| Guards | `src/Soar.Core/Guards` | Protected identity (group, role, UPN pattern), protected device (tag, group, list), allowlist. All fail closed. |
+| Action pipeline | `ResponseActionBase` | Kill switch, per-action switch, idempotency, guards, approval, DryRun, a claim so two runs can't both act, audit (DESIGN.md 11.3). |
+| Guards | `src/Soar.Core/Guards` | Protected identity (group, role, UPN pattern), protected device (tag, group, list), allowlist, and a pilot group that keeps everyone else in DryRun. All fail closed. |
 | Decision engine | `src/Soar.Core/Decisions` | Playbooks 6.1 to 6.6 and every quick win in section 7. Fan-out caps. Quick-win toggles. Sender block stays manual (D2). |
 | Enrichment | `src/Soar.Core/Enrichment` | User, risk, sign-ins, device, threat intel and related incidents (5.4, 7.2). Each source fails soft. |
 | Quick wins | `Decisions`, `Reports`, `Cards` | 7.1 phishing (copies, clicks, user escalation, clean close), 7.2 enrichment, 7.3 severity notify in business hours, 7.4 device, 7.5 risky sign-in, 7.6 inbox rules, 7.7 break-glass page, 7.8 role outside PIM, 7.9 OAuth consent, 7.10 noise reduction, 7.11 weekly report. |
@@ -85,17 +85,17 @@ To run the whole Function app locally with no tenant, see [Run with Aspire](docs
 
 | Suite | Count | Covers |
 |---|---|---|
-| `Soar.Core.Tests` | 604 | JSON playbooks (reading, conditions, planning, running end to end, undo, runaway limit); every action and rollback; the pipeline; guards; validation; parsing against 15 fixtures; a decision snapshot across every fixture and playbook; every playbook end to end over fakes (approve, deny, time out, self-approval, non-approver, Off mid-run); cards; enrichment; noise reduction; KQL safety; Durable serialisation; config binding. |
-| `Soar.Clients.Tests` | 77 | The playbook bundle (hot reload, keeping the last good copy, refusing another tenant's); exact Graph, Defender, Sentinel and workflow requests; paging; ETag retries; KQL injection safety; retry policy; DI wiring; SAS URLs never leak. |
-| `Soar.Responder.Tests` | 48 | HTTP intake (auth, routing, validation, dedupe), the Function surface, the Durable glue (instance restart rules, approval timeout, replay-safe clock), and that the Aspire service defaults stay off outside the AppHost. |
+| `Soar.Core.Tests` | 705 | JSON playbooks (reading, conditions, planning, running end to end, undo, runaway limit); every action and rollback; the pipeline; guards; validation; parsing against 15 fixtures; a decision snapshot across every fixture and playbook; every playbook end to end over fakes (approve, deny, time out, self-approval, non-approver, Off mid-run); cards; enrichment; noise reduction; KQL safety; Durable serialisation; config binding. |
+| `Soar.Clients.Tests` | 91 | The playbook bundle (hot reload, keeping the last good copy, refusing another tenant's); exact Graph, Defender, Sentinel and workflow requests; paging; ETag retries; KQL injection safety; retry policy; DI wiring; SAS URLs never leak. |
+| `Soar.Responder.Tests` | 60 | HTTP intake (auth, routing, validation, dedupe), the Function surface, the Durable glue (instance restart rules, approval timeout, replay-safe clock), and that the Aspire service defaults stay off outside the AppHost. |
 | `Soar.AppHost.Tests` | 1 | Boots the Aspire AppHost (Azurite, Functions host, replay) and checks a replayed incident's orchestration completes. Needs Docker and Core Tools 4.16+; skips without them, so it isn't in CI. |
-| `Soar.Cli.Tests` | 22 | Every shipped playbook and its own tests, KQL mistakes, bundles, pull request reviews, workbook queries, generated files and docs in step with the code. |
+| `Soar.Cli.Tests` | 23 | Every shipped playbook and its own tests, KQL mistakes, bundles, pull request reviews, workbook queries, generated files and docs in step with the code. |
 | `studio/logic.test.js` | 9 | The builder page: opening and saving changes nothing, and the tests it writes pass in the real engine for every action and fact. |
-| Pester (`scripts/tests`) | 269 | GitOps and update plans, change requests, publishing; every script with Graph and `az` mocked: idempotency, `-WhatIf` writes nothing, only enabled quick wins get roles, drift detection, secret rejection. |
+| Pester (`scripts/tests`) | 285 | GitOps and update plans, change requests, publishing; every script with Graph and `az` mocked: idempotency, `-WhatIf` writes nothing, only enabled quick wins get roles, drift detection, secret rejection. |
 
 Static checks: the Release build has zero warnings (warnings are errors), PSScriptAnalyzer is clean, Bicep build and lint have zero warnings, and actionlint passes.
 
-Line coverage of hand-written code: Soar.Core 92%, Soar.Clients 87%, Soar.Responder 32%. The Durable adapters (instance dedupe and restart, approval timeout) are unit-tested; the triggers, activities and timer are checked end to end with a local Functions host, Azurite and the replay tool, covering every playbook including the approval round trip.
+Line coverage of hand-written code: Soar.Core 96%, Soar.Clients 86%, Soar.Responder 38%. The Durable adapters (instance dedupe and restart, approval timeout) are unit-tested; the triggers, activities and timer are checked end to end with a local Functions host, Azurite and the replay tool, covering every playbook including the approval round trip.
 
 ## Repo layout
 

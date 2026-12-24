@@ -3,8 +3,8 @@
 .SYNOPSIS
     Finds a client environment's Function app and Logic App by the tags every deployment sets.
 .DESCRIPTION
-    Read-only. Pilot and prod can share a resource group, so this matches the soar-client and soar-environment tags
-    rather than guessing names.
+    Read-only. Matches the soar-client and soar-environment tags rather than guessing names, so it can't return another
+    environment's app if it's given the wrong resource group.
 .OUTPUTS
     An object with FunctionApp and LogicApp names. Throws when either isn't there, or there's more than one.
 #>

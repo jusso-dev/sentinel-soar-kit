@@ -201,7 +201,7 @@ Not granted on purpose: `Directory.ReadWrite.All`, `User.ReadWrite.All`, `Mail.S
 | | `soar-content` container | Storage Blob Data Contributor, on that container only | Read or change Durable state, idempotency records or the Function package |
 | | Entra | Graph `Application.Read.All` (drift check); `Responder.Invoke` (smoke test, only posts while the client is in DryRun or Off) | Grant any app role; call Graph or Defender response APIs |
 | Client admin | Entra, through PIM | Runs the onboarding scripts and `Grant-AppRoles.ps1` (`AppRoleAssignment.ReadWrite.All`, held only while active) | Standing access |
-| MSP engineers | `rg-soar-<env>` through Azure Lighthouse | Eligible (PIM): Microsoft Sentinel Contributor, Logic App Contributor; deploy group: Contributor, and User Access Administrator limited to assigning Sentinel Responder and Sentinel Automation Contributor to managed identities. Permanent: Reader | Owner (Lighthouse can't delegate it); Entra, Graph consent or the Defender portal (Lighthouse doesn't cover them) |
+| MSP engineers | `rg-soar-<env>` through Azure Lighthouse | Eligible (PIM): Microsoft Sentinel Contributor, Logic App Contributor; deploy group: Contributor. Permanent: Reader; and for the deploy group, User Access Administrator limited to assigning Sentinel Responder and Sentinel Automation Contributor to managed identities, which Lighthouse doesn't allow to be eligible | Owner (Lighthouse can't delegate it); Entra, Graph consent or the Defender portal (Lighthouse doesn't cover them) |
 
 ## 5. Trust boundaries
 

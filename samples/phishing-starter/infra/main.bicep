@@ -308,6 +308,8 @@ resource automationRule 'Microsoft.SecurityInsights/automationRules@2025-09-01' 
       isEnabled: true
       triggersOn: 'Incidents'
       triggersWhen: 'Created'
+      // No condition on the title: the Defender portal names incidents itself and renames them. An incident with no email
+      // on it ends in the Logic App without asking anyone.
       conditions: [
         {
           conditionType: 'Property'
@@ -315,14 +317,6 @@ resource automationRule 'Microsoft.SecurityInsights/automationRules@2025-09-01' 
             propertyName: 'AlertProductNames'
             operator: 'Contains'
             propertyValues: [ 'Microsoft Defender for Office 365', 'Office 365 Advanced Threat Protection' ]
-          }
-        }
-        {
-          conditionType: 'Property'
-          conditionProperties: {
-            propertyName: 'IncidentTitle'
-            operator: 'Contains'
-            propertyValues: [ 'phish', 'Phish', 'reported by user' ]
           }
         }
       ]

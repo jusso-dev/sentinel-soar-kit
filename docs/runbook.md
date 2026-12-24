@@ -42,6 +42,10 @@ To make the change permanent, change `mode` in `soar.config.json` as well. Level
 
 3. **Disable the automation rules** in Sentinel, then **disable the Logic App workflows**.
 
+## Which environment gets the incidents
+
+A client with both a pilot and a prod environment sends its incidents to the one named in `deployment.incidentsHandledBy` in `soar.config.json` ([deployment.md](deployment.md#pilot-and-prod-side-by-side)). To move them, change it, merge, and deploy the environment that should have them. The other one gets nothing from the moment that deployment finishes. Runs it had already started, and its open approval cards, carry on.
+
 ## Undo what the kit did
 
 In the Defender portal, select the incident in the **Incidents** list, choose **Run playbook** and run `respond-undo`. On the newer case pages it's under the three dots > **Actions > Run playbook**. In the Azure portal, until Sentinel leaves it on 31 March 2027, it's **Actions > Run playbook** on the incident.

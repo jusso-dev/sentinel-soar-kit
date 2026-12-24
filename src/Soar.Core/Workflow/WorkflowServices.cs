@@ -8,6 +8,7 @@ using Soar.Core.State;
 using Soar.Core.Cards;
 using Soar.Core.Decisions;
 using Soar.Core.Enrichment;
+using Soar.Core.Guards;
 using Soar.Core.Model;
 using Soar.Core.Options;
 using Soar.Core.Playbooks;
@@ -32,6 +33,7 @@ public sealed class WorkflowServices(
     JsonPlaybookService playbooks,
     UndoPlanner undo,
     AlertEntityScope alertEntities,
+    PilotScope pilot,
     IIdempotencyStore idempotency,
     IAlertLedger ledger,
     ILogger<WorkflowServices> logger)
@@ -59,6 +61,7 @@ public sealed class WorkflowServices(
 
         var result = PlaybookTypes.IsKnown(input.Playbook) ? await PlanBuiltInAsync(input, ct).ConfigureAwait(false) : await playbooks.PlanAsync(input, ct).ConfigureAwait(false);
         var plan = PlanRules.ForFocus(result.Plan, input.Incident.Focus, input.FollowUp, whole, options.CurrentValue.FanOut);
+        plan = await pilot.ApplyAsync(plan, ct).ConfigureAwait(false);
         return result with { Plan = await WithoutRepeatsAsync(input, plan, result, ct).ConfigureAwait(false) };
     }
 
@@ -79,10 +82,10 @@ public sealed class WorkflowServices(
     /// </summary>
     private async Task<ResponsePlan> WithoutRepeatsAsync(WorkflowInput input, ResponsePlan plan, PlanResult result, CancellationToken ct)
     {
-        var mode = result.Mode;
         var (kept, notes) = (new List<PlannedStep>(), plan.Notes.ToList());
         foreach (var step in plan.Steps)
         {
+            var mode = ModePolicy.Cap(result.Mode, step.ModeCap);
             var asks = ModePolicy.Resolve(mode, step.Mode) == StepExecution.AwaitApproval;
             if ((asks || (input.FollowUp && mode > SoarMode.DryRun)) && await RepeatAsync(input, step, asks ? result.ApprovalTimeout : null, ct).ConfigureAwait(false) is { } why)
             {

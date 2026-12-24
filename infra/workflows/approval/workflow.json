@@ -6,6 +6,14 @@
       "manual": {
         "type": "Request",
         "kind": "Http",
+        "runtimeConfiguration": {
+          "secureData": {
+            "properties": [
+              "inputs",
+              "outputs"
+            ]
+          }
+        },
         "inputs": {
           "method": "POST",
           "schema": {

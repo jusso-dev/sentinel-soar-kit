@@ -55,6 +55,62 @@ public class ClientConfigTests
         Assert.Equal(2, options.Licences.DefenderForOffice365Plan);
     }
 
+    /// <summary>
+    /// A setting that validates and does nothing is worse than a missing one: "pilot" was in the schema, and clients would
+    /// have believed it limited what the kit does.
+    /// </summary>
+    [Fact]
+    public void Every_setting_the_schema_allows_is_one_the_responder_reads()
+    {
+        // Read by the deployment, the scripts or the soar tool instead (ConvertTo-AppSettings.ps1 leaves these out).
+        string[] elsewhere = ["$schema", "client", "network", "deployment", "playbooks"];
+        using var schema = JsonDocument.Parse(File.ReadAllText(RepoFile("schemas", "soar.config.schema.json")));
+        var unread = new List<string>();
+        Compare(schema.RootElement, typeof(SoarOptions), "");
+        Assert.Empty(unread);
+
+        void Compare(JsonElement node, Type type, string path)
+        {
+            if (node.TryGetProperty("$ref", out var reference))
+            {
+                node = reference.GetString()!.Split('/').Skip(1).Aggregate(schema.RootElement, (n, part) => n.GetProperty(part));
+            }
+
+            if (node.TryGetProperty("items", out var items) && type.IsGenericType)
+            {
+                Compare(items, type.GetGenericArguments()[^1], path + "[]");
+            }
+
+            // A dictionary takes any name; what matters is the shape of its values.
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Dictionary<,>))
+            {
+                foreach (var value in node.TryGetProperty("properties", out var named) ? named.EnumerateObject().Select(p => p.Value) : [])
+                {
+                    Compare(value, type.GetGenericArguments()[1], path + "{}");
+                }
+
+                return;
+            }
+
+            foreach (var property in node.TryGetProperty("properties", out var properties) ? properties.EnumerateObject() : default)
+            {
+                if (path.Length == 0 && elsewhere.Contains(property.Name))
+                {
+                    continue;
+                }
+
+                var target = type.GetProperty(property.Name, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.IgnoreCase);
+                if (target is null)
+                {
+                    unread.Add($"{path}{property.Name}");
+                    continue;
+                }
+
+                Compare(property.Value, target.PropertyType, $"{path}{property.Name}.");
+            }
+        }
+    }
+
     [Fact]
     public void Template_business_hours_time_zone_exists_on_this_platform() =>
         Assert.True(TimeZoneInfo.TryFindSystemTimeZoneById(new ConfigurationBuilder().AddJsonFile(RepoFile("clients", "_template", "soar.config.json")).Build()["businessHours:timeZone"]!, out _));

@@ -10,6 +10,12 @@
 // which keeps the rule's alerts on incidents of their own whatever the tenant's default is
 // (https://learn.microsoft.com/defender-xdr/exclude-analytics-rules-correlation). It must be the very first text.
 
+//
+// Every query keeps to rows that arrived since its last run (ingestion_time), and looks back further than that on
+// TimeGenerated. Sign-in and audit logs can arrive long after the event. A window as long as the interval misses those,
+// and a longer one without the ingestion_time filter raises each event twice
+// (https://learn.microsoft.com/azure/sentinel/ingestion-delay).
+
 param workspaceName string
 
 @description('Prefix for display names, for example "SOAR".')
@@ -100,13 +106,15 @@ resource breakGlass 'Microsoft.SecurityInsights/alertRules@2025-09-01' = {
     query: replace('''
 let accounts = dynamic(__ACCOUNTS__);
 // Location (country code) is a string in both tables; LocationDetails isn't the same type in both.
-union isfuzzy=true SigninLogs, AADNonInteractiveUserSignInLogs
+union isfuzzy=true
+    (SigninLogs | where ingestion_time() > ago(5m)),
+    (AADNonInteractiveUserSignInLogs | where ingestion_time() > ago(5m))
 | where tolower(UserPrincipalName) in (accounts) or tolower(UserId) in (accounts)
 | extend AccountName = tostring(split(UserPrincipalName, "@")[0]), AccountUPNSuffix = tostring(split(UserPrincipalName, "@")[1])
 | project TimeGenerated, UserPrincipalName, UserId, AccountName, AccountUPNSuffix, IPAddress, AppDisplayName, ResultType, ResultDescription, Country = Location, CorrelationId
 ''', '__ACCOUNTS__', string(breakGlassLower))
     queryFrequency: 'PT5M'
-    queryPeriod: 'PT10M'
+    queryPeriod: 'PT4H'
     triggerOperator: 'GreaterThan'
     triggerThreshold: 0
     tactics: [ 'InitialAccess', 'PrivilegeEscalation' ]
@@ -153,6 +161,7 @@ resource privilegedRole 'Microsoft.SecurityInsights/alertRules@2025-09-01' = {
     query: replace('''
 let roles = dynamic(__ROLES__);
 AuditLogs
+| where ingestion_time() > ago(15m)
 | where OperationName == "Add member to role"
 | extend InitiatorApp = tostring(InitiatedBy.app.displayName), InitiatorUpn = tostring(InitiatedBy.user.userPrincipalName), InitiatorId = tostring(InitiatedBy.user.id)
 | where InitiatorApp != "MS-PIM"
@@ -168,7 +177,7 @@ AuditLogs
 | project TimeGenerated, RoleName, RoleTemplateId, TargetUpn, TargetId, TargetName, TargetUPNSuffix, InitiatorUpn, InitiatorId, InitiatorName, InitiatorUPNSuffix, InitiatorApp, CorrelationId
 ''', '__ROLES__', string(map(protectedRoleIds, r => toLower(string(r)))))
     queryFrequency: 'PT15M'
-    queryPeriod: 'PT15M'
+    queryPeriod: 'PT4H'
     triggerOperator: 'GreaterThan'
     triggerThreshold: 0
     tactics: [ 'PrivilegeEscalation', 'Persistence' ]
@@ -222,6 +231,7 @@ resource oauthConsent 'Microsoft.SecurityInsights/alertRules@2025-09-01' = {
     query: replace('''
 let scopes = dynamic(__SCOPES__);
 AuditLogs
+| where ingestion_time() > ago(15m)
 | where OperationName == "Consent to application"
 | where Result =~ "success"
 | extend Target = TargetResources[0]
@@ -244,7 +254,7 @@ AuditLogs
 | project TimeGenerated, AppName, AppId, ServicePrincipalId, MatchedScopes = strcat_array(MatchedScopes, ", "), IsAdminConsent, UserUpn, UserId, UserName, UserUPNSuffix, CorrelationId
 ''', '__SCOPES__', string(highRiskScopes))
     queryFrequency: 'PT15M'
-    queryPeriod: 'PT15M'
+    queryPeriod: 'PT4H'
     triggerOperator: 'GreaterThan'
     triggerThreshold: 0
     tactics: [ 'CredentialAccess', 'Persistence' ]
@@ -303,13 +313,14 @@ resource auditProtected 'Microsoft.SecurityInsights/alertRules@2025-09-01' = {
     enabled: enableAuditAlerts
     query: '''
 SoarAudit_CL
+| where ingestion_time() > ago(15m)
 | where ErrorCode == "protected"
 | extend TargetUpn = iff(Target contains "@", Target, "")
 | extend TargetName = tostring(split(TargetUpn, "@")[0]), TargetUPNSuffix = tostring(split(TargetUpn, "@")[1])
 | project TimeGenerated, IncidentId, Playbook, Action, Target, Mode, Decision, Result, CorrelationId, TargetUpn, TargetName, TargetUPNSuffix
 '''
     queryFrequency: 'PT15M'
-    queryPeriod: 'PT15M'
+    queryPeriod: 'PT4H'
     triggerOperator: 'GreaterThan'
     triggerThreshold: 0
     tactics: [ 'Impact' ]
@@ -339,6 +350,7 @@ resource auditRunaway 'Microsoft.SecurityInsights/alertRules@2025-09-01' = {
     enabled: enableAuditAlerts
     query: replace('''
 SoarAudit_CL
+| where ingestion_time() > ago(1h)
 | where Action in ("disable-user", "isolate-device")
 | where Result in ("Succeeded", "DryRun")
 | summarize Count = count(), Targets = make_set(Target, 50), Incidents = make_set(IncidentId, 50) by Action, Mode
@@ -346,7 +358,7 @@ SoarAudit_CL
 | extend TargetList = strcat_array(Targets, ", ")
 ''', '__THRESHOLD__', string(auditRunawayThreshold))
     queryFrequency: 'PT1H'
-    queryPeriod: 'PT1H'
+    queryPeriod: 'PT4H'
     triggerOperator: 'GreaterThan'
     triggerThreshold: 0
     tactics: [ 'Impact' ]
@@ -376,13 +388,14 @@ resource auditFailures 'Microsoft.SecurityInsights/alertRules@2025-09-01' = {
     enabled: enableAuditAlerts
     query: '''
 SoarAudit_CL
+| where ingestion_time() > ago(1h)
 | where Result == "Failed"
 | extend TargetUpn = iff(Target contains "@", Target, "")
 | extend TargetName = tostring(split(TargetUpn, "@")[0]), TargetUPNSuffix = tostring(split(TargetUpn, "@")[1])
 | project TimeGenerated, IncidentId, Playbook, Action, Target, Mode, ErrorCode, CorrelationId, TargetUpn, TargetName, TargetUPNSuffix
 '''
     queryFrequency: 'PT1H'
-    queryPeriod: 'PT1H'
+    queryPeriod: 'PT4H'
     triggerOperator: 'GreaterThan'
     triggerThreshold: 0
     tactics: [ 'Impact' ]

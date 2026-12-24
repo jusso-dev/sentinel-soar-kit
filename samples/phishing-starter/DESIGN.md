@@ -42,7 +42,7 @@ Everything goes into the resource group that holds the Sentinel workspace.
 | Function app (Flex Consumption) | `func-phish-<hash>` | The backend: one HTTP function, .NET 10 isolated |
 | Managed identity | `id-phish-func` | The function's identity. Has the one Graph application permission **SecurityAnalyzedMessage.ReadWrite.All**, plus Storage Blob Data Owner on its own storage |
 | Storage account | `stphish<hash>` | Function host storage and the deployment package. Shared key off: identity only |
-| Automation rule | "Phishing starter: approve, then soft delete" | Order 60. Runs the Logic App for new incidents from Defender for Office 365 with "phish" or "reported by user" in the title |
+| Automation rule | "Phishing starter: approve, then soft delete" | Order 60. Runs the Logic App for new incidents from Defender for Office 365. One with no email on it ends there |
 | Role assignment | Azure Security Insights, **Microsoft Sentinel Automation Contributor** on the resource group | Lets Sentinel run the Logic App. Same as Sentinel's "Manage playbook permissions" |
 
 Nothing holds a secret. Each hop authenticates with a managed identity, apart from the Outlook connection's one-off sign-in. Azure stores that sign-in inside the connection.

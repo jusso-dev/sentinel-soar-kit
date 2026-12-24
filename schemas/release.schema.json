@@ -85,7 +85,7 @@
             "automatic"
           ],
           "default": "review",
-          "description": "review: a person merges the pull request. automatic: it merges itself once the required checks pass. The GitHub environment's reviewers still approve the deployment either way."
+          "description": "review: a person merges the pull request. automatic: it merges itself once the required checks pass. If the GitHub environment has required reviewers, they still approve the deployment either way."
         },
         "pause": {
           "type": "string",

@@ -99,7 +99,7 @@ Describe 'Test-ClientConfig' {
     }
 
     It 'checks release.json: <What>' -ForEach @(
-        @{ What = 'a good one'; Json = '{ "updates": { "automatic": true }, "environments": { "pilot": { "version": "v1.0.0" }, "prod": { "version": "v1.0.0", "follows": "pilot" } } }'; Exit = 0 }
+        @{ What = 'a good one'; Json = '{ "updates": { "automatic": true }, "environments": { "pilot": { "version": "v1.0.0" }, "prod": { "version": "", "follows": "pilot" } } }'; Exit = 0 }
         @{ What = 'a bad version'; Json = '{ "updates": { "automatic": true }, "environments": { "prod": { "version": "latest" } } }'; Exit = 1 }
         @{ What = 'a typo'; Json = '{ "updates": { "automatic": true, "alow": "patch" }, "environments": { "prod": { "version": "" } } }'; Exit = 1 }
         @{ What = 'following an environment it does not have'; Json = '{ "updates": { "automatic": true }, "environments": { "prod": { "version": "", "follows": "pilot" } } }'; Exit = 1 }
@@ -112,6 +112,28 @@ Describe 'Test-ClientConfig' {
         $LASTEXITCODE | Should -Be $Exit
         # A failure always comes with a reason, even when Test-Json gives none (PowerShell 7.6).
         if ($Exit -ne 0) { $out | Should -Match '(?m)^FAIL .*release\.json\s+\S' }
+    }
+
+    It 'two environments, incidents to "<Owner>"<Dns>: exit <Exit>' -ForEach @(
+        @{ Owner = ''; Dns = ''; Versions = 'v1.0.0', 'v1.0.0'; Exit = 1; Say = 'Say which one gets the incidents' }
+        @{ Owner = 'prod'; Dns = ''; Versions = 'v1.0.0', 'v1.0.0'; Exit = 0; Say = '' }
+        @{ Owner = 'pilot'; Dns = ''; Versions = 'v1.0.0', ''; Exit = 0; Say = '' }
+        @{ Owner = ''; Dns = ''; Versions = 'v1.0.0', ''; Exit = 0; Say = '' }
+        @{ Owner = 'prod'; Dns = ''; Versions = 'v1.0.0', ''; Exit = 1; Say = 'nothing would handle incidents' }
+        @{ Owner = 'prod'; Dns = ' with central DNS'; Versions = 'v1.0.0', 'v1.0.0'; Exit = 1; Say = 'one scope for each set of zones' }
+    ) {
+        $root = Get-TestRepo -Edit {
+            param($c)
+            Complete-TestConfig $c
+            if ($Owner) { $c.deployment.incidentsHandledBy = $Owner }
+            if ($Dns) { $c.network.centralPrivateDnsResourceGroupId = '/subscriptions/9d4f6e5b-4a7c-4f88-8a6d-5e0b1c2d3f44/resourceGroups/rg-dns' }
+        }
+        Copy-Item (Join-Path $script:RepoRoot 'clients/_template/params.*.bicepparam') (Join-Path $root 'clients/acme')
+        $release = @{ updates = @{ automatic = $true }; environments = [ordered]@{ pilot = @{ version = $Versions[0] }; prod = @{ version = $Versions[1]; follows = 'pilot' } } }
+        Set-Content (Join-Path $root 'clients/acme/release.json') (ConvertTo-Json $release -Depth 5)
+        $out = & $script:Script -Root $root -Client acme 6>&1 | Out-String
+        $LASTEXITCODE | Should -Be $Exit
+        $out | Should -Match $Say
     }
 
     It 'fails closed when Test-Json says no without saying why' {

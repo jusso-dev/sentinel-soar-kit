@@ -9,7 +9,8 @@
       - a template value left in a client config: the all-zero GUID, the word REPLACE, or a contoso or
         example.com address. Each one is listed by its JSON path, so a new client sees everything left to fill
         in at once. clients/_template is exempt (it is the placeholder file).
-    Also checks clients/*/release.json against schemas/release.schema.json.
+    Also checks clients/*/release.json against schemas/release.schema.json, and that a client with two environments says
+    which one handles incidents.
 .PARAMETER Root
     Repo root. Defaults to the parent of this script's folder.
 .PARAMETER Client
@@ -130,8 +131,25 @@ foreach ($file in @(Get-ChildItem -Path $searchRoot -Filter 'release.json' -Recu
             if ($follows -and ($follows -eq $name -or -not $environments.Contains($follows))) {
                 $problems += "$name follows '$follows', which isn't another environment in this file"
             }
-            if ($environments[$name].version -and -not (Test-Path -LiteralPath (Join-Path $file.Directory.FullName "params.$name.bicepparam"))) {
+            if ($environments[$name]['version'] -and -not (Test-Path -LiteralPath (Join-Path $file.Directory.FullName "params.$name.bicepparam"))) {
                 $problems += "$name has a version but there's no params.$name.bicepparam"
+            }
+        }
+
+        # Two environments of one client share its Sentinel workspace.
+        $deployed = @($environments.Keys | Where-Object { $environments[$_]['version'] })
+        $configPath = Join-Path $file.Directory.FullName 'soar.config.json'
+        if ($deployed.Count -gt 0 -and (Test-Path -LiteralPath $configPath)) {
+            $config = Read-SoarJson -Path $configPath
+            $owner = ($config['deployment'] ?? @{})['incidentsHandledBy']
+            if ($deployed.Count -gt 1 -and -not $owner) {
+                $problems += "$($deployed -join ' and ') both have a version, and read the same Sentinel workspace. Say which one gets the incidents: deployment.incidentsHandledBy in soar.config.json"
+            }
+            if ($owner -and $owner -notin $deployed) {
+                $problems += "deployment.incidentsHandledBy is $owner, which has no version here, so nothing would handle incidents"
+            }
+            if ($deployed.Count -gt 1 -and ($config['network'] ?? @{})['centralPrivateDnsResourceGroupId']) {
+                $problems += "$($deployed -join ' and ') can't both use the central private DNS zones: Azure Monitor private link allows one scope for each set of zones"
             }
         }
     }

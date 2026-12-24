@@ -594,7 +594,7 @@ New deployments go to production in `DryRun` for at least a week before `Approva
 - Before running, an action is claimed with a 10-minute lease, so two playbooks that reach it at the same moment run it once. Asking approvers is claimed the same way when a run is planned.
 - Durable orchestration instance ID = incident ARM ID + playbook type + the alerts the run is about, so the same alerts can't start two orchestrations of the same type.
 - Before calling Defender, check for an existing pending machine action of the same type on the device.
-- The responder's own incident updates are tagged, and automation rules exclude incidents tagged `soar-*` from "incident updated" triggers so we don't loop. The "alert added" rules are the exception: they need to see those incidents, and can't loop because the kit never adds alerts.
+- The responder's own incident updates are tagged, but no automation rule skips an incident because of that: one the kit has worked on is one to look at again when it changes. A rule on the "incident updated" trigger can't loop as long as it needs a change that neither it nor the kit's write-back makes. The two kinds there are need an alert to be added, or the severity to change to High.
 
 ### 9.5 Audit logging
 
@@ -801,7 +801,7 @@ With public access off, a runner on the internet can't deploy. Each client gets 
 
 **Resource locks.** `CanNotDelete` on the SOAR resource group and the VNet. The deploy pipeline doesn't remove locks; deleting resources is a manual, PIM-gated job.
 
-**Diagnostic settings to Sentinel** for: the Function app, Logic App (workflow runtime logs), Key Vault (audit events), storage (read, write, delete), NSGs and VNet flow logs, Azure Firewall (strict tier), and Azure activity log for the subscription. Analytics rules alert on: Key Vault access by anything other than the responder identity, changes to network settings or Easy Auth config outside a deployment, lock removal, and role assignments on the SOAR resource group.
+**Diagnostic settings to Sentinel** for: the Function app, Logic App (workflow runtime logs), Key Vault (audit events), storage (read, write, delete), NSGs and VNet flow logs, Azure Firewall (strict tier), and Azure activity log for the subscription. An alert goes to on-call when a lock is removed. *Not built (v0.7):* alerts on Key Vault access by anything other than the responder identity, on changes to network settings or Easy Auth config outside a deployment, and on role assignments in the SOAR resource group (deviation V13).
 
 ### 10.9 Identities and human access
 
@@ -1011,6 +1011,7 @@ As built, two steps moved: the fan-out cap is applied by the decision engine whe
 | V10 | 10.8 | VNet flow logs and the subscription activity log are left to the client admin. Defender subscription plans are opt-in; Defender for Storage is per account. | They're subscription-wide and may already exist. |
 | V11 | 13.2 | Deploys run Bicep twice: pass 1 without automation rules, then zip deploy, then pass 2 with rules, then the callback URLs (each Bicep pass resets them to a placeholder). | Sentinel checks that a rule's playbook exists. |
 | V12 | 13.2 | The smoke test only posts a fixture while the client is in DryRun or Off, and checks for 202, not the audit row. It needs `Responder.Invoke` on the deploy identity (`Grant-AppRoles.ps1 -DeploySmokeTest`). | A fixture must never cause a real action or card. |
+| V13 | 10.8 | Only lock removal raises an alert, not Key Vault access by other identities, or network, Easy Auth and role changes. | Every deployment makes the last three itself, and an Activity Log alert can't leave out one caller, so they'd fire each time. The Key Vault log's identity columns haven't been seen in a tenant yet. Recorded as residual risk R12. |
 | V13 | 7.11 | The weekly report schedule is UTC (default Sunday 22:00 UTC = Monday 08:00 AEST). | Flex Consumption has no `WEBSITE_TIME_ZONE`. |
 | V14 | 10.4 | The responder app registration requests v2 tokens so it can use `api://soar-responder-<client>`; Easy Auth accepts both that URI and the client ID as audience. Tier `none` also allows the Logic App's own outbound IPs. | Entra identifier-URI rules; the `LogicApps` tag may not cover Standard. |
 
@@ -1057,7 +1058,7 @@ sentinel-soar/
   clients/
     _template/                    Copied for each new client
       params.prod.bicepparam      Subscription, region, workspace ID, names
-      params.pilot.bicepparam     Optional: same tenant, pilot scope
+      params.pilot.bicepparam     Optional: same tenant, tries new releases first
       soar.config.json            Protected accounts and groups, protected devices,
                                   approver group, Teams team and channel IDs,
                                   allowlists, known-benign rules, quick-win toggles,
@@ -1105,7 +1106,7 @@ There is no existing test tenant (decision D3). Environments:
 | Environment | Where | Purpose |
 |---|---|---|
 | `dev` | A Microsoft 365 E5 developer sandbox or E5 trial tenant, plus a pay-as-you-go Azure subscription for Sentinel and the kit resources | Kit development and end-to-end tests before a release |
-| `<client>-pilot` (optional) | The client's own tenant, same resource group as prod, pilot scope in config | First deployment at each client: DryRun, then actions only against a pilot group |
+| `<client>-pilot` (optional) | The client's own tenant and Sentinel workspace, in a resource group of its own | Trying a new release of the kit before prod gets it. Only one of the two handles incidents (`deployment.incidentsHandledBy`) |
 | `<client>-prod` | The client's own tenant | Normal running |
 
 **Getting a dev tenant.** Options, cheapest first:
@@ -1119,8 +1120,8 @@ Sentinel runs in an Azure subscription, so any of these also needs an Azure subs
 **Pilot in the client tenant.** Microsoft itself recommends piloting Defender in the production tenant, because a trial lab has no real threats and its settings can't be moved across ([Microsoft Learn](https://learn.microsoft.com/en-us/defender-xdr/pilot-deploy-overview)). The same applies here. Every client starts with:
 
 1. `Soar__Mode=DryRun` for at least one week. Real incidents, full enrichment, write-back and audit, no response API calls.
-2. Then `ApprovalOnly`, with `pilot.scope` in config limiting actions to a pilot group of named test users (an Entra group) and test devices (an MDE tag). Anything outside the pilot scope stays DryRun.
-3. Then pilot scope removed and the agreed Auto actions moved to `Enforce`.
+2. Then `ApprovalOnly`, with `pilot.userGroupId` and `pilot.deviceTag` in config limiting actions to named test users (an Entra group) and test devices (an MDE tag). Anything outside them stays DryRun, and so does anything that isn't about one person or device: blocking an indicator, and closing an incident.
+3. Then the `pilot` block removed and the agreed Auto actions moved to `Enforce`.
 
 ### 13.2 GitHub Actions
 
@@ -1159,7 +1160,7 @@ Self-hosted runners need the .NET SDK, Azure CLI with Bicep, PowerShell 7 and th
 Azure Lighthouse fits the Azure side (Sentinel workspace, resource group, Logic Apps, Function app), and it suits a multi-client kit well: MSP engineers see every client's delegated subscriptions from the MSP tenant.
 
 - The same `infra/lighthouse/delegation.bicep` offer goes to every client, so access is consistent.
-- Suggested authorisations: Microsoft Sentinel Contributor and Logic App Contributor for engineers, Reader for wider staff, Contributor on `rg-soar-prod` for the small deploy group.
+- Suggested authorisations: Microsoft Sentinel Contributor and Logic App Contributor for engineers, Reader for wider staff, Contributor on `rg-soar-prod` for the small deploy group. All are eligible through PIM except Reader, the right to remove the delegation, and User Access Administrator in the limited form below, which Lighthouse doesn't allow to be eligible.
 - Lighthouse can't hand out Owner, and User Access Administrator is only allowed for assigning listed roles to managed identities in the client tenant, through `delegatedRoleDefinitionIds` ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/lighthouse/concepts/tenants-users-roles)). We list Microsoft Sentinel Responder and Microsoft Sentinel Automation Contributor there so the MSP can wire playbook identities without client admin help.
 
 Lighthouse does **not** cover Entra ID, Graph consent or the Defender portal. For those:
