@@ -400,7 +400,7 @@ public class PhishingDecisionTests
             [
                 Copy("73ca4154-58d8-43d0-a890-08dc18c52e6d", "hannah.jarvis@contoso.com", Fail),
                 Copy("73ca4154-58d8-43d0-a890-08dc18c52e6d", "zed@contoso.com", Fail),
-                Copy("99999999-58d8-43d0-a890-08dc18c52e6d", "carol@contoso.com", Fail, near: true),
+                Copy("99999999-58d8-43d0-a890-08dc18c52e6d", "carol@contoso.com", Fail, near: true) with { SameSenderAndSubject = true },
             ],
             ClicksChecked = true,
         });
@@ -410,6 +410,31 @@ public class PhishingDecisionTests
         Assert.All(deletes, d => Assert.Equal(ActionMode.Auto, d.Mode));
         Assert.Equal("hannah.jarvis@contoso.com,preston.morales@contoso.com,zed@contoso.com", deletes[0].Parameters!["recipients"]);
         Assert.EndsWith("(near copy)", deletes[1].Reason, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A phish that also links to a well-known site shares that link domain with ordinary mail. The attacker picks the link,
+    /// so it can't decide whose mail is deleted.
+    /// </summary>
+    [Fact]
+    public void Mail_that_only_shares_a_link_or_attachment_with_a_phish_isnt_deleted_without_asking()
+    {
+        const string Newsletter = "99999999-58d8-43d0-a890-08dc18c52e6d";
+        const string AlsoMalicious = "88888888-58d8-43d0-a890-08dc18c52e6d";
+        var plan = Plan("phish-malicious", new EmailEnrichment
+        {
+            Copies =
+            [
+                Copy(Newsletter, "carol@contoso.com", Pass, near: true),
+                Copy(AlsoMalicious, "dave@contoso.com", Pass, near: true) with { Threats = ["Phish"] },
+            ],
+            ClicksChecked = true,
+        });
+
+        ActionMode ModeOf(string message) => plan.Steps.Single(s => s.ActionName == ActionNames.SoftDeleteEmail && s.TargetId == message).Mode;
+        Assert.Equal(ActionMode.RequiresApproval, ModeOf(Newsletter));
+        Assert.Equal(ActionMode.Auto, ModeOf(AlsoMalicious));
+        Assert.Equal(ActionMode.Auto, ModeOf("73ca4154-58d8-43d0-a890-08dc18c52e6d"));
     }
 
     [Fact]
@@ -481,7 +506,7 @@ public class InboxRuleAndConsentDecisionTests
         var step = Assert.Single(plan.Steps);
         Assert.Equal((ActionNames.DeleteInboxRule, Kit.AliceId, "AQAAAJ5dZp8=", ActionMode.RequiresApproval),
             (step.ActionName, step.TargetId, step.Parameters!["ruleId"], step.Mode));
-        Assert.Contains(plan.Notes, n => n.Contains("Set-Mailbox -Identity \"alice@contoso.com\" -ForwardingSmtpAddress $null", StringComparison.Ordinal));
+        Assert.Contains(plan.Notes, n => n.Contains("Set-Mailbox -Identity 'alice@contoso.com' -ForwardingSmtpAddress $null", StringComparison.Ordinal));
     }
 
     [Fact]

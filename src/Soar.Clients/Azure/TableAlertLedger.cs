@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Azure;
 using Azure.Data.Tables;
 using Soar.Core.State;
 
@@ -13,6 +14,30 @@ public sealed class TableAlertLedger(TableClient table) : IAlertLedger
 {
     private const int Parallel = 10;
 
+    /// <summary>The row that says which run has the alert. A correlation ID is a GUID, so no other row can have this key.</summary>
+    private const string ClaimRow = "claim";
+
+    public async Task<IReadOnlyList<HandledAlert>> ClaimAsync(IReadOnlyCollection<HandledAlert> alerts, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(alerts);
+        var won = await ForEachAsync(alerts, async a =>
+        {
+            var entity = Entity(a, ClaimRow);
+            try
+            {
+                await table.AddEntityAsync(entity, ct).ConfigureAwait(false);
+                return a;
+            }
+            catch (RequestFailedException ex) when (ex.Status == 409)
+            {
+                // Another run's, or this one's: the SDK sends an insert again when it loses the answer to the first.
+                var row = await table.GetEntityIfExistsAsync<TableEntity>(entity.PartitionKey, entity.RowKey, cancellationToken: ct).ConfigureAwait(false);
+                return row is { HasValue: true, Value: { } held } && held.GetString(nameof(HandledAlert.CorrelationId)) == a.CorrelationId ? a : null;
+            }
+        }).ConfigureAwait(false);
+        return [.. won.OfType<HandledAlert>()];
+    }
+
     // One row per run rather than per playbook: a run that failed and started again keeps both correlation IDs, and
     // undo needs both to find everything it did.
     public async Task AddAsync(IReadOnlyCollection<HandledAlert> alerts, CancellationToken ct)
@@ -20,18 +45,19 @@ public sealed class TableAlertLedger(TableClient table) : IAlertLedger
         ArgumentNullException.ThrowIfNull(alerts);
         await ForEachAsync(alerts, async a =>
         {
-            var entity = new TableEntity(Partition(a.AlertId), $"{a.Playbook}|{a.CorrelationId}")
-            {
-                [nameof(HandledAlert.AlertId)] = a.AlertId,
-                [nameof(HandledAlert.Playbook)] = a.Playbook,
-                [nameof(HandledAlert.IncidentArmId)] = a.IncidentArmId,
-                [nameof(HandledAlert.InstanceId)] = a.InstanceId,
-                [nameof(HandledAlert.CorrelationId)] = a.CorrelationId,
-            };
-            await table.UpsertEntityAsync(entity, TableUpdateMode.Replace, ct).ConfigureAwait(false);
+            await table.UpsertEntityAsync(Entity(a, a.CorrelationId), TableUpdateMode.Replace, ct).ConfigureAwait(false);
             return 0;
         }).ConfigureAwait(false);
     }
+
+    private static TableEntity Entity(HandledAlert a, string row) => new(Partition(a.AlertId), $"{a.Playbook}|{row}")
+    {
+        [nameof(HandledAlert.AlertId)] = a.AlertId,
+        [nameof(HandledAlert.Playbook)] = a.Playbook,
+        [nameof(HandledAlert.IncidentArmId)] = a.IncidentArmId,
+        [nameof(HandledAlert.InstanceId)] = a.InstanceId,
+        [nameof(HandledAlert.CorrelationId)] = a.CorrelationId,
+    };
 
     public async Task<IReadOnlyList<HandledAlert>> FindAsync(IReadOnlyCollection<string> alertIds, CancellationToken ct)
     {
@@ -54,24 +80,14 @@ public sealed class TableAlertLedger(TableClient table) : IAlertLedger
         return [.. found.SelectMany(r => r)];
     }
 
-    public async Task<AskedStep?> FindAskedAsync(string stepKey, CancellationToken ct)
-    {
-        var row = await table.GetEntityIfExistsAsync<TableEntity>(AskedPartition(stepKey), stepKey, cancellationToken: ct).ConfigureAwait(false);
-        return row is { HasValue: true, Value: { } e } && e.GetDateTimeOffset(nameof(AskedStep.Until)) is { } until
-            ? new AskedStep(e.GetString(nameof(AskedStep.InstanceId)) ?? "", until)
-            : null;
-    }
+    public Task<Lease?> TryAskAsync(string stepKey, Lease asking, DateTimeOffset now, CancellationToken ct) =>
+        TableLeases.TryTakeAsync(table, AskedPartition(stepKey), stepKey, asking, now, ct);
 
-    public async Task SetAskedAsync(string stepKey, AskedStep asked, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(asked);
-        var entity = new TableEntity(AskedPartition(stepKey), stepKey)
-        {
-            [nameof(AskedStep.InstanceId)] = asked.InstanceId,
-            [nameof(AskedStep.Until)] = asked.Until,
-        };
-        await table.UpsertEntityAsync(entity, TableUpdateMode.Replace, ct).ConfigureAwait(false);
-    }
+    public Task SetAskedAsync(string stepKey, Lease asked, CancellationToken ct) =>
+        TableLeases.SetAsync(table, AskedPartition(stepKey), stepKey, asked, ct);
+
+    public Task ClearAskedAsync(string stepKey, string owner, CancellationToken ct) =>
+        TableLeases.ReleaseAsync(table, AskedPartition(stepKey), stepKey, owner, ct);
 
     /// <summary>An incident can have 150 alerts, so don't send that many requests at once.</summary>
     private static async Task<List<TResult>> ForEachAsync<T, TResult>(IReadOnlyCollection<T> items, Func<T, Task<TResult>> run)

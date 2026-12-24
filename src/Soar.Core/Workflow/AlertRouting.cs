@@ -8,6 +8,12 @@ namespace Soar.Core.Workflow;
 /// <param name="Alerts">Empty when the incident lists no alerts, which means the run is about the whole incident.</param>
 public sealed record AlertMatch(bool Applies, IReadOnlyList<IncidentAlert> Alerts)
 {
+    /// <summary>
+    /// The payload doesn't say enough to tell which alerts these are, so this is all of them. Whatever the playbook
+    /// does to an entity then has to ask first.
+    /// </summary>
+    public bool Unsure { get; init; }
+
     public static AlertMatch No { get; } = new(false, []);
 }
 
@@ -54,7 +60,8 @@ public static class AlertRouting
     /// <list type="bullet">
     /// <item>and none come from its products, someone pointed it at this incident on purpose (by hand, or with a rule
     /// of their own), so it takes the whole incident;</item>
-    /// <item>and some do, the kit's rule fired on the product but the alert is about something else, so it doesn't run.</item>
+    /// <item>and some do, the kit's rule fired on the product but the alert is about something else, so it doesn't run;</item>
+    /// <item>and some don't say which product they're from, it could be either, so it takes them all and asks first.</item>
     /// </list>
     /// </summary>
     public static AlertMatch ForBuiltIn(string playbook, IncidentContext incident)
@@ -65,17 +72,21 @@ public static class AlertRouting
             return new(true, incident.Alerts);
         }
 
+        // With one product on the incident, an alert that doesn't name its product can only be from that one.
+        var only = incident.ProductNames is [var single] ? single : null;
+        bool IsFrom(IncidentAlert alert, Scope scope) =>
+            (alert.ProductName ?? only) is { } product && scope.Products.Any(p => ProductNames.Same(p, product));
+
         var matching = incident.Alerts.Where(a => scopes.Any(s => IsFrom(a, s) && (s.Names is null || s.Names.Any(a.NameContains)))).ToList();
         if (matching.Count > 0)
         {
             return new(true, matching);
         }
 
-        return incident.Alerts.Any(a => scopes.Any(s => s.Products[0] != Sentinel && IsFrom(a, s))) ? AlertMatch.No : new(true, incident.Alerts);
+        return incident.Alerts.Any(a => scopes.Any(s => s.Products[0] != Sentinel && IsFrom(a, s)))
+            ? AlertMatch.No
+            : new(true, incident.Alerts) { Unsure = incident.Alerts.Count > 1 && incident.Alerts.Any(a => (a.ProductName ?? only) is null) };
     }
-
-    private static bool IsFrom(IncidentAlert alert, Scope scope) =>
-        alert.ProductName is { } product && scope.Products.Any(p => ProductNames.Same(p, product));
 
     /// <summary>
     /// The runs to start for <paramref name="matching"/>: one for the alerts no run has had yet, and each earlier run
@@ -88,7 +99,11 @@ public static class AlertRouting
         ArgumentNullException.ThrowIfNull(handled);
         if (matching.Count == 0)
         {
-            return [new(IncidentWorkflow.InstanceIdFor(incident.IncidentArmId, playbook), null, FollowUp: false, IsNew: true)];
+            // Alerts that Sentinel counts but doesn't list have no IDs to remember. The count is the only sign that there's
+            // a new one. Notify is about the incident, so it still runs once.
+            string[] unlisted = playbook != PlaybookTypes.Notify && incident is { AlertCount: > 0 and var count, Alerts.Count: 0 }
+                ? [$"unlisted {count.ToString(System.Globalization.CultureInfo.InvariantCulture)}"] : [];
+            return [new(IncidentWorkflow.InstanceIdFor(incident.IncidentArmId, playbook, unlisted), null, FollowUp: false, IsNew: true)];
         }
 
         var ids = matching.Select(a => a.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);

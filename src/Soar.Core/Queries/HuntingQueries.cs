@@ -62,7 +62,7 @@ public static class HuntingQueries
         | project Timestamp, NetworkMessageId, RecipientEmailAddress, SenderFromAddress, Subject, ThreatTypes,
             LatestDeliveryLocation, Spf = tostring(auth.SPF), Dkim = tostring(auth.DKIM),
             Dmarc = tostring(auth.DMARC), CompAuth = tostring(auth.CompAuth),
-            IsNearCopy = tolower(NetworkMessageId) !in (ids)
+            IsNearCopy = tolower(NetworkMessageId) !in (ids), SameSenderAndSubject = pair in (pairs)
         | take {maxRows}
         """;
 

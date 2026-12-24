@@ -31,6 +31,15 @@ public class RetryPolicyTests
     public void Only_429_or_safe_method_failures_are_retried(string method, HttpStatusCode status, bool expected) =>
         Assert.Equal(expected, RetryPolicy.ShouldRetry(new HttpMethod(method), status, null));
 
+    /// <summary>A hunting query or a group check is a POST, but asking twice changes nothing.</summary>
+    [Fact]
+    public void A_post_that_only_reads_is_retried_like_a_get()
+    {
+        Assert.True(RetryPolicy.ShouldRetry(HttpMethod.Post, HttpStatusCode.ServiceUnavailable, null, readOnly: true));
+        Assert.True(RetryPolicy.ShouldRetry(HttpMethod.Post, null, new HttpRequestException(), readOnly: true));
+        Assert.False(RetryPolicy.ShouldRetry(HttpMethod.Post, HttpStatusCode.Forbidden, null, readOnly: true));
+    }
+
     [Fact]
     public void Network_errors_retry_only_for_get()
     {

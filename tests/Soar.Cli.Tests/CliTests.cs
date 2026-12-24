@@ -173,6 +173,18 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void Review_warns_about_automatic_closes_and_changed_conditions()
+    {
+        const string Close = """{ "do": "close-incident", "when": { "fact": "incident.relatedCount", "atMost": 0 }, "with": { "classification": "BenignPositive", "comment": "c" } }""";
+        static string Risk(string level) => $$"""{ "do": "revoke-sessions", "when": { "fact": "user.riskLevel", "is": "{{level}}" } }""";
+        string Warnings(string before, string after) => Review(new() { ["playbooks/a-a.json"] = Playbook("a-a", after, tests: "") }, new() { ["playbooks/a-a.json"] = Playbook("a-a", before, tests: "") });
+
+        Assert.Contains("now does `close-incident` without asking", Warnings(Risk("high"), Close), StringComparison.Ordinal);
+        Assert.Contains("does `revoke-sessions` without asking anyone, and when it does has changed", Warnings(Risk("high"), Risk("low")), StringComparison.Ordinal);
+        Assert.DoesNotContain("without asking", Warnings(Risk("high"), Risk("high") + " "), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Review_explains_client_changes_and_flags_the_risky_ones()
     {
         var text = Review(

@@ -124,6 +124,8 @@ public sealed class SetIncidentSeverityAction(ActionServices services, IIncident
 
     public override string Name => ActionNames.SetIncidentSeverity;
 
+    protected override string IdempotencyTarget(ActionRequest request) => $"{request.TargetId}|{request.GetParameter(SeverityParameter)}";
+
     protected override string? CheckParameters(ActionRequest request) =>
         TrySeverity(request, out _) ? null : "The severity must be Informational, Low, Medium or High.";
 

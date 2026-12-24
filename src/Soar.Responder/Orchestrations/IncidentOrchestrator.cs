@@ -52,6 +52,9 @@ internal sealed class DurableWorkflowOperations(TaskOrchestrationContext context
     public Task<ApprovalCheck> ValidateApprovalAsync(ValidateApprovalInput input) =>
         context.CallActivityAsync<ApprovalCheck>(nameof(SoarActivities.ValidateApprovalActivity), input, Retry);
 
+    public Task AuditNotRunAsync(WriteBackInput input) =>
+        context.CallActivityAsync(nameof(SoarActivities.AuditNotRunActivity), input, Retry);
+
     public Task WriteBackAsync(WriteBackInput input) =>
         context.CallActivityAsync(nameof(SoarActivities.WriteBackActivity), input, Retry);
 

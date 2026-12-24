@@ -79,9 +79,9 @@ STRIDE: **S**poofing, **T**ampering, **R**epudiation, **I**nformation disclosure
 
 | ID | STRIDE | Threat | Controls | Where | Status |
 |---|---|---|---|---|---|
-| TM-06 | E | Automation acts on a break-glass account, admin or critical device | Protected identity guard (group, 12 protected directory roles active or eligible, UPN patterns) and protected device guard (tag, group, list) run inside every action. Fail closed: missing config is `misconfigured`, a lookup error is `guard-error`, both refuse. A hit raises a High Sentinel incident | `ProtectedIdentityGuard`, `ProtectedDeviceGuard`, `sentinelAnalyticsRules.bicep` | Mitigated |
+| TM-06 | E | Automation acts on a break-glass account, admin or critical device | Protected identity guard (group, 12 protected directory roles, active or eligible, held directly or through a group, UPN patterns) and protected device guard (tag, group, list) run inside every action. Fail closed: missing config is `misconfigured`, a lookup error is `guard-error`, both refuse. A hit raises a High Sentinel incident | `ProtectedIdentityGuard`, `ProtectedDeviceGuard`, `sentinelAnalyticsRules.bicep` | Mitigated |
 | TM-07 | E | Compromised responder identity, or a logic bug, acts at scale | App roles granted per enabled quick win only; dangerous roles never granted (`Directory.ReadWrite.All`, `Mail.Send`, any `RoleManagement.ReadWrite.*`); fan-out caps (5 users, 10 devices, 20 indicators) force approval; idempotency key per incident, action and target; kill switch re-read on every action; runaway-automation detection; new clients start in `DryRun` | `SoarPermissionMap.psd1`, `DecisionEngine`, `ResponseActionBase` | Partly (managed identities can't be covered by Conditional Access, see R4) |
-| TM-14 | T | A retried POST repeats an isolation or disable | POSTs never retried on 5xx or timeout, only on 429; idempotency record; pending Defender action checked first | `RetryPolicy`, `ResponseActionBase` | Mitigated |
+| TM-14 | T | A retried POST repeats an isolation or disable | POSTs never retried on 5xx or timeout, only on 429; idempotency record and a lease while it runs; pending Defender action checked first | `RetryPolicy`, `ResponseActionBase` | Mitigated |
 | TM-15 | I | Paginated API response redirects the token to another host | `JsonApiClient` refuses an `@odata.nextLink` on another host; path segments are URI-escaped | `JsonApiClient` | Mitigated |
 
 ### 4.4 Secrets, state and audit
@@ -194,6 +194,7 @@ Items from [architecture.md section 9](architecture.md#9-residual-risks-and-open
 | R8 | No secret or dependency scanning in CI | TM-08, TM-16 | DESIGN 13.2 lists it; not built | Enable GitHub secret scanning and push protection; `dotnet list package --vulnerable` in CI |
 | R9 | `MailboxSettings.ReadWrite` is tenant-wide | TM-07 | No narrower Graph role | Exchange RBAC for Applications to scope it to user mailboxes (to verify) |
 | R10 | Not yet proven against a tenant with Defender licences | All | The dev tenant has none | DESIGN 19 lists what's left |
+| R11 | Someone who is only *eligible to join* a group that holds an admin role (PIM for Groups) isn't recognised as an admin until they activate it | TM-06 | Reading those eligibilities needs another Graph permission (`PrivilegedEligibilitySchedule.Read.AzureADGroup`), which nothing else in the kit needs | Put those people in `SOAR-Protected-Identities`, or match their UPNs with `protectedIdentities.upnPatterns` |
 
 ## 9. Keeping this model current
 

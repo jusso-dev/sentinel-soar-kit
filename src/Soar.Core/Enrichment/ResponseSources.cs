@@ -54,7 +54,10 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
                 r.Str("LatestDeliveryLocation"),
                 new EmailAuthResult(r.Str("Spf"), r.Str("Dkim"), r.Str("Dmarc"), r.Str("CompAuth")),
                 r.Date("Timestamp"),
-                string.Equals(r.Str("IsNearCopy"), "true", StringComparison.OrdinalIgnoreCase)))
+                string.Equals(r.Str("IsNearCopy"), "true", StringComparison.OrdinalIgnoreCase))
+            {
+                SameSenderAndSubject = string.Equals(r.Str("SameSenderAndSubject"), "true", StringComparison.OrdinalIgnoreCase),
+            })
             .Where(c => EntityValidator.IsNetworkMessageId(c.NetworkMessageId) && EntityValidator.IsEmailAddress(c.Recipient))
             .ToList();
         var truncated = copies.Count > config.Phishing.MaxCopies;
@@ -75,7 +78,8 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
         var clicksChecked = false;
         if (config.Licences.DefenderForOffice365Plan >= 2)
         {
-            var clickIds = ids.Concat(copies.Select(c => c.NetworkMessageId)).Distinct(StringComparer.OrdinalIgnoreCase).Take(200).ToList();
+            // Not the loose matches: a click on a link in somebody's ordinary mail isn't a click on this phish.
+            var clickIds = ids.Concat(copies.Where(c => c.SharesVerdict).Select(c => c.NetworkMessageId)).Distinct(StringComparer.OrdinalIgnoreCase).Take(200).ToList();
             var clickRows = await hunting.QueryAsync(HuntingQueries.UrlClicks(clickIds, window), window, ct).ConfigureAwait(false);
             clicks = [.. clickRows.Select(r => new UrlClick(
                     r.Str("AccountUpn") ?? "", r.Str("Url") ?? "", r.Str("ActionType") ?? "",
@@ -98,6 +102,25 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
 
     internal static List<string> SplitThreats(string? value) =>
         string.IsNullOrWhiteSpace(value) ? [] : [.. value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+}
+
+/// <summary>
+/// How many of an incident's accounts are looked up one by one. Reading is safe, so this is well above the cap on acting
+/// (<see cref="FanOutOptions.MaxUsers"/>), and what's left out is always named: "nothing found" has to mean "looked".
+/// </summary>
+internal static class AccountLimit
+{
+    public const int Max = 50;
+
+    public static IEnumerable<string> Note(IReadOnlyList<AccountEntity> accounts, string what)
+    {
+        if (accounts.Count > Max)
+        {
+            var rest = accounts.Skip(Max).Select(a => a.Upn ?? a.TargetId).ToList();
+            yield return $"Only the first {Max} of {accounts.Count} accounts were checked for {what}. Not checked: "
+                + string.Join(", ", rest.Take(10)) + (rest.Count > 10 ? $" and {rest.Count - 10} more" : "") + ".";
+        }
+    }
 }
 
 /// <summary>
@@ -127,7 +150,7 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
     {
         var config = options.CurrentValue;
         var findings = new List<InboxRuleFinding>();
-        foreach (var account in incident.Accounts.Take(config.FanOut.MaxUsers))
+        foreach (var account in incident.Accounts.Take(AccountLimit.Max))
         {
             var folders = new Dictionary<string, string?>(StringComparer.Ordinal);
             foreach (var rule in await rules.ListInboxRulesAsync(account.TargetId, ct).ConfigureAwait(false))
@@ -143,7 +166,7 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
             }
         }
 
-        return incident.With(e => e with { InboxRules = findings });
+        return incident.With(e => e with { InboxRules = findings, Notes = [.. e.Notes, .. AccountLimit.Note(incident.Accounts, "inbox rules")] });
     }
 
     /// <summary>Pure and testable: is this rule suspicious, and why.</summary>
@@ -225,6 +248,8 @@ public sealed class OAuthGrantEnrichmentSource(IOAuthGrantClient grants, IUserDi
         "SMTP.Send", "Mail.Send", "user_impersonation",
     ];
 
+    private const int MaxApplications = 5;
+
     public string Name => "oauth grants";
     public int Order => 70;
 
@@ -236,12 +261,17 @@ public sealed class OAuthGrantEnrichmentSource(IOAuthGrantClient grants, IUserDi
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
         var config = options.CurrentValue;
-        var notes = new List<string>();
+        var notes = AccountLimit.Note(incident.Accounts, "app consents").ToList();
         var findings = new List<OAuthGrantFinding>();
+        if (incident.Applications.Count > MaxApplications)
+        {
+            notes.Add($"Only the first {MaxApplications} of {incident.Applications.Count} apps were checked. Not checked: "
+                + $"{string.Join(", ", incident.Applications.Skip(MaxApplications).Take(10).Select(a => a.Name ?? a.AppId))}.");
+        }
 
         // Resolve incident accounts to object IDs; a grant is in scope only for these users.
         var users = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var account in incident.Accounts.Take(config.FanOut.MaxUsers))
+        foreach (var account in incident.Accounts.Take(AccountLimit.Max))
         {
             var user = await directory.GetUserAsync(account.TargetId, ct).ConfigureAwait(false);
             if (user is not null)
@@ -250,7 +280,7 @@ public sealed class OAuthGrantEnrichmentSource(IOAuthGrantClient grants, IUserDi
             }
         }
 
-        foreach (var app in incident.Applications.Take(5))
+        foreach (var app in incident.Applications.Take(MaxApplications))
         {
             var sp = await grants.GetServicePrincipalByAppIdAsync(app.AppId, ct).ConfigureAwait(false);
             if (sp is null)

@@ -35,8 +35,16 @@ public sealed class CloseIncidentAction(ActionServices services, IIncidentWriter
     {
         TryClassification(request, out var classification);
         var comment = request.GetParameter(CommentParameter) ?? request.Reason;
-        await incidents.CloseAsync(request.TargetId, classification, $"SOAR: {comment}", ct).ConfigureAwait(false);
-        return ActionResult.Succeeded($"Incident closed as {classification}.");
+        if (request.Incident is not { } seen)
+        {
+            return ActionResult.Skipped("Not closed: what the incident looked like when this was decided isn't known.", GuardCodes.IncidentChanged);
+        }
+
+        // Defender can add an alert at any time, and an approval can take hours.
+        var assessed = new AssessedIncident(Math.Max(seen.AlertCount ?? 0, seen.Alerts.Count), seen.Severity);
+        return await incidents.CloseAsync(request.TargetId, classification, $"SOAR: {comment}", assessed, ct).ConfigureAwait(false) is { } change
+            ? ActionResult.Skipped($"Not closed: {change} Somebody needs to look at it.", GuardCodes.IncidentChanged)
+            : ActionResult.Succeeded($"Incident closed as {classification}.");
     }
 
     private static bool TryClassification(ActionRequest request, out IncidentClassification value) =>

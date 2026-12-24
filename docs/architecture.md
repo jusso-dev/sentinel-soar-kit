@@ -242,7 +242,7 @@ Nothing in an incident payload is trusted. Entity values are format-validated be
 2. The workflow POSTs to `/api/incidents/{playbookType}` with its managed identity and fails its run if the responder doesn't return 202, so failures show in Sentinel and the Logic App run-failure alert.
 3. The responder starts (or dedupes) the orchestration, narrows the incident to the entities on the matching alerts, enriches and plans.
 4. Approval-gated steps: the responder calls the `approval` workflow with the card and the orchestration instance ID. The URL comes from Key Vault; the workflow builds the callback URL itself from its own app settings.
-5. The card is posted to the SOC channel and the workflow waits.
+5. The card is posted to the SOC channel and the workflow waits. It lists every action it covers; a plan of more than 20 takes several cards, one after the other.
 6. An approver responds.
 7. The workflow POSTs the decision to `/api/approvals/{instanceId}` with its managed identity (same T4 checks). The responder accepts it only for a running instance.
 8. The responder re-validates the approver (UPN resolves, account enabled, member of `SOAR-Approvers`, not a target of the card). A response from anyone else re-posts the card for the remaining time, up to 3 rounds. Each action then re-checks the kill switch mode, the guards and its idempotency key before calling Graph or Defender.
@@ -281,7 +281,7 @@ The Aspire AppHost (`src/Soar.AppHost`) is a local development harness only. It 
 | Runaway limit | A JSON playbook that runs more than 25 times in an hour (configurable) needs approval for everything. A count that fails means the same | `JsonPlaybookService` |
 | Fan-out caps | 5 users, 10 devices, 20 indicators per incident; above that, approval is forced | `DecisionEngine` |
 | Approval | Named approver in `SOAR-Approvers`, no self-approval, re-validated in code | `Core/Approvals` |
-| Idempotency | `sha256(incident + action + target)` in Table Storage; one orchestration per incident, type and set of alerts; an alert ledger, so no alert is handled twice; pending Defender actions checked first | `ResponseActionBase`, Durable instance IDs |
+| Idempotency | `sha256(incident + action + target)` in Table Storage, which runs out after 4 or 24 hours for actions that can need doing again; a lease, so two runs that reach the same action at once run it once; one orchestration per incident, type and set of alerts; an alert ledger, so no alert is handled twice; pending Defender actions checked first | `ResponseActionBase`, Durable instance IDs |
 | Least privilege | Per-quick-win app roles; separate deploy and runtime identities; set-only vault role | Section 4 |
 | Audit | `SoarAudit_CL` (one row per step), App Insights with correlation IDs, Entra audit log and Defender action centre as independent records | Section 2.2 |
 | Detection on the kit itself | Analytics rules: action on a protected target, runaway automation, failed actions. Metric alerts: Logic App run failures, Function exceptions; log alert: zero invocations | `sentinelAnalyticsRules.bicep`, `monitoringAlerts.bicep` |
@@ -364,7 +364,7 @@ Every HTTP client shares one resilience policy (`Soar.Clients/Http/RetryPolicy.c
 | Response | Retried? |
 |---|---|
 | 429 | Always, any method, honouring `Retry-After` |
-| 5xx, 408, connection errors, timeouts | GET and HEAD only. A POST (isolate, disable, block) is never retried on these, because the first attempt may have succeeded; idempotency and the operator decide instead |
+| 5xx, 408, connection errors, timeouts | GET, HEAD, and POSTs that only read (hunting queries, group checks). A POST that changes something (isolate, disable, block) is never retried on these, because the first attempt may have succeeded; idempotency and the operator decide instead |
 | Limits | 4 retries with jitter, 60 s per attempt, 3 minutes in total, circuit breaker sampled over 2 minutes |
 
 ## 11. The orchestration
@@ -397,7 +397,7 @@ There is one orchestration per incident, playbook and set of alerts. The instanc
    - Approved steps run in order with `ApprovedBy` set to the approver's UPN.
 5. **`WriteBackActivity`** writes one audit row for every step that never ran (`skip:<code>`), the incident comment and the labels. A label failure is logged, not fatal.
 
-Retries: `PlanActivity`, `RequestApprovalActivity`, `ValidateApprovalActivity` and `WriteBackActivity` retry 3 times (5 s first interval, backoff ×2). `RunStepActivity` has no Durable retry; a response action must not be repeated blind, so idempotency and the HTTP policy handle it. An exception from a step becomes Failed `activity-failed` and the remaining steps and the write-back still run.
+Retries: `PlanActivity`, `RequestApprovalActivity`, `ValidateApprovalActivity`, `AuditNotRunActivity` and `WriteBackActivity` retry 3 times (5 s first interval, backoff ×2). `RunStepActivity` has no Durable retry; a response action must not be repeated blind, so idempotency and the HTTP policy handle it. An exception from a step becomes Failed `activity-failed` and the remaining steps and the write-back still run.
 
 ## 12. The action pipeline
 
@@ -408,7 +408,7 @@ Every response action derives from `ResponseActionBase`, which runs the same che
 | Step | Check | On refusal |
 |---|---|---|
 | 1 | Kill switch: the mode is not `Off` (a JSON playbook's own mode applies when it's stricter than `Soar:Mode`), and `Soar:Actions:<Name>:Enabled` is not false. Options are re-read for every action, so flipping the mode stops actions already queued | `disabled` |
-| 2 | Idempotency: `sha256(upper(incident ARM ID), action, upper(target))`. A repeat returns the stored result and does nothing. If the lookup itself fails, the action does not run | `duplicate`, or Failed `idempotency-error` |
+| 2 | Idempotency: `sha256(upper(incident ARM ID), action, upper(target))`. A repeat returns the stored result and does nothing, for as long as it counts as done ([DESIGN.md](../DESIGN.md) 9.4). If the lookup itself fails, the action does not run | `duplicate`, or Failed `idempotency-error` |
 | 3 | Guards, failing closed: protected identity (group, protected directory role active or eligible, UPN pattern), protected device (tag, group, list), allowlists, target format | Skipped with the guard code, e.g. `protected`, `guard-error` |
 | 4 | Approval: an approval-gated action never runs without a named approver | Skipped |
 | 5 | `DryRun`: everything above, then stop without the API call | `dry-run` |
@@ -467,7 +467,7 @@ After planning, the fan-out caps (5 users, 10 devices, 20 indicators per inciden
 | Store | Where | Contents | Access |
 |---|---|---|---|
 | Durable task hub `SoarResponder` | `stsoarfn` tables (`SoarResponderInstances`, `SoarResponderHistory`), queues and blobs | Orchestration state, history, pending approvals (the external event wait) | `id-soar-responder` only; shared key off |
-| `SoarIdempotency` table | `stsoarfn` | PartitionKey = first 2 hex of the key, RowKey = key; `Status`, `Message`, `ExternalId`, `ErrorCode` | `id-soar-responder` only |
+| `SoarIdempotency` table | `stsoarfn` | PartitionKey = first 2 hex of the key, RowKey = key; `Status`, `Message`, `ExternalId`, `ErrorCode`, `At`. Leases are in `doing-` and `asked-` partitions | `id-soar-responder` only |
 | Undo records and run counts | Same table, partitions `undo-<hash>` and `runs` | What was done and how to reverse it, for each incident; how often each JSON playbook ran this hour | `id-soar-responder` only |
 | Alert ledger | Same table, partitions `alert-<hash>` and `asked-<hex>` | Which run of which playbook had each alert, and which steps are on an approval card that hasn't timed out | `id-soar-responder` only |
 | JSON playbook bundle | `stsoarfn` container `soar-content`, blob `playbooks.json` | The client's playbooks with their modes, tenant ID and Git commit. No secrets | Deploy identity writes, responder reads |

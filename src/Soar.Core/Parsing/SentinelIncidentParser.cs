@@ -315,6 +315,7 @@ public static class SentinelIncidentParser
                 Truncate(GetString(item, "properties", "productName"), 128))
             {
                 Tactics = GetStringArray(item, "properties", "tactics"),
+                Severity = Enum.TryParse<IncidentSeverity>(GetString(item, "properties", "severity"), ignoreCase: true, out var severity) && Enum.IsDefined(severity) ? severity : null,
                 AppIds = CustomDetailAppIds(GetString(item, "properties", "additionalData", "Custom Details")),
             });
         }

@@ -109,7 +109,19 @@ public sealed record EmailCopy(
     string? DeliveryLocation,
     EmailAuthResult Authentication,
     DateTimeOffset? Timestamp,
-    bool IsNearCopy);
+    bool IsNearCopy)
+{
+    /// <summary>Same sender and subject as a reported message, which is how one campaign looks in many mailboxes.</summary>
+    public bool SameSenderAndSubject { get; init; }
+
+    /// <summary>
+    /// Whether a malicious verdict on the reported message says anything about this one. A link domain or an attachment
+    /// in common doesn't: a phish that also links to a well-known site, or carries a supplier's logo, shares them with
+    /// a lot of ordinary mail, and the attacker chooses which.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool SharesVerdict => !IsNearCopy || SameSenderAndSubject || Threats.Any(Decisions.DecisionEngine.MaliciousThreats.Contains);
+}
 
 /// <summary>SPF, DKIM, DMARC and composite authentication from <c>EmailEvents.AuthenticationDetails</c>.</summary>
 public sealed record EmailAuthResult(string? Spf, string? Dkim, string? Dmarc, string? CompAuth)

@@ -105,7 +105,7 @@ public sealed class Kit
         Actions = new ActionCatalog(
         [
             new RevokeSessionsAction(Services, IdentityGuard, Identity),
-            new DisableUserAction(Services, IdentityGuard, Identity),
+            new DisableUserAction(Services, IdentityGuard, Identity, Directory),
             new ConfirmCompromisedAction(Services, IdentityGuard, Identity, Directory),
             new IsolateDeviceAction(Services, DeviceGuard, Defender),
             new RunAvScanAction(Services, DeviceGuard, Defender),

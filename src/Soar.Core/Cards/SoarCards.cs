@@ -42,6 +42,49 @@ public static class SoarCards
 {
     public const string TenantAllowBlockListUrl = "https://security.microsoft.com/tenantAllowBlockList";
 
+    /// <summary>
+    /// Actions on one approval card. Teams refuses a message over 28 KB, and a list longer than this gets approved without
+    /// being read.
+    /// </summary>
+    public const int MaxStepsPerCard = 20;
+
+    private const int MaxStepText = 400;
+
+    /// <summary>
+    /// The steps for each card, in order. A plan can have hundreds: going over the fan-out cap is what sends a long one to
+    /// approvers. Actions on the same target stay together where they fit.
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<PlannedStep>> SplitForApproval(IReadOnlyList<PlannedStep> steps)
+    {
+        ArgumentNullException.ThrowIfNull(steps);
+        var cards = new List<List<PlannedStep>> { new() };
+        foreach (var target in steps.GroupBy(s => $"{s.TargetKind}|{s.TargetId}", StringComparer.OrdinalIgnoreCase))
+        {
+            foreach (var part in target.Chunk(MaxStepsPerCard))
+            {
+                if (cards[^1].Count > 0 && cards[^1].Count + part.Length > MaxStepsPerCard)
+                {
+                    cards.Add([]);
+                }
+
+                cards[^1].AddRange(part);
+            }
+        }
+
+        return cards;
+    }
+
+    /// <summary>
+    /// A value inside a command somebody will paste into PowerShell. Single quotes: in double ones, <c>$(...)</c> in a
+    /// sender's address would run.
+    /// </summary>
+    public static string PowerShellQuote(string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        // PowerShell also ends a single-quoted string at a curly quote.
+        return "'" + string.Concat(value.Select(c => c is '\'' or '\u2018' or '\u2019' or '\u201A' or '\u201B' ? new string(c, 2) : c.ToString())) + "'";
+    }
+
     /// <summary>Approval card. Action.Submit data is <c>{"action":"approve"}</c> or <c>{"action":"deny"}</c>; the comment input id is <c>comment</c>.</summary>
     public static JsonObject Approval(ApprovalRequest request)
     {
@@ -53,20 +96,23 @@ public static class SoarCards
             .Fact("Incident", incident?.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? Tail(request.IncidentArmId))
             .Fact("Playbook", request.Playbook)
             .Fact("Decide within", FormatDuration(request.Timeout))
-            .Heading("Proposed actions", size: "Default")
-            .List(request.Steps.Select(DescribeStep));
+            .Fact("Card", request.Cards > 1 ? $"{request.Card} of {request.Cards}. The rest follow when this one is answered" : null)
+            .Heading($"Proposed actions ({request.Steps.Count})", size: "Default")
+            .Text("Approve runs every action listed here, and nothing else.", subtle: true)
+            // Never shortened: an approver can't agree to what isn't on the card. SplitForApproval keeps it short enough.
+            .List(request.Steps.Select(DescribeStep), int.MaxValue, MaxStepText);
 
         if (incident?.Enrichment is { } enrichment)
         {
             AddEnrichment(card, enrichment);
         }
 
-        var senders = incident?.MailMessages.Select(m => m.Sender).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? [];
+        var senders = incident?.MailMessages.Select(m => m.Sender).Where(Validation.EntityValidator.IsEmailAddress).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? [];
         if (senders.Count > 0)
         {
             card.Heading("Block the sender (manual)", size: "Default")
                 .Text("In the Defender portal: Tenant Allow/Block List, Senders, Block. Or in Exchange Online PowerShell:", subtle: true)
-                .List(senders.Select(s => $"New-TenantAllowBlockListItems -ListType Sender -Block -Entries \"{s}\" -ExpirationDate {(incident?.Enrichment?.EnrichedAt ?? DateTimeOffset.UtcNow).AddDays(30):yyyy-MM-dd}"), 5, 400)
+                .List(senders.Select(s => $"New-TenantAllowBlockListItems -ListType Sender -Block -Entries {PowerShellQuote(s)} -ExpirationDate {(incident?.Enrichment?.EnrichedAt ?? DateTimeOffset.UtcNow).AddDays(30):yyyy-MM-dd}"), 5, 400)
                 .OpenUrl("Tenant Allow/Block List", TenantAllowBlockListUrl);
         }
 
@@ -201,10 +247,23 @@ public static class SoarCards
             + (incident.IncidentUrl is null ? "" : $"<p><a href=\"{E(incident.IncidentUrl)}\">Open incident</a></p>");
     }
 
+    /// <summary>A message can have hundreds of recipients. The number is what matters, and has to survive the length limit.</summary>
+    private static string Shorten(string key, string value)
+    {
+        const int Shown = 3;
+        if (key != Actions.Email.SoftDeleteEmailAction.RecipientsParameter)
+        {
+            return value;
+        }
+
+        var recipients = Actions.Email.SoftDeleteEmailAction.ParseRecipients(value);
+        return recipients.Count <= Shown ? string.Join(", ", recipients) : $"{recipients.Count} mailboxes ({string.Join(", ", recipients.Take(Shown))}, ...)";
+    }
+
     public static string DescribeStep(PlannedStep step)
     {
         ArgumentNullException.ThrowIfNull(step);
-        var shown = step.Parameters?.Where(kv => kv.Key != "summary").Select(kv => $"{kv.Key}: {kv.Value}").ToList() ?? [];
+        var shown = step.Parameters?.Where(kv => kv.Key != "summary").Select(kv => $"{kv.Key}: {Shorten(kv.Key, kv.Value)}").ToList() ?? [];
         var detail = shown.Count > 0 ? $" ({string.Join(", ", shown)})" : "";
         var summary = step.Parameters?.GetValueOrDefault("summary");
         // The incident's ARM ID means nothing to an approver.

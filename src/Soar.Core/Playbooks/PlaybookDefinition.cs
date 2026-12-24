@@ -74,7 +74,10 @@ public sealed record PlaybookTrigger
         var alerts = incident.Alerts.Where(a => Any(AlertNameContains, a.NameContains)
             && AnyProduct(products ? a.ProductName is { } p ? [p] : [] : incident.ProductNames)
             && AnyTactic(tactics ? a.Tactics : incident.Tactics)).ToList();
-        return alerts.Count > 0 ? new(true, alerts) : AlertMatch.No;
+        // With several products on the incident, "one of these alerts is from Defender" doesn't say which.
+        var unsure = incident.Alerts.Count > 1
+            && ((Products.Count > 0 && !products && incident.ProductNames.Count > 1) || (Tactics.Count > 0 && !tactics && incident.Tactics.Count > 1));
+        return alerts.Count > 0 ? new(true, alerts) { Unsure = unsure } : AlertMatch.No;
     }
 
     private bool AnyProduct(IReadOnlyList<string> have) => Any(Products, p => have.Any(h => ProductNames.Same(p, h)));

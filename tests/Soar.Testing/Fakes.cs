@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Soar.Core.Abstractions;
+using Soar.Core.Model;
 
 namespace Soar.Testing;
 
@@ -134,6 +135,11 @@ public sealed class FakeDefenderClient : IDefenderClient
     public Task<MachineActionResult> StopAndQuarantineFileAsync(string machineId, string sha1, string comment, CancellationToken ct) =>
         Action($"quarantine:{sha1}:{machineId}");
 
+    /// <summary>Entries the client made, by value.</summary>
+    public Dictionary<string, ExistingIndicator> Existing { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public Task<ExistingIndicator?> FindIndicatorAsync(IndicatorType type, string value, CancellationToken ct) => Task.FromResult(Existing.GetValueOrDefault(value));
+
     public Task<string> SubmitIndicatorAsync(IndicatorSubmission indicator, CancellationToken ct)
     {
         Indicators.Add(indicator);
@@ -198,10 +204,18 @@ public sealed class FakeIncidentWriter : IIncidentWriter
         return Task.CompletedTask;
     }
 
-    public Task CloseAsync(string incidentArmId, Soar.Core.Model.IncidentClassification classification, string comment, CancellationToken ct)
+    /// <summary>The incident as it is by the time something tries to close it. Null: it hasn't changed.</summary>
+    public AssessedIncident? Live { get; set; }
+
+    public Task<string?> CloseAsync(string incidentArmId, Soar.Core.Model.IncidentClassification classification, string comment, AssessedIncident assessed, CancellationToken ct)
     {
+        if (Live is { } live && (live.Alerts > assessed.Alerts || live.Severity > assessed.Severity))
+        {
+            return Task.FromResult<string?>($"it has {live.Alerts} alerts now.");
+        }
+
         Closed.Add((incidentArmId, classification, comment));
-        return Task.CompletedTask;
+        return Task.FromResult<string?>(null);
     }
 
     public Task AddCommentAsync(string incidentArmId, string message, CancellationToken ct)

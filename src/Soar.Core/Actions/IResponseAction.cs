@@ -15,6 +15,12 @@ public interface IResponseAction
     /// <summary>True when <see cref="RollbackAsync"/> can really undo the action, so it's offered by the undo playbook.</summary>
     bool CanUndo { get; }
 
+    /// <summary>
+    /// How long having done it counts as done, on one incident. Null means for good. Revoking sessions stops the attacker
+    /// who's there now, not one who signs in again tomorrow, so a new alert then has to be able to do it again.
+    /// </summary>
+    TimeSpan? DoneFor { get; }
+
     /// <summary>The mode for this specific request. Most actions return <see cref="DefaultMode"/>.</summary>
     ActionMode ModeFor(ActionRequest request);
 
@@ -28,6 +34,17 @@ public interface IResponseAction
 
     /// <summary>Undoes the action. The caller has already checked <paramref name="approvedBy"/>; it's recorded in the audit row.</summary>
     Task<ActionResult> RollbackAsync(ActionRecord record, CancellationToken ct, string? approvedBy = null);
+}
+
+public static class ResponseActionExtensions
+{
+    /// <summary>Whether something done earlier still counts as done (<see cref="IResponseAction.DoneFor"/>).</summary>
+    public static bool StillDone(this IResponseAction action, State.DoneAction done, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        ArgumentNullException.ThrowIfNull(done);
+        return action.DoneFor is not { } period || now - done.At < period;
+    }
 }
 
 /// <summary>Finds actions by name.</summary>

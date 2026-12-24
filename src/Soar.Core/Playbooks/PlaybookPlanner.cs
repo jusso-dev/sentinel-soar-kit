@@ -254,8 +254,8 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
             new Dictionary<string, string> { [BlockIndicatorAction.IndicatorTypeParameter] = indicator.Type.ToString() }, ask);
     }
 
-    // As in the built-in phishing playbook (DESIGN.md 7.1): copies of a malicious email inherit its verdict, and a
-    // search that hit the cap isn't acted on without a person.
+    // As in the built-in phishing playbook (DESIGN.md 7.1): copies of a malicious email inherit its verdict, mail that only
+    // shares a link domain or an attachment with it doesn't, and a search that hit the cap isn't acted on without a person.
     private static List<Target> Emails(FactContext context, List<string> notes)
     {
         var incident = context.Incident;
@@ -264,6 +264,8 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
         var messages = incident.MailMessages
             .Concat((email?.Copies ?? []).Select(c => new MailMessageEntity(c.NetworkMessageId, c.Recipient, c.Sender, c.Subject, c.Threats, null))).ToList();
         var malicious = messages.Any(m => reported.Contains(m.NetworkMessageId) && m.Threats.Any(DecisionEngine.MaliciousThreats.Contains));
+        var loose = (email?.Copies ?? []).GroupBy(c => c.NetworkMessageId, StringComparer.OrdinalIgnoreCase)
+            .Where(g => !reported.Contains(g.Key) && !g.Any(c => c.SharesVerdict)).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var mailboxes = messages.GroupBy(m => m.NetworkMessageId, StringComparer.OrdinalIgnoreCase)
             .Sum(g => g.Select(m => m.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Count());
         var overCap = email is { CopiesTruncated: true } || mailboxes > context.Config.Phishing.MaxCopies;
@@ -279,7 +281,7 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
             new Dictionary<string, string>
             {
                 [SoftDeleteEmailAction.RecipientsParameter] = string.Join(',', g.Select(m => m.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)),
-            }, ask))];
+            }, ask ?? (loose.Contains(g.Key) ? "it only shares a link domain or an attachment with the reported email" : null)))];
     }
 
     private static List<Target> InboxRules(FactContext context, List<string> notes)

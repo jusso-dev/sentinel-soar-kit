@@ -51,6 +51,7 @@ public class IncidentWorkflowTests
         public Task<ApprovalCheck> ValidateApprovalAsync(ValidateApprovalInput input) =>
             kit.Approvals.ValidateAsync(input.Decision, input.Steps, default);
 
+        public Task AuditNotRunAsync(WriteBackInput input) => kit.Workflow.AuditNotRunAsync(input, default);
         public Task WriteBackAsync(WriteBackInput input) => kit.Workflow.WriteBackAsync(input, default);
         public DateTimeOffset UtcNow => kit.Time.GetUtcNow();
     }
@@ -254,6 +255,7 @@ public class IncidentWorkflowTests
         }
 
         public Task<ApprovalCheck> ValidateApprovalAsync(ValidateApprovalInput input) => kit.Approvals.ValidateAsync(input.Decision, input.Steps, default);
+        public Task AuditNotRunAsync(WriteBackInput input) => kit.Workflow.AuditNotRunAsync(input, default);
         public Task WriteBackAsync(WriteBackInput input) => kit.Workflow.WriteBackAsync(input, default);
         public DateTimeOffset UtcNow => kit.Time.GetUtcNow();
     }

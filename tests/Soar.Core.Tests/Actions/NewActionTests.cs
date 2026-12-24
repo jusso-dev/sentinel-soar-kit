@@ -140,9 +140,24 @@ public class IncidentActionTests
     [Fact]
     public async Task Close_runs_automatically_in_enforce()
     {
-        var result = await _kit.Actions.Find(ActionNames.CloseIncident).ExecuteAsync(Kit.Request(Kit.IncidentArmId, parameters: Close()), default);
+        var result = await _kit.Actions.Find(ActionNames.CloseIncident).ExecuteAsync(Kit.Request(Kit.IncidentArmId, parameters: Close()) with { Incident = Fixtures.Incident("merged") }, default);
         Assert.Equal(ActionStatus.Succeeded, result.Status);
         Assert.Equal((Kit.IncidentArmId, IncidentClassification.BenignPositive, "SOAR: Known scanner"), Assert.Single(_kit.Incidents.Closed));
+    }
+
+    /// <summary>Defender can add an alert while the close waits hours for an approval.</summary>
+    [Fact]
+    public async Task An_incident_that_changed_since_it_was_assessed_isnt_closed()
+    {
+        var close = Kit.Request(Kit.IncidentArmId, parameters: Close());
+        _kit.Incidents.Live = new(4, IncidentSeverity.High);
+        foreach (var request in new[] { close with { Incident = Fixtures.Incident("merged") }, close })
+        {
+            var result = await _kit.Actions.Find(ActionNames.CloseIncident).ExecuteAsync(request, default);
+            Assert.Equal((ActionStatus.Skipped, GuardCodes.IncidentChanged), (result.Status, result.ErrorCode));
+        }
+
+        Assert.Empty(_kit.Incidents.Closed);
     }
 
     [Fact]

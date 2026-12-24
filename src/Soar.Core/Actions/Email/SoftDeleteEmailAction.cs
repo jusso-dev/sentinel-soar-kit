@@ -19,6 +19,13 @@ public sealed class SoftDeleteEmailAction(ActionServices services, IEmailRemedia
     public override ActionMode DefaultMode => ActionMode.Auto;
     public override TargetKind TargetKind => TargetKind.Email;
 
+    /// <summary>
+    /// The recipients too: a later alert on the same message can bring mailboxes the first run didn't know about, and
+    /// "already done" would leave it in them.
+    /// </summary>
+    protected override string IdempotencyTarget(ActionRequest request) =>
+        $"{request.TargetId}|{string.Join(',', ParseRecipients(request.GetParameter(RecipientsParameter)).Order(StringComparer.OrdinalIgnoreCase))}";
+
     public override Task<GuardResult> CheckGuardsAsync(ActionRequest request, CancellationToken ct)
     {
         if (!EntityValidator.IsNetworkMessageId(request.TargetId))

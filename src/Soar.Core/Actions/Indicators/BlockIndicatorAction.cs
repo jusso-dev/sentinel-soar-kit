@@ -14,6 +14,7 @@ public sealed class BlockIndicatorAction(ActionServices services, AllowlistGuard
     : ResponseActionBase(services)
 {
     public const string IndicatorTypeParameter = "indicatorType";
+    private const string TitlePrefix = "SOAR block: ";
 
     public override string Name => ActionNames.BlockIndicator;
     public override bool CanUndo => true;
@@ -37,11 +38,19 @@ public sealed class BlockIndicatorAction(ActionServices services, AllowlistGuard
     protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
     {
         TryGetType(request, out var type);
+        // Defender has one entry per value, and submitting replaces it. The client's own could say "Allowed", and undo would
+        // delete it. One the kit made for another incident is fine to renew.
+        if (await defender.FindIndicatorAsync(type, request.TargetId, ct).ConfigureAwait(false) is { } existing
+            && existing.Title?.StartsWith(TitlePrefix, StringComparison.Ordinal) != true)
+        {
+            return ActionResult.Skipped($"Defender already has an indicator for this that the kit didn't make (action {existing.Action}), so it was left alone.", GuardCodes.AlreadySet);
+        }
+
         var isFile = type is IndicatorType.FileSha1 or IndicatorType.FileSha256 or IndicatorType.FileMd5;
         var submission = new IndicatorSubmission(
             Type: type,
             Value: request.TargetId,
-            Title: $"SOAR block: {type}",
+            Title: $"{TitlePrefix}{type}",
             Description: $"{request.Reason}. Incident {request.IncidentArmId}. Correlation {request.CorrelationId}."
                 + (request.ApprovedBy is null ? "" : $" Approved by {request.ApprovedBy}."),
             ExpiresAt: Time.GetUtcNow().AddDays(Options.Indicators.ExpiryDays),

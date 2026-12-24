@@ -9,8 +9,11 @@ using Soar.Core.Workflow;
 
 namespace Soar.Core.Playbooks;
 
-/// <param name="Alerts">The alerts its trigger matched. Empty means the whole incident.</param>
-public sealed record PlaybookMatch(string Playbook, IReadOnlyList<IncidentAlert> Alerts);
+/// <param name="Match">The alerts its trigger matched. None means the whole incident.</param>
+public sealed record PlaybookMatch(string Playbook, AlertMatch Match)
+{
+    public IReadOnlyList<IncidentAlert> Alerts => Match.Alerts;
+}
 
 /// <summary>Matches incidents to the client's JSON playbooks, and plans a run of one.</summary>
 public sealed class JsonPlaybookService(
@@ -43,7 +46,7 @@ public sealed class JsonPlaybookService(
         var candidate = some ? incident with { Alerts = real } : incident;
         var set = await source.GetAsync(ct).ConfigureAwait(false);
         return [.. set.Playbooks.Select(p => (p.Definition.Id, Match: p.Definition.Trigger.Match(candidate)))
-            .Where(m => m.Match.Applies).Select(m => new PlaybookMatch(m.Id, m.Match.Alerts))];
+            .Where(m => m.Match.Applies).Select(m => new PlaybookMatch(m.Id, m.Match))];
     }
 
     public async Task<PlanResult> PlanAsync(WorkflowInput input, CancellationToken ct)

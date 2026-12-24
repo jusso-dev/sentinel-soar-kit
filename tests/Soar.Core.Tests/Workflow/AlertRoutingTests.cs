@@ -62,6 +62,30 @@ public class AlertRoutingTests
     public void Pointed_at_another_kind_of_incident_it_takes_the_whole_incident(string playbook) =>
         Assert.Equal("a,b", Matched(playbook, Alert("a", "Our own rule", Sentinel, "Our own rule"), Alert("b", "Another", Sentinel, "Another")));
 
+    /// <summary>
+    /// An alert that doesn't name its product could be this playbook's or not. Taking the whole incident as if someone had
+    /// pointed at it would act on people who are only on the other alerts.
+    /// </summary>
+    [Theory]
+    [InlineData(null, "Microsoft Defender for Identity|Microsoft Defender for Endpoint", true)]
+    [InlineData(null, "Microsoft Defender for Identity", false)]
+    [InlineData(Sentinel, "Microsoft Sentinel", false)]
+    public void Not_knowing_which_product_an_alert_is_from_is_said(string? product, string onIncident, bool unsure)
+    {
+        var incident = Incident(Alert("a", "One", product), Alert("b", "Two", product)) with { ProductNames = onIncident.Split('|') };
+        var match = AlertRouting.ForBuiltIn(PlaybookTypes.RespondUser, incident);
+        Assert.Equal((true, 2, unsure), (match.Applies, match.Alerts.Count, match.Unsure));
+    }
+
+    [Fact]
+    public void Alerts_that_are_counted_but_not_listed_start_a_run_when_there_are_more_of_them()
+    {
+        string Instance(string playbook, int count) => Assert.Single(AlertRouting.Plan(Incident() with { AlertCount = count }, playbook, [], [])).InstanceId;
+        Assert.Equal(Instance(PlaybookTypes.RespondUser, 2), Instance(PlaybookTypes.RespondUser, 2));
+        Assert.NotEqual(Instance(PlaybookTypes.RespondUser, 2), Instance(PlaybookTypes.RespondUser, 3));
+        Assert.Equal(Instance(PlaybookTypes.Notify, 2), Instance(PlaybookTypes.Notify, 3));
+    }
+
     [Fact]
     public void An_incident_with_no_alerts_is_one_run_for_the_whole_incident()
     {

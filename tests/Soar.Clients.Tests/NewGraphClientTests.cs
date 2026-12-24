@@ -111,12 +111,42 @@ public class IncidentCloseTests
     private static string Incident(string status = "New") =>
         $$$"""{"etag":"\"e1\"","properties":{"title":"T","severity":"Low","status":"{{{status}}}","labels":[{"labelName":"x","labelType":"User"}],"incidentNumber":5,"createdTimeUtc":"2026-11-17T00:00:00Z"}}""";
 
+    private static readonly AssessedIncident Assessed = new(1, IncidentSeverity.Low);
+
+    [Theory]
+    [InlineData("Low", 2, "it has 2 alerts now")]
+    [InlineData("High", 1, "its severity is High now")]
+    [InlineData("Low", 1, null)]
+    [InlineData("Informational", 0, null)]
+    public async Task Only_closes_the_incident_that_was_assessed(string severity, int alerts, string? change)
+    {
+        var live = new JsonObject
+        {
+            ["etag"] = "\"e1\"",
+            ["properties"] = new JsonObject { ["severity"] = severity, ["status"] = "New", ["additionalData"] = new JsonObject { ["alertsCount"] = alerts } },
+        };
+        _stub.Respond(HttpStatusCode.OK, live.ToJsonString()).Respond(HttpStatusCode.OK, "{}");
+        var result = await new SentinelIncidentWriter(_stub.Client("https://management.azure.com/"), "2025-09-01")
+            .CloseAsync(Kit.IncidentArmId, IncidentClassification.BenignPositive, "c", Assessed, default);
+
+        if (change is null)
+        {
+            Assert.Null(result);
+        }
+        else
+        {
+            Assert.StartsWith(change, result, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(change is null ? 2 : 1, _stub.Requests.Count);
+    }
+
     [Fact]
     public async Task Close_sets_status_classification_and_keeps_labels()
     {
         _stub.Respond(HttpStatusCode.OK, Incident()).Respond(HttpStatusCode.OK, "{}");
         await new SentinelIncidentWriter(_stub.Client("https://management.azure.com/"), "2025-09-01")
-            .CloseAsync(Kit.IncidentArmId, IncidentClassification.BenignPositive, "Known scanner", default);
+            .CloseAsync(Kit.IncidentArmId, IncidentClassification.BenignPositive, "Known scanner", Assessed, default);
 
         var body = JsonNode.Parse(_stub.Requests[1].Body!)!;
         var p = body["properties"]!;
@@ -132,7 +162,7 @@ public class IncidentCloseTests
     {
         _stub.Respond(HttpStatusCode.OK, Incident("Closed"));
         await new SentinelIncidentWriter(_stub.Client("https://management.azure.com/"), "2025-09-01")
-            .CloseAsync(Kit.IncidentArmId, IncidentClassification.FalsePositive, "c", default);
+            .CloseAsync(Kit.IncidentArmId, IncidentClassification.FalsePositive, "c", Assessed, default);
         Assert.Single(_stub.Requests);
     }
 
@@ -142,7 +172,7 @@ public class IncidentCloseTests
         _stub.Respond(HttpStatusCode.OK, Incident()).Respond(HttpStatusCode.PreconditionFailed, "{}")
             .Respond(HttpStatusCode.OK, Incident()).Respond(HttpStatusCode.OK, "{}");
         await new SentinelIncidentWriter(_stub.Client("https://management.azure.com/"), "2025-09-01")
-            .CloseAsync(Kit.IncidentArmId, IncidentClassification.FalsePositive, "c", default);
+            .CloseAsync(Kit.IncidentArmId, IncidentClassification.FalsePositive, "c", Assessed, default);
         Assert.Equal(4, _stub.Requests.Count);
         Assert.Equal("IncorrectAlertLogic", (string?)JsonNode.Parse(_stub.Requests[3].Body!)!["properties"]!["classificationReason"]);
     }

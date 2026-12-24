@@ -58,6 +58,15 @@ public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defen
     public Task<MachineActionResult> StopAndQuarantineFileAsync(string machineId, string sha1, string comment, CancellationToken ct) =>
         MachineActionAsync(machineId, "StopAndQuarantineFile", new { Comment = comment, Sha1 = sha1 }, ct);
 
+    public async Task<ExistingIndicator?> FindIndicatorAsync(IndicatorType type, string value, CancellationToken ct)
+    {
+        var filter = $"indicatorValue eq {ODataString(value)} and indicatorType eq {ODataString(type.ToString())}";
+        var node = await GetAsync($"indicators?$filter={Uri.EscapeDataString(filter)}&$top=1", ct).ConfigureAwait(false);
+        return (node?["value"]?.AsArray() ?? []).FirstOrDefault() is { } found
+            ? new ExistingIndicator(Id(found, "indicator"), (string?)found["action"] ?? "unknown", (string?)found["title"])
+            : null;
+    }
+
     public async Task<string> SubmitIndicatorAsync(IndicatorSubmission indicator, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(indicator);

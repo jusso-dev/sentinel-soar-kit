@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Soar.Core.Approvals;
 using Soar.Core.Model;
 using Soar.Core.Security;
+using Soar.Core.State;
 using Soar.Core.Workflow;
 using Soar.Responder.Intake;
 using Soar.Testing;
@@ -273,6 +274,31 @@ public class IncidentIntakeTests
         var input = _gateway.Started[result.InstanceId!];
         Assert.Equal(("Accepted.", true, Phish, result.InstanceId), (result.Message, input.FollowUp, input.AlertIds!.Single(), input.InstanceId));
         Assert.Equal(3, _gateway.Started.Count);
+    }
+
+    /// <summary>"Created" and "alert added" can arrive together. Both look before either has written anything.</summary>
+    [Fact]
+    public async Task Triggers_that_arrive_together_share_the_alerts_out()
+    {
+        var ledger = new Late(_kit.Ledger);
+        IncidentIntake At(IAlertLedger l) => new(new CallerAuthorizer(_kit.Options), _gateway, _kit.JsonPlaybooks, l, _kit.Options, new Env(_environment), NullLogger<IncidentIntake>.Instance);
+        await At(_kit.Ledger).AcceptIncidentAsync(Valid, PlaybookTypes.RespondIoc, Fixtures.Json("identity-high"), default);
+        var first = Assert.Single(_gateway.Started).Value;
+
+        await At(ledger).AcceptIncidentAsync(Valid, PlaybookTypes.RespondIoc, Fixtures.Json("identity-high"), default);
+        Assert.Single(_gateway.Started);
+        Assert.NotEmpty(first.AlertIds!);
+    }
+
+    /// <summary>A ledger whose reads are from before the other trigger wrote.</summary>
+    private sealed class Late(IAlertLedger inner) : IAlertLedger
+    {
+        public Task<IReadOnlyList<HandledAlert>> FindAsync(IReadOnlyCollection<string> alertIds, CancellationToken ct) => Task.FromResult<IReadOnlyList<HandledAlert>>([]);
+        public Task<IReadOnlyList<HandledAlert>> ClaimAsync(IReadOnlyCollection<HandledAlert> alerts, CancellationToken ct) => inner.ClaimAsync(alerts, ct);
+        public Task AddAsync(IReadOnlyCollection<HandledAlert> alerts, CancellationToken ct) => inner.AddAsync(alerts, ct);
+        public Task<Lease?> TryAskAsync(string stepKey, Lease asking, DateTimeOffset now, CancellationToken ct) => inner.TryAskAsync(stepKey, asking, now, ct);
+        public Task SetAskedAsync(string stepKey, Lease asked, CancellationToken ct) => inner.SetAskedAsync(stepKey, asked, ct);
+        public Task ClearAskedAsync(string stepKey, string owner, CancellationToken ct) => inner.ClearAskedAsync(stepKey, owner, ct);
     }
 
     [Fact]

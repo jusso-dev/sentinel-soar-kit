@@ -27,6 +27,10 @@ public sealed class SoarActivities(WorkflowServices workflow, ApprovalValidator 
         return approvals.ValidateAsync(input.Decision, input.Steps, Ct(context));
     }
 
+    [Function(nameof(AuditNotRunActivity))]
+    public Task AuditNotRunActivity([ActivityTrigger] WriteBackInput input, FunctionContext context) =>
+        workflow.AuditNotRunAsync(input, Ct(context));
+
     [Function(nameof(WriteBackActivity))]
     public Task WriteBackActivity([ActivityTrigger] WriteBackInput input, FunctionContext context) =>
         workflow.WriteBackAsync(input, Ct(context));

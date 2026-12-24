@@ -26,12 +26,28 @@ public sealed record ActionServices(
 /// <item>Guards: protected identity or device, allowlist, target format. Fail closed.</item>
 /// <item>Approval: an approval-gated action never runs without a named approver.</item>
 /// <item>DryRun short-circuit: no API call.</item>
+/// <item>Claim: of two runs that reach the same action on the same target at once, one runs it.</item>
 /// <item><see cref="ExecuteCoreAsync"/>, then one audit row.</item>
 /// </list>
 /// Incident comments and tags are written once per orchestration, not per action (see <c>IncidentWorkflow</c>).
 /// </summary>
 public abstract class ResponseActionBase : IResponseAction
 {
+    /// <summary>
+    /// For actions that act once and leave nothing behind: revoking sessions, a scan, an evidence package. Long enough
+    /// that a burst of alerts does it once.
+    /// </summary>
+    protected static readonly TimeSpan DoneForNow = TimeSpan.FromHours(4);
+
+    /// <summary>
+    /// For actions that change a state somebody can change back by hand, outside the kit. A day later, a new alert is
+    /// worth acting on, or asking about, again.
+    /// </summary>
+    protected static readonly TimeSpan DoneForToday = TimeSpan.FromHours(24);
+
+    /// <summary>How long a run may hold an action. An activity can't run for longer than this.</summary>
+    private static readonly TimeSpan ClaimFor = TimeSpan.FromMinutes(10);
+
     private readonly ActionServices _services;
 
     protected ResponseActionBase(ActionServices services)
@@ -48,6 +64,8 @@ public abstract class ResponseActionBase : IResponseAction
     protected ILogger Logger { get; }
     protected SoarOptions Options => _services.Options.CurrentValue;
     protected TimeProvider Time => _services.Time;
+
+    public virtual TimeSpan? DoneFor => null;
 
     public virtual ActionMode ModeFor(ActionRequest request) => DefaultMode;
 
@@ -119,25 +137,16 @@ public abstract class ResponseActionBase : IResponseAction
             return ("disabled", ActionResult.Disabled($"Action {Name} is switched off."));
         }
 
-        ActionResult? previous;
         try
         {
-            previous = await _services.Idempotency.GetAsync(key, ct).ConfigureAwait(false);
+            if (await PreviousAsync(key, ct).ConfigureAwait(false) is { } previous)
+            {
+                return ("duplicate", previous);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Without the record we can't tell whether this already ran, so don't run it again blind.
-            Logger.LogError(ex, "Idempotency lookup failed for {Action} on {Target}", Name, request.TargetId);
-            return ("error", ActionResult.Failed($"{Name} not run: the idempotency check failed ({ex.GetType().Name}).", "idempotency-error"));
-        }
-
-        if (previous is not null)
-        {
-            return ("duplicate", previous with
-            {
-                Status = ActionStatus.Duplicate,
-                Message = $"Already done: {previous.Message}",
-            });
+            return CantCheck(ex, request);
         }
 
         var guard = await CheckGuardsAsync(request, ct).ConfigureAwait(false);
@@ -160,6 +169,59 @@ public abstract class ResponseActionBase : IResponseAction
             return ("dry-run", ActionResult.DryRun($"DryRun: would have run {Name} on {request.TargetId}."));
         }
 
+        try
+        {
+            var now = Time.GetUtcNow();
+            if (!await _services.Idempotency.TryClaimAsync(key, request.CorrelationId, now, now + ClaimFor, ct).ConfigureAwait(false))
+            {
+                return ($"skip:{GuardCodes.AlreadyPending}", ActionResult.Skipped("Another run is doing this right now.", GuardCodes.AlreadyPending));
+            }
+
+            // The run that had it may have finished between the first look and the claim.
+            if (await PreviousAsync(key, ct).ConfigureAwait(false) is { } previous)
+            {
+                await ReleaseAsync(key, request, ct).ConfigureAwait(false);
+                return ("duplicate", previous);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return CantCheck(ex, request);
+        }
+
+        var result = await RunClaimedAsync(request, key, ct).ConfigureAwait(false);
+        await ReleaseAsync(key, request, ct).ConfigureAwait(false);
+        return ("execute", result);
+    }
+
+    /// <summary>What an earlier run did, while that still counts.</summary>
+    private async Task<ActionResult?> PreviousAsync(string key, CancellationToken ct) =>
+        await _services.Idempotency.GetAsync(key, ct).ConfigureAwait(false) is { } done && this.StillDone(done, Time.GetUtcNow())
+            ? done.Result with { Status = ActionStatus.Duplicate, Message = $"Already done: {done.Result.Message}" }
+            : null;
+
+    private (string Decision, ActionResult Result) CantCheck(Exception ex, ActionRequest request)
+    {
+        // Without the record we can't tell whether this already ran, so don't run it again blind.
+        Logger.LogError(ex, "Idempotency lookup failed for {Action} on {Target}", Name, request.TargetId);
+        return ("error", ActionResult.Failed($"{Name} not run: the idempotency check failed ({ex.GetType().Name}).", "idempotency-error"));
+    }
+
+    private async Task ReleaseAsync(string key, ActionRequest request, CancellationToken ct)
+    {
+        try
+        {
+            await _services.Idempotency.ReleaseAsync(key, request.CorrelationId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // It runs out by itself.
+            Logger.LogWarning(ex, "Releasing the claim on {Action} for {Target} failed", Name, request.TargetId);
+        }
+    }
+
+    private async Task<ActionResult> RunClaimedAsync(ActionRequest request, string key, CancellationToken ct)
+    {
         ActionResult result;
         try
         {
@@ -179,7 +241,7 @@ public abstract class ResponseActionBase : IResponseAction
         {
             try
             {
-                await _services.Idempotency.SetAsync(key, result, ct).ConfigureAwait(false);
+                await _services.Idempotency.SetAsync(key, new DoneAction(result, Time.GetUtcNow()), ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -193,7 +255,7 @@ public abstract class ResponseActionBase : IResponseAction
             }
         }
 
-        return ("execute", result);
+        return result;
     }
 
     private async Task RecordForUndoAsync(ActionRequest request, ActionResult result, string key, CancellationToken ct)

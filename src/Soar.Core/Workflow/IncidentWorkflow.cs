@@ -14,6 +14,9 @@ public sealed record WorkflowInput(IncidentContext Incident, string Playbook, st
     /// <summary>These alerts joined an incident this playbook had already handled.</summary>
     public bool FollowUp { get; init; }
 
+    /// <summary>The payload doesn't say which of its alerts the playbook is for (<see cref="AlertMatch.Unsure"/>).</summary>
+    public bool Unsure { get; init; }
+
     /// <summary>This orchestration's own instance ID, so it can tell its approval card from another run's.</summary>
     public string? InstanceId { get; init; }
 }
@@ -45,6 +48,9 @@ public interface IWorkflowOperations
     Task<ApprovalDecision?> WaitForApprovalAsync(TimeSpan timeout);
 
     Task<ApprovalCheck> ValidateApprovalAsync(ValidateApprovalInput input);
+
+    /// <summary>Audit rows for the steps approval stopped. On its own, so a comment that has to be retried doesn't write them again.</summary>
+    Task AuditNotRunAsync(WriteBackInput input);
     Task WriteBackAsync(WriteBackInput input);
 
     /// <summary>Replay-safe current time (Durable: <c>CurrentUtcDateTime</c>).</summary>
@@ -97,21 +103,33 @@ public static class IncidentWorkflow
 
             if (toApprove.Count > 0)
             {
-                outcomes.AddRange(await ApproveAndRunAsync(input, instanceId, plan, toApprove, timeout, ops).ConfigureAwait(true));
+                // One card at a time: they all answer to this instance, so two open at once couldn't be told apart.
+                var deadline = ops.UtcNow + timeout;
+                var cards = Cards.SoarCards.SplitForApproval(toApprove);
+                for (var i = 0; i < cards.Count; i++)
+                {
+                    outcomes.AddRange(await ApproveAndRunAsync(input, instanceId, plan, cards[i], (i + 1, cards.Count), timeout, deadline, ops).ConfigureAwait(true));
+                }
             }
         }
 
-        await ops.WriteBackAsync(new(input, plan, mode, outcomes)).ConfigureAwait(true);
+        var writeBack = new WriteBackInput(input, plan, mode, outcomes);
+        if (outcomes.Any(o => o.NotRun))
+        {
+            await ops.AuditNotRunAsync(writeBack).ConfigureAwait(true);
+        }
+
+        await ops.WriteBackAsync(writeBack).ConfigureAwait(true);
         return outcomes;
     }
 
-    /// <summary>Cards posted at most this many times when people outside SOAR-Approvers answer.</summary>
+    /// <summary>A card is posted at most this many times when the answer can't be accepted.</summary>
     public const int MaxApprovalRounds = 3;
 
     private static async Task<List<StepOutcome>> ApproveAndRunAsync(
-        WorkflowInput input, string instanceId, ResponsePlan plan, List<PlannedStep> steps, TimeSpan timeout, IWorkflowOperations ops)
+        WorkflowInput input, string instanceId, ResponsePlan plan, IReadOnlyList<PlannedStep> steps, (int Number, int Of) card,
+        TimeSpan timeout, DateTimeOffset deadline, IWorkflowOperations ops)
     {
-        var deadline = ops.UtcNow + timeout;
         var notes = plan.Notes.ToList();
         ApprovalDecision? decision = null;
         for (var round = 1; ; round++)
@@ -130,6 +148,8 @@ public static class IncidentWorkflow
                 {
                     Playbook = input.Playbook,
                     Incident = input.Incident,
+                    Card = card.Number,
+                    Cards = card.Of,
                 }).ConfigureAwait(true);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -151,8 +171,9 @@ public static class IncidentWorkflow
             }
 
             // A Teams card takes one answer. If someone who can't decide answered it (approve or deny), post a new
-            // card for the time left, so they can neither approve nor cancel containment.
-            var retry = check.Code is GuardCodes.NotApprover or GuardCodes.SelfApproval && round < MaxApprovalRounds;
+            // card for the time left, so they can neither approve nor cancel containment. The same when the check itself
+            // failed: a fault in Graph shouldn't throw away an approver's decision.
+            var retry = check.Code is GuardCodes.NotApprover or GuardCodes.SelfApproval or GuardCodes.GuardError && round < MaxApprovalRounds;
             if (!retry)
             {
                 return Skip(steps, check.Code ?? GuardCodes.Denied, check.Reason ?? "Approval refused.");
@@ -171,10 +192,10 @@ public static class IncidentWorkflow
         return outcomes;
     }
 
-    private static List<StepOutcome> Skip(List<PlannedStep> steps, string code, string message) =>
+    private static List<StepOutcome> Skip(IReadOnlyList<PlannedStep> steps, string code, string message) =>
         [.. steps.Select(s => new StepOutcome(s, ActionResult.Skipped(message, code), NotRun: true))];
 
-    private static List<StepOutcome> Fail(List<PlannedStep> steps, string code, string message) =>
+    private static List<StepOutcome> Fail(IReadOnlyList<PlannedStep> steps, string code, string message) =>
         [.. steps.Select(s => new StepOutcome(s, ActionResult.Failed(message, code), NotRun: true))];
 
     /// <summary>

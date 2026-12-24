@@ -76,6 +76,8 @@ public enum IsolationType
     Selective,
 }
 
+public sealed record ExistingIndicator(string Id, string Action, string? Title);
+
 public sealed record IndicatorSubmission(
     IndicatorType Type,
     string Value,
@@ -96,6 +98,9 @@ public interface IDefenderClient
     Task<MachineActionResult> RestrictCodeExecutionAsync(string machineId, string comment, CancellationToken ct);
     Task<MachineActionResult> UnrestrictCodeExecutionAsync(string machineId, string comment, CancellationToken ct);
     Task<MachineActionResult> StopAndQuarantineFileAsync(string machineId, string sha1, string comment, CancellationToken ct);
+
+    /// <summary>The tenant's own entry for this value, or null. Submitting one that exists replaces it.</summary>
+    Task<ExistingIndicator?> FindIndicatorAsync(IndicatorType type, string value, CancellationToken ct);
 
     /// <summary>Creates a block indicator and returns its ID.</summary>
     Task<string> SubmitIndicatorAsync(IndicatorSubmission indicator, CancellationToken ct);
@@ -122,6 +127,9 @@ public interface IEmailRemediationClient
         CancellationToken ct);
 }
 
+/// <summary>The incident as it was when somebody, or a playbook, decided to close it.</summary>
+public sealed record AssessedIncident(int Alerts, IncidentSeverity Severity);
+
 /// <summary>Sentinel incident write-back.</summary>
 public interface IIncidentWriter
 {
@@ -129,7 +137,11 @@ public interface IIncidentWriter
     Task AddLabelsAsync(string incidentArmId, IReadOnlyCollection<string> labels, CancellationToken ct);
 
     /// <summary>Sets status Closed with a classification and comment, keeping everything else (ETag retry).</summary>
-    Task CloseAsync(string incidentArmId, IncidentClassification classification, string comment, CancellationToken ct);
+    /// <summary>
+    /// Closes the incident, unless it has more alerts or a higher severity than <paramref name="assessed"/>: then what was
+    /// decided isn't about what's there now. Returns what changed, or null when it's closed.
+    /// </summary>
+    Task<string?> CloseAsync(string incidentArmId, IncidentClassification classification, string comment, AssessedIncident assessed, CancellationToken ct);
 
     /// <summary>Adds a task to the incident's checklist. The same <paramref name="taskId"/> updates rather than duplicates it.</summary>
     Task AddTaskAsync(string incidentArmId, Guid taskId, string title, string description, CancellationToken ct);

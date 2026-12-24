@@ -58,6 +58,7 @@ public sealed class IsolateDeviceAction(ActionServices services, ProtectedDevice
     public const string IsolationTypeParameter = "isolationType";
 
     public override string Name => ActionNames.IsolateDevice;
+    public override TimeSpan? DoneFor => DoneForToday;
     public override bool CanUndo => true;
     public override ActionMode DefaultMode => ActionMode.RequiresApproval;
     protected override string MachineActionType => MachineActionTypes.Isolate;
@@ -82,6 +83,7 @@ public sealed class RunAvScanAction(ActionServices services, ProtectedDeviceGuar
     : DeviceActionBase(services, guard, defender)
 {
     public override string Name => ActionNames.RunAvScan;
+    public override TimeSpan? DoneFor => DoneForNow;
     public override ActionMode DefaultMode => ActionMode.Auto;
     protected override string MachineActionType => MachineActionTypes.RunAntiVirusScan;
 
@@ -94,6 +96,7 @@ public sealed class CollectPackageAction(ActionServices services, ProtectedDevic
     : DeviceActionBase(services, guard, defender)
 {
     public override string Name => ActionNames.CollectPackage;
+    public override TimeSpan? DoneFor => DoneForNow;
     public override ActionMode DefaultMode => ActionMode.Auto;
     protected override string MachineActionType => MachineActionTypes.CollectInvestigationPackage;
 
@@ -109,6 +112,7 @@ public sealed class RestrictAppExecutionAction(ActionServices services, Protecte
     : DeviceActionBase(services, guard, defender)
 {
     public override string Name => ActionNames.RestrictAppExecution;
+    public override TimeSpan? DoneFor => DoneForToday;
     public override bool CanUndo => true;
     public override ActionMode DefaultMode => ActionMode.RequiresApproval;
     protected override string MachineActionType => MachineActionTypes.RestrictCodeExecution;

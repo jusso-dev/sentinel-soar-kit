@@ -35,6 +35,7 @@ public class JsonPlaybookRunTests
         }
 
         public Task<ApprovalCheck> ValidateApprovalAsync(ValidateApprovalInput input) => kit.Approvals.ValidateAsync(input.Decision, input.Steps, default);
+        public Task AuditNotRunAsync(WriteBackInput input) => kit.Workflow.AuditNotRunAsync(input, default);
         public Task WriteBackAsync(WriteBackInput input) => kit.Workflow.WriteBackAsync(input, default);
         public DateTimeOffset UtcNow => kit.Time.GetUtcNow();
     }
@@ -158,7 +159,7 @@ public class JsonPlaybookRunTests
     public async Task Failing_to_note_how_to_undo_doesnt_hide_that_the_action_happened()
     {
         var services = _kit.Services with { History = new Broken() };
-        var action = new Soar.Core.Actions.Users.DisableUserAction(services, _kit.IdentityGuard, _kit.Identity);
+        var action = new Soar.Core.Actions.Users.DisableUserAction(services, _kit.IdentityGuard, _kit.Identity, _kit.Directory);
         Assert.Equal(ActionStatus.Succeeded, (await action.ExecuteAsync(Kit.Request(Kit.AliceId, Kit.ApproverUpn), default)).Status);
         Assert.Equal(ActionStatus.Succeeded, (await action.RollbackAsync(new ActionRecord(Kit.IncidentArmId, ActionNames.DisableUser, Kit.AliceId, null, "c", Key: "k"), default)).Status);
     }
@@ -335,7 +336,10 @@ public class JsonPlaybookRunTests
     public async Task A_step_with_a_cap_and_an_undo_survives_durable_serialisation()
     {
         _kit.Use(Playbook("""{ "do": "disable-user" }"""), SoarMode.ApprovalOnly);
-        var capped = await _kit.Workflow.PlanAsync(new WorkflowInput(Fixtures.Incident("identity-high"), "travel", "c"), default);
+        // On its own kit: planning a step that asks reserves the question for that run.
+        var other = new Kit();
+        other.Use(Playbook("""{ "do": "disable-user" }"""), SoarMode.ApprovalOnly);
+        var capped = await other.Workflow.PlanAsync(new WorkflowInput(Fixtures.Incident("identity-high"), "travel", "c"), default);
         Assert.Equal(SoarMode.ApprovalOnly, System.Text.Json.JsonSerializer.Deserialize<PlanResult>(System.Text.Json.JsonSerializer.Serialize(capped))!.Plan.Steps[0].ModeCap);
 
         await Run("identity-high", "travel", Approved);

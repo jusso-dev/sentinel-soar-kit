@@ -171,7 +171,7 @@ public class ResponseActionPipelineTests
     public async Task Idempotency_lookup_failure_runs_nothing_and_is_audited()
     {
         var store = Substitute.For<IIdempotencyStore>();
-        store.GetAsync(default!, default).ReturnsForAnyArgs(Task.FromException<ActionResult?>(new InvalidOperationException("table down")));
+        store.GetAsync(default!, default).ReturnsForAnyArgs(Task.FromException<DoneAction?>(new InvalidOperationException("table down")));
         var action = new RevokeSessionsAction(_kit.Services with { Idempotency = store }, _kit.IdentityGuard, _kit.Identity);
 
         var result = await action.ExecuteAsync(Kit.Request(Kit.AliceId), default);
@@ -185,6 +185,7 @@ public class ResponseActionPipelineTests
     public async Task Idempotency_write_failure_keeps_the_success_and_audits_it()
     {
         var store = Substitute.For<IIdempotencyStore>();
+        store.TryClaimAsync(default!, default!, default, default, default).ReturnsForAnyArgs(true);
         store.SetAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromException(new InvalidOperationException("table down")));
         var action = new RevokeSessionsAction(_kit.Services with { Idempotency = store }, _kit.IdentityGuard, _kit.Identity);
 

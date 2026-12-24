@@ -12,34 +12,41 @@ namespace Soar.Core.Enrichment;
 /// entities for the whole incident, without saying which alert each came from, and Defender can put unrelated alerts
 /// on one incident. So this reads the alerts' own rows from <c>SecurityAlert</c>.
 ///
-/// It only ever removes entities the payload gave us. If any of the alerts can't be read, it removes nothing and
-/// says so, and <see cref="Workflow.PlanRules"/> makes every action on an entity ask first.
+/// It only ever removes entities the payload gave us. If any of the alerts can't be read, or the payload didn't list
+/// them or say which product raised them, it removes nothing and says so, and <see cref="Workflow.PlanRules"/> makes
+/// every action on an entity ask first.
 /// </summary>
 public sealed class AlertEntityScope(ISentinelLogsClient logs, ILogger<AlertEntityScope> logger)
 {
     /// <summary>The longest a scheduled rule can look back, so the oldest an alert on a new incident can be.</summary>
     private static readonly TimeSpan Lookback = TimeSpan.FromDays(14);
 
-    public async Task<IncidentContext> NarrowAsync(IncidentContext incident, IReadOnlyList<string>? alertIds, CancellationToken ct)
+    /// <param name="unsure">The payload doesn't say which of its alerts the playbook is for, so it was given all of them.</param>
+    public async Task<IncidentContext> NarrowAsync(IncidentContext incident, IReadOnlyList<string>? alertIds, bool unsure, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(incident);
         if (alertIds is not { Count: > 0 })
         {
-            return incident;
+            // Made by hand, with no alerts: the whole incident is all there is. But when Sentinel counts alerts and lists
+            // none, nobody knows who they're about.
+            return incident is { AlertCount: > 0 and var count, Alerts.Count: 0 }
+                ? incident with { Focus = new([], count, EntitiesKnown: false, []) }
+                : incident;
         }
 
         var wanted = alertIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var about = incident.Alerts.Where(a => wanted.Contains(a.Id)).ToList();
-        if (about.Count == incident.Alerts.Count && incident.AllAlertsListed)
+        if (!unsure && about.Count == incident.Alerts.Count && incident.AllAlertsListed)
         {
             return incident;
         }
 
         var names = about.Select(a => a.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var others = Math.Max(incident.Alerts.Count, incident.AlertCount ?? 0) - about.Count;
-        if (await ReadAsync(incident, wanted, ct).ConfigureAwait(false) is not { } onAlerts)
+        var focus = new AlertFocus(names, others, EntitiesKnown: false, []) { Severity = about.Count > 0 && about.All(a => a.Severity is not null) ? about.Max(a => a.Severity) : null };
+        if (unsure || await ReadAsync(incident, wanted, ct).ConfigureAwait(false) is not { } onAlerts)
         {
-            return incident with { Focus = new(names, others, EntitiesKnown: false, []) };
+            return incident with { Focus = focus };
         }
 
         var apps = about.SelectMany(a => a.AppIds).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -52,7 +59,7 @@ public sealed class AlertEntityScope(ISentinelLogsClient logs, ILogger<AlertEnti
             Applications = [.. incident.Applications.Where(a => onAlerts.Has(a.AppId) || apps.Contains(a.AppId))],
         };
         var leftOut = Names(incident).Except(Names(narrowed), StringComparer.OrdinalIgnoreCase).ToList();
-        return narrowed with { Focus = new(names, others, EntitiesKnown: true, leftOut) };
+        return narrowed with { Focus = focus with { EntitiesKnown = true, LeftOut = leftOut } };
     }
 
     private async Task<EntityValues?> ReadAsync(IncidentContext incident, HashSet<string> alertIds, CancellationToken ct)

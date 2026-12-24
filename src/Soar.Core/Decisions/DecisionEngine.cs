@@ -9,6 +9,7 @@ using Soar.Core.Cards;
 using Soar.Core.Guards;
 using Soar.Core.Model;
 using Soar.Core.Options;
+using Soar.Core.Validation;
 
 namespace Soar.Core.Decisions;
 
@@ -115,6 +116,9 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         }
 
         var high = incident.Severity == IncidentSeverity.High;
+        // The incident's severity is its worst alert's. When this run is about other alerts, a Low one mustn't be acted on
+        // as if it were High because somebody else's ransomware is on the same incident.
+        var alertHigh = high && incident.Focus is null or { Severity: null or IncidentSeverity.High };
         var steps = new List<PlannedStep>();
         foreach (var account in incident.Accounts)
         {
@@ -123,8 +127,8 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
             if (ctx.Config.Licences.EntraIdP2)
             {
                 steps.Add(new(ActionNames.ConfirmCompromised, TargetKind.User, target,
-                    high ? ActionMode.Auto : ActionMode.RequiresApproval,
-                    high ? "High severity identity incident" : "Identity incident below High severity"));
+                    high && alertHigh ? ActionMode.Auto : ActionMode.RequiresApproval,
+                    !high ? "Identity incident below High severity" : alertHigh ? "High severity identity incident" : "The incident is High severity, but not because of this alert"));
             }
 
             if (high)
@@ -252,9 +256,10 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
 
         var steps = new List<PlannedStep>();
 
-        // Soft delete every copy still in a mailbox. Copies of a malicious campaign inherit the verdict.
-        var byMessage = incident.MailMessages.Select(m => (m.NetworkMessageId, m.Recipient, Near: false))
-            .Concat(copies.Select(c => (c.NetworkMessageId, c.Recipient, Near: c.IsNearCopy)))
+        // Soft delete every copy still in a mailbox. Copies of a malicious campaign inherit the verdict; mail that only
+        // shares a link domain or an attachment with it doesn't, so a person decides.
+        var byMessage = incident.MailMessages.Select(m => (m.NetworkMessageId, m.Recipient, Near: false, Shares: true))
+            .Concat(copies.Select(c => (c.NetworkMessageId, c.Recipient, Near: c.IsNearCopy, Shares: c.SharesVerdict)))
             .GroupBy(x => x.NetworkMessageId, StringComparer.OrdinalIgnoreCase)
             .ToList();
         var totalRecipients = byMessage.Sum(g => g.Select(x => x.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Count());
@@ -270,10 +275,12 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         {
             var recipients = string.Join(',', group.Select(x => x.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase));
             var near = group.All(x => x.Near);
-            var reason = (malicious ? "Defender verdict malicious" : tiMatch ? "Suspicious: threat intel match" : "Suspicious: no malicious Defender verdict")
+            var shares = group.Any(x => x.Shares);
+            var reason = !shares ? "Only shares a link domain or an attachment with the reported message"
+                : (malicious ? "Defender verdict malicious" : tiMatch ? "Suspicious: threat intel match" : "Suspicious: no malicious Defender verdict")
                 + (near ? " (near copy)" : "");
             steps.Add(new(ActionNames.SoftDeleteEmail, TargetKind.Email, group.Key.ToLowerInvariant(),
-                malicious && !overCap ? ActionMode.Auto : ActionMode.RequiresApproval, reason,
+                malicious && shares && !overCap ? ActionMode.Auto : ActionMode.RequiresApproval, reason,
                 new Dictionary<string, string> { [SoftDeleteEmailAction.RecipientsParameter] = recipients }));
         }
 
@@ -303,13 +310,13 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
             ctx.Notes.Add("Nobody reached a URL from these messages.");
         }
 
-        var senders = incident.MailMessages.Select(m => m.Sender).Concat(copies.Select(c => c.Sender))
-            .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Take(5).ToList();
+        var senders = incident.MailMessages.Select(m => m.Sender).Concat(copies.Where(c => c.SharesVerdict).Select(c => c.Sender))
+            .Where(EntityValidator.IsEmailAddress).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Take(5).ToList();
         if (senders.Count > 0)
         {
             // Decision D2: sender blocking is manual in v1.
             ctx.Notes.Add("Block the sender manually in the Tenant Allow/Block List: "
-                + string.Join("; ", senders.Select(s => $"New-TenantAllowBlockListItems -ListType Sender -Block -Entries \"{s}\"")));
+                + string.Join("; ", senders.Select(s => $"New-TenantAllowBlockListItems -ListType Sender -Block -Entries {SoarCards.PowerShellQuote(s)}")));
         }
 
         return steps;
@@ -339,15 +346,15 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         if (steps.Count == 0)
         {
             ctx.Notes.Add(incident.Enrichment?.Sources.Contains("inbox rules") == true
-                ? "No suspicious inbox rules found."
+                ? incident.Accounts.Count > Enrichment.AccountLimit.Max ? "No suspicious inbox rules found in the mailboxes that were checked." : "No suspicious inbox rules found."
                 : "Inbox rules couldn't be listed, so nothing was checked.");
         }
 
         foreach (var account in incident.Accounts.Where(a => a.Upn is not null))
         {
             ctx.Notes.Add($"Mailbox-level forwarding isn't visible to Graph. Check and clear it in Exchange Online PowerShell: "
-                + $"Get-Mailbox -Identity \"{account.Upn}\" | Format-List ForwardingSmtpAddress,ForwardingAddress,DeliverToMailboxAndForward; "
-                + $"Set-Mailbox -Identity \"{account.Upn}\" -ForwardingSmtpAddress $null -ForwardingAddress $null -DeliverToMailboxAndForward $false");
+                + $"Get-Mailbox -Identity {SoarCards.PowerShellQuote(account.Upn!)} | Format-List ForwardingSmtpAddress,ForwardingAddress,DeliverToMailboxAndForward; "
+                + $"Set-Mailbox -Identity {SoarCards.PowerShellQuote(account.Upn!)} -ForwardingSmtpAddress $null -ForwardingAddress $null -DeliverToMailboxAndForward $false");
         }
 
         return steps;

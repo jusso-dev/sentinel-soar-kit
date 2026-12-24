@@ -63,6 +63,9 @@ Defender adds alerts to incidents that already exist, renames them, and merges o
 | A second comment from the same playbook, "added after this playbook first ran" | An alert joined the incident. The playbook ran again, for that alert only |
 | A comment that lists people or devices "left alone" | They're on the incident's other alerts, which this playbook isn't for |
 | Everything needs approval, because entities "couldn't be checked" | The alert wasn't in Sentinel's `SecurityAlert` table yet, or the lookup failed. The kit couldn't tell whose alert it is. Check each target on the card |
+| "Card 1 of 3" on an approval card | A card lists every action it covers, 20 at most, so a long plan takes several. The next one is posted when this one is answered. They share one time limit |
+| "Not closed: it has 5 alerts now" | An alert joined after the playbook decided to close it. Somebody needs to look |
+| "The account was already disabled", or "an indicator ... the kit didn't make" | It was left alone, so that undo can't reverse something the kit didn't do |
 | "Approvers were already asked" | An earlier card for the same action on the same target is still open, or was answered. It isn't asked again until that card's time is up |
 | The kit did nothing on an incident tagged `Redirected` | Defender merged it into another incident and closed it. The kit works on the other one |
 | "None of this incident's alerts are ones respond-email handles" in the workflow's run history | The rule fires on the product. The responder then checks the alert's name |

@@ -43,10 +43,21 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
     }
 
     /// <summary>Status Closed with a classification and comment. Reason is set to match the classification.</summary>
-    public Task CloseAsync(string incidentArmId, IncidentClassification classification, string comment, CancellationToken ct) =>
-        UpdateAsync(incidentArmId, props =>
+    public async Task<string?> CloseAsync(
+        string incidentArmId, IncidentClassification classification, string comment, AssessedIncident assessed, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(assessed);
+        string? change = null;
+        await UpdateAsync(incidentArmId, (props, live) =>
         {
             if (string.Equals((string?)props["status"], "Closed", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            // Checked on every read, and the ETag covers the time from here to the PUT.
+            change = ChangeSince(assessed, live);
+            if (change is not null)
             {
                 return false;
             }
@@ -56,7 +67,21 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
             props["classificationReason"] = classification == IncidentClassification.BenignPositive ? "SuspiciousButExpected" : "IncorrectAlertLogic";
             props["classificationComment"] = comment.Length <= 1000 ? comment : comment[..1000];
             return true;
-        }, ct);
+        }, ct).ConfigureAwait(false);
+        return change;
+    }
+
+    private static string? ChangeSince(AssessedIncident assessed, JsonObject live)
+    {
+        if (live["additionalData"]?["alertsCount"]?.GetValue<int>() is { } alerts && alerts > assessed.Alerts)
+        {
+            return $"it has {alerts} alerts now, and had {assessed.Alerts} when this was decided.";
+        }
+
+        return Enum.TryParse<IncidentSeverity>((string?)live["severity"], ignoreCase: true, out var severity) && severity > assessed.Severity
+            ? $"its severity is {severity} now, and was {assessed.Severity} when this was decided."
+            : null;
+    }
 
     /// <summary>PUT with a caller-chosen ID, so a retry updates the task instead of adding a second one.</summary>
     public async Task AddTaskAsync(string incidentArmId, Guid taskId, string title, string description, CancellationToken ct)
@@ -104,7 +129,11 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
     /// with the ETag. A concurrent update (412 or 409) is retried with a fresh read. <paramref name="change"/>
     /// returns false when there's nothing to do.
     /// </summary>
-    private async Task UpdateAsync(string incidentArmId, Func<JsonObject, bool> change, CancellationToken ct)
+    private Task UpdateAsync(string incidentArmId, Func<JsonObject, bool> change, CancellationToken ct) =>
+        UpdateAsync(incidentArmId, (writable, _) => change(writable), ct);
+
+    /// <summary>As above, and <paramref name="change"/> also gets every property as it was read.</summary>
+    private async Task UpdateAsync(string incidentArmId, Func<JsonObject, JsonObject, bool> change, CancellationToken ct)
     {
         var path = $"{Path(incidentArmId)}?api-version={apiVersion}";
         for (var attempt = 1; ; attempt++)
@@ -120,7 +149,7 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
                 }
             }
 
-            if (!change(writable))
+            if (!change(writable, props))
             {
                 return;
             }

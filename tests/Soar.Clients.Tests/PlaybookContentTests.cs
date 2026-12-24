@@ -209,14 +209,66 @@ public class TableAlertLedgerTests
     public async Task What_approvers_were_asked_round_trips()
     {
         var ledger = new TableAlertLedger(_table);
-        await ledger.SetAskedAsync("abcdef", new AskedStep("inst", Until), default);
+        await ledger.SetAskedAsync("abcdef", new Lease("inst", Until), default);
         var row = Assert.Single(_rows);
         Assert.Equal(("asked-ab", "abcdef"), (row.PartitionKey, row.RowKey));
 
         _table.GetEntityIfExistsAsync<TableEntity>("asked-ab", "abcdef", cancellationToken: Arg.Any<CancellationToken>()).Returns(new Maybe(row));
-        _table.GetEntityIfExistsAsync<TableEntity>("asked-zz", "zz", cancellationToken: Arg.Any<CancellationToken>()).Returns(new Maybe(null));
-        Assert.Equal(new AskedStep("inst", Until), await ledger.FindAskedAsync("abcdef", default));
-        Assert.Null(await ledger.FindAskedAsync("zz", default));
+        _table.AddEntityAsync(Arg.Any<TableEntity>(), Arg.Any<CancellationToken>()).Returns<Task<Response>>(_ => throw new RequestFailedException(409, "exists"));
+        _table.UpdateEntityAsync(Arg.Any<TableEntity>(), Arg.Any<ETag>(), TableUpdateMode.Replace, Arg.Any<CancellationToken>()).Returns(Substitute.For<Response>());
+
+        // Another run has to wait until it runs out. The same run doesn't.
+        Assert.Equal(new Lease("inst", Until), await ledger.TryAskAsync("abcdef", new Lease("other", Until.AddHours(4)), Until.AddMinutes(-1), default));
+        await _table.DidNotReceive().UpdateEntityAsync(Arg.Any<TableEntity>(), Arg.Any<ETag>(), Arg.Any<TableUpdateMode>(), Arg.Any<CancellationToken>());
+        Assert.Null(await ledger.TryAskAsync("abcdef", new Lease("inst", Until.AddHours(4)), Until.AddMinutes(-1), default));
+        Assert.Null(await ledger.TryAskAsync("abcdef", new Lease("other", Until.AddHours(4)), Until.AddMinutes(1), default));
+    }
+
+    /// <summary>Two runs find an expired lease at the same moment. The one whose replace is refused has to look again.</summary>
+    [Fact]
+    public async Task Losing_a_race_for_an_expired_lease_isnt_winning_it()
+    {
+        var ledger = new TableAlertLedger(_table);
+        TableEntity Row(string owner, DateTimeOffset until) => new("asked-ab", "abcdef") { ["Owner"] = owner, ["Until"] = until };
+        _table.AddEntityAsync(Arg.Any<TableEntity>(), Arg.Any<CancellationToken>()).Returns<Task<Response>>(_ => throw new RequestFailedException(409, "exists"));
+        _table.GetEntityIfExistsAsync<TableEntity>("asked-ab", "abcdef", cancellationToken: Arg.Any<CancellationToken>())
+            .Returns(new Maybe(Row("old", Until.AddHours(-1))), new Maybe(Row("winner", Until)));
+        _table.UpdateEntityAsync(Arg.Any<TableEntity>(), Arg.Any<ETag>(), TableUpdateMode.Replace, Arg.Any<CancellationToken>())
+            .Returns<Task<Response>>(_ => throw new RequestFailedException(412, "changed"));
+
+        Assert.Equal("winner", (await ledger.TryAskAsync("abcdef", new Lease("loser", Until), Until.AddMinutes(-5), default))!.Owner);
+    }
+
+    [Fact]
+    public async Task An_alert_goes_to_the_first_run_that_claims_it()
+    {
+        var ledger = new TableAlertLedger(_table);
+        var taken = new HandledAlert("a", "respond-user", Kit.IncidentArmId, "first", "one");
+        _table.AddEntityAsync(Arg.Any<TableEntity>(), Arg.Any<CancellationToken>()).Returns(c =>
+        {
+            var e = c.Arg<TableEntity>();
+            lock (_rows)
+            {
+                if (_rows.Any(r => r.PartitionKey == e.PartitionKey && r.RowKey == e.RowKey))
+                {
+                    throw new RequestFailedException(409, "exists");
+                }
+
+                _rows.Add(e);
+            }
+
+            return Task.FromResult(Substitute.For<Response>());
+        });
+        _table.GetEntityIfExistsAsync<TableEntity>(Arg.Any<string>(), Arg.Any<string>(), cancellationToken: Arg.Any<CancellationToken>())
+            .Returns(c => new Maybe(_rows.FirstOrDefault(r => r.PartitionKey == c.ArgAt<string>(0) && r.RowKey == c.ArgAt<string>(1))));
+
+        Assert.Equal([taken], await ledger.ClaimAsync([taken], default));
+        var later = taken with { InstanceId = "second", CorrelationId = "two" };
+        Assert.Equal(["b"], (await ledger.ClaimAsync([later, later with { AlertId = "b" }], default)).Select(a => a.AlertId));
+        // The SDK sends an insert again when it loses the answer, and then finds its own row.
+        Assert.Equal([taken], await ledger.ClaimAsync([taken], default));
+        // A run that never started after its claim is found, so the next trigger can start it.
+        Assert.Equal("first", Assert.Single(await ledger.FindAsync(["a"], default)).InstanceId);
     }
 
     private sealed class Maybe(TableEntity? value) : NullableResponse<TableEntity>

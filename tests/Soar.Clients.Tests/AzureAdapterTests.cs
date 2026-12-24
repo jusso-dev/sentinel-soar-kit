@@ -5,6 +5,7 @@ using NSubstitute;
 using Soar.Clients.Azure;
 using Soar.Core.Audit;
 using Soar.Core.Model;
+using Soar.Core.State;
 
 namespace Soar.Clients.Tests;
 
@@ -22,7 +23,8 @@ public partial class AzureAdapterTests
             .Returns(Substitute.For<Response>());
         var store = new TableIdempotencyStore(table);
 
-        await store.SetAsync(Key, new ActionResult(ActionStatus.Succeeded, "Account disabled.", "ext-1", null), default);
+        var done = new DoneAction(new ActionResult(ActionStatus.Succeeded, "Account disabled.", "ext-1", null), new DateTimeOffset(2026, 11, 17, 1, 0, 0, TimeSpan.Zero));
+        await store.SetAsync(Key, done, default);
 
         Assert.NotNull(stored);
         Assert.Equal(("ab", Key), (stored!.PartitionKey, stored.RowKey));
@@ -31,7 +33,7 @@ public partial class AzureAdapterTests
 
         var read = await store.GetAsync(Key, default);
 
-        Assert.Equal(new ActionResult(ActionStatus.Succeeded, "Account disabled.", "ext-1", null), read);
+        Assert.Equal(done, read);
     }
 
     [Fact]

@@ -61,4 +61,10 @@ public static class GuardCodes
     public const string Misconfigured = "misconfigured";
     public const string TimedOut = "timed-out";
     public const string AlreadyOwned = "already-owned";
+
+    /// <summary>The target is already the way the action would leave it, and the kit didn't do that.</summary>
+    public const string AlreadySet = "already-set";
+
+    /// <summary>The incident isn't what it was when the decision was made.</summary>
+    public const string IncidentChanged = "incident-changed";
 }

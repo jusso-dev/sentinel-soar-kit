@@ -50,8 +50,9 @@ public class PartialRunTests
     {
         var plan = await Plan(PlaybookTypes.RespondUser, [Token]);
 
-        Assert.Equal("revoke-sessions:alice confirm-compromised:alice", Targets(plan, ActionMode.Auto));
-        Assert.Equal("disable-user:alice", Targets(plan, ActionMode.RequiresApproval));
+        // The incident is High and this alert is Medium, so confirming alice as compromised asks first.
+        Assert.Equal("revoke-sessions:alice", Targets(plan, ActionMode.Auto));
+        Assert.Equal("confirm-compromised:alice disable-user:alice", Targets(plan, ActionMode.RequiresApproval));
         Assert.Contains(plan.Plan.Notes, n => n.Contains("\"Anomalous Token\"", StringComparison.Ordinal) && n.Contains("2 other alert(s)", StringComparison.Ordinal));
         Assert.Contains(plan.Plan.Notes, n => n.StartsWith("Left alone", StringComparison.Ordinal) && n.Contains(Kit.BobUpn, StringComparison.Ordinal));
         Assert.Equal(Kit.AliceId, Assert.Single(plan.EnrichedIncident!.Accounts).ObjectId);
@@ -176,6 +177,7 @@ public class PartialRunTests
 
         public Task<ApprovalDecision?> WaitForApprovalAsync(TimeSpan timeout) => Task.FromResult(decision);
         public Task<ApprovalCheck> ValidateApprovalAsync(ValidateApprovalInput input) => kit.Approvals.ValidateAsync(input.Decision, input.Steps, default);
+        public Task AuditNotRunAsync(WriteBackInput input) => kit.Workflow.AuditNotRunAsync(input, default);
         public Task WriteBackAsync(WriteBackInput input) => kit.Workflow.WriteBackAsync(input, default);
         public DateTimeOffset UtcNow => kit.Time.GetUtcNow();
     }
@@ -208,7 +210,7 @@ public class PartialRunTests
     public async Task Approvers_arent_asked_again_while_the_first_card_would_still_be_open()
     {
         var first = await Run(Input(PlaybookTypes.RespondUser, [Token], instance: "first"), No);
-        Assert.Equal([ActionNames.DisableUser], Assert.Single(first.Asked).Steps.Select(s => s.ActionName));
+        Assert.Equal([ActionNames.ConfirmCompromised, ActionNames.DisableUser], Assert.Single(first.Asked).Steps.Select(s => s.ActionName));
 
         _entities[Malware] = _entities[Token];
         var soon = await Plan(PlaybookTypes.RespondUser, [Malware], followUp: true, instance: "second");
@@ -218,9 +220,9 @@ public class PartialRunTests
         // Its own card doesn't count: a run that failed after asking has to be able to ask again.
         Assert.Contains(ActionNames.DisableUser, (await Plan(PlaybookTypes.RespondUser, [Token], instance: "first")).Plan.Steps.Select(s => s.ActionName));
 
-        // Later, a new alert is new evidence.
+        // Later, a new alert is new evidence. That goes for what was done, too: she has signed in again since.
         _kit.Time.Advance(TimeSpan.FromHours(25));
-        Assert.Equal([ActionNames.DisableUser], (await Plan(PlaybookTypes.RespondUser, [Malware], followUp: true, instance: "second")).Plan.Steps.Select(s => s.ActionName));
+        Assert.Equal([ActionNames.RevokeSessions, ActionNames.ConfirmCompromised, ActionNames.DisableUser], (await Plan(PlaybookTypes.RespondUser, [Malware], followUp: true, instance: "second")).Plan.Steps.Select(s => s.ActionName));
     }
 
     [Fact]
@@ -228,7 +230,7 @@ public class PartialRunTests
     {
         await Run(Input(PlaybookTypes.RespondUser, [Token], instance: "first"), Yes);
         var next = await Run(Input(PlaybookTypes.RespondUser, [Phish], followUp: true, instance: "second"), Yes);
-        Assert.Equal(Kit.BobUpn, Assert.Single(Assert.Single(next.Asked).Steps).TargetId);
+        Assert.All(Assert.Single(next.Asked).Steps, s => Assert.Equal(Kit.BobUpn, s.TargetId));
         Assert.Contains($"enabled=False:{Kit.BobUpn}", _kit.Identity.Calls);
         Assert.Contains("added after this playbook first ran", _kit.Incidents.Comments[^1].Message, StringComparison.Ordinal);
     }
@@ -237,8 +239,10 @@ public class PartialRunTests
     {
         public Task<IReadOnlyList<HandledAlert>> FindAsync(IReadOnlyCollection<string> alertIds, CancellationToken ct) => throw new InvalidOperationException("table down");
         public Task AddAsync(IReadOnlyCollection<HandledAlert> alerts, CancellationToken ct) => throw new InvalidOperationException("table down");
-        public Task<AskedStep?> FindAskedAsync(string stepKey, CancellationToken ct) => throw new InvalidOperationException("table down");
-        public Task SetAskedAsync(string stepKey, AskedStep asked, CancellationToken ct) => throw new InvalidOperationException("table down");
+        public Task<IReadOnlyList<HandledAlert>> ClaimAsync(IReadOnlyCollection<HandledAlert> alerts, CancellationToken ct) => throw new InvalidOperationException("table down");
+        public Task<Lease?> TryAskAsync(string stepKey, Lease asking, DateTimeOffset now, CancellationToken ct) => throw new InvalidOperationException("table down");
+        public Task SetAskedAsync(string stepKey, Lease asked, CancellationToken ct) => throw new InvalidOperationException("table down");
+        public Task ClearAskedAsync(string stepKey, string owner, CancellationToken ct) => throw new InvalidOperationException("table down");
     }
 
     [Fact]
@@ -272,11 +276,12 @@ public class PartialRunTests
     public void New_fields_survive_durable_serialisation()
     {
         var input = Input(PlaybookTypes.RespondUser, [Token], followUp: true);
-        input = input with { Incident = input.Incident with { Focus = new AlertFocus(["a"], 2, true, ["bob"]) } };
+        input = input with { Unsure = true, Incident = input.Incident with { Focus = new AlertFocus(["a"], 2, true, ["bob"]) { Severity = IncidentSeverity.Low } } };
         var back = System.Text.Json.JsonSerializer.Deserialize<WorkflowInput>(System.Text.Json.JsonSerializer.Serialize(input))!;
         Assert.Equal((Token, true, "inst"), (Assert.Single(back.AlertIds!), back.FollowUp, back.InstanceId));
         Assert.Equal((3, 3, 2, true), (back.Incident.Alerts.Count, back.Incident.AlertCount, back.Incident.Focus!.OtherAlerts, back.Incident.Focus.EntitiesKnown));
         Assert.Equal(["CredentialAccess"], back.Incident.Alerts[0].Tactics);
+        Assert.Equal((true, IncidentSeverity.Low, IncidentSeverity.Medium), (back.Unsure, back.Incident.Focus.Severity, back.Incident.Alerts[0].Severity));
 
         // An orchestration started by the previous release has none of them.
         var old = System.Text.Json.JsonSerializer.Deserialize<WorkflowInput>($$"""{"Incident":{"IncidentArmId":"{{Kit.IncidentArmId}}"},"Playbook":"respond-user","CorrelationId":"c"}""")!;

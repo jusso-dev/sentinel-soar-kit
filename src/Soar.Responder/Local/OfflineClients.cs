@@ -83,8 +83,11 @@ internal sealed class OfflineClients(ILogger<OfflineClients> logger, IOptionsMon
         Log($"post card{(priority ? " (priority)" : "")}{(email is null ? "" : $" and email {email.To.Count}")}: {card.ToJsonString().Length} chars, "
             + $"heading \"{card["body"]?[0]?["text"]}\"", "teams");
 
-    public Task CloseAsync(string incidentArmId, Soar.Core.Model.IncidentClassification classification, string comment, CancellationToken ct) =>
-        Log($"close as {classification}: {comment}", incidentArmId);
+    public async Task<string?> CloseAsync(string incidentArmId, Soar.Core.Model.IncidentClassification classification, string comment, AssessedIncident assessed, CancellationToken ct)
+    {
+        await Log($"close as {classification}: {comment}", incidentArmId).ConfigureAwait(false);
+        return null;
+    }
 
     public Task<DefenderMachine?> GetMachineAsync(string machineId, CancellationToken ct) =>
         Task.FromResult<DefenderMachine?>(new DefenderMachine(machineId, "offline-device", [], null, "Active", "Medium", "10.0.0.10", "Windows11", "Medium"));
@@ -98,6 +101,9 @@ internal sealed class OfflineClients(ILogger<OfflineClients> logger, IOptionsMon
     public Task<MachineActionResult> RestrictCodeExecutionAsync(string machineId, string comment, CancellationToken ct) => Machine("restrictCodeExecution", machineId);
     public Task<MachineActionResult> UnrestrictCodeExecutionAsync(string machineId, string comment, CancellationToken ct) => Machine("unrestrictCodeExecution", machineId);
     public Task<MachineActionResult> StopAndQuarantineFileAsync(string machineId, string sha1, string comment, CancellationToken ct) => Machine($"stopAndQuarantineFile {sha1}", machineId);
+
+    public Task<ExistingIndicator?> FindIndicatorAsync(Soar.Core.Model.IndicatorType type, string value, CancellationToken ct) =>
+        Task.FromResult<ExistingIndicator?>(null);
 
     public async Task<string> SubmitIndicatorAsync(IndicatorSubmission indicator, CancellationToken ct)
     {

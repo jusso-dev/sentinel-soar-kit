@@ -280,7 +280,11 @@ Sentinel leaves the Azure portal on **31 March 2027**. In the Defender portal, D
 
 When the entities of the matching alerts can't be read, the run keeps everyone on the incident and asks before each action. It never guesses.
 
-An incident can gain an alert every few minutes. A run that finds a step already done, or already on an open approval card, drops it, and says nothing if that leaves nothing new.
+An incident can gain an alert every few minutes. A run that finds a step already done, or already on an open approval card, drops it, and says nothing if that leaves nothing new. "Done" runs out (section 9.4): an incident can also gain an alert days later, and then the attacker is back.
+
+The payload can also leave things out. If it counts alerts but lists none, or lists several without saying which product each is from, the kit can't tell whose alerts they are, so it keeps everyone and asks first, as above. An alert's own severity is used where it's known: a Low alert on an incident that's High because of another one doesn't confirm anyone as compromised without asking.
+
+Two triggers for one incident can arrive at the same moment. The ledger gives each alert to one run of a playbook with an insert that only the first can make.
 
 Sentinel's API has a condition on an alert's name (`IncidentAlertTitle`), but only in preview versions, so the automation rules match on product and the responder checks the name. That costs some workflow runs that end straight away.
 
@@ -395,9 +399,9 @@ Justin rates phishing as the biggest win: it comes up often and the response is 
    - `EmailUrlInfo` and `EmailAttachmentInfo`: URLs, domains, file names, hashes, and their threat verdicts. Detonation results come through Defender's own verdicts (Safe Links and Safe Attachments), not our own sandboxing.
    - `ThreatIntelIndicators`: matches on sender domain, sender IP, URL domains and attachment hashes.
    - The AIR investigation for the reported message, if one exists, and its verdict.
-3. **Find every copy.** Query `EmailEvents` for the same `NetworkMessageId`, and for "near copies" (same sender, same subject, same URL domain or same attachment hash) across the last 7 days. Exclude anything already removed, using `EmailPostDeliveryEvents` to spot ZAP and manual removals.
+3. **Find every copy.** Query `EmailEvents` for the same `NetworkMessageId`, and for "near copies" (same sender and subject, or a URL domain or attachment hash in common) across the last 7 days. Exclude anything already removed, using `EmailPostDeliveryEvents` to spot ZAP and manual removals.
 4. **Decide:**
-   - **Malicious verdict from Defender** (Phish, Malware or high confidence phish in `ThreatTypes`, or AIR verdict malicious): **auto soft delete** all copies with Graph `analyzedEmails/remediate`, `action: softDelete` ([Graph](https://learn.microsoft.com/en-us/graph/api/security-analyzedemail-remediate?view=graph-rest-1.0)). Recoverable, low risk.
+   - **Malicious verdict from Defender** (Phish, Malware or high confidence phish in `ThreatTypes`, or AIR verdict malicious): **auto soft delete** the message and its copies with the same sender and subject, with Graph `analyzedEmails/remediate`, `action: softDelete` ([Graph](https://learn.microsoft.com/en-us/graph/api/security-analyzedemail-remediate?view=graph-rest-1.0)). Recoverable, low risk. A near copy that only shares a URL domain or an attachment doesn't inherit the verdict and is **approval-gated**, unless Defender judged it malicious too: the attacker chooses what a phish links to, and could otherwise choose whose mail goes.
    - **Suspicious but not confirmed** (user reported, TI match, failed authentication, but no malicious Defender verdict): **approval-gated** soft delete via Teams.
    - **Clean** (AIR or Defender verdict clean, no TI match, authentication passes, no clicks on flagged URLs): tag `soar-clean`, add the evidence comment and **close as false positive** (classification: False Positive, or Benign Positive for a legitimate bulk sender). In `ApprovalOnly` mode, the close itself is a one-click card instead.
 5. **Check who clicked.** Query `UrlClickEvents` for every URL in the message (and the near copies) since delivery: who clicked, when, the action (allowed, blocked, clicked through a warning) and the device. Join `DeviceNetworkEvents` where MDE is present for clicks outside Safe Links.
@@ -586,6 +590,8 @@ New deployments go to production in `DryRun` for at least a week before `Approva
 ### 9.4 Idempotency and loops
 
 - Idempotency key: `sha256(incidentArmId + actionName + targetId)`, stored in Table Storage with the result. A repeat call (Logic App retry, incident update re-trigger) returns the stored result and does nothing.
+- Done isn't always for good. Actions that act once (revoke sessions, scan, collect a package) count as done for 4 hours, and ones somebody can reverse by hand (isolate, restrict, disable, confirm compromised, force a password change) for 24. The rest have no limit. Email removal includes the recipients in the key, and a severity change the severity.
+- Before running, an action is claimed with a 10-minute lease, so two playbooks that reach it at the same moment run it once. Asking approvers is claimed the same way when a run is planned.
 - Durable orchestration instance ID = incident ARM ID + playbook type + the alerts the run is about, so the same alerts can't start two orchestrations of the same type.
 - Before calling Defender, check for an existing pending machine action of the same type on the device.
 - The responder's own incident updates are tagged, and automation rules exclude incidents tagged `soar-*` from "incident updated" triggers so we don't loop. The "alert added" rules are the exception: they need to see those incidents, and can't loop because the kit never adds alerts.
@@ -968,7 +974,7 @@ As built, two steps moved: the fan-out cap is applied by the decision engine whe
 | C4 | `ApprovalOnly` mode | Every step, including Auto ones, goes on one card. | 9.3 wording. One card per incident keeps Teams quiet. |
 | C5 | `Off` mode | No actions, no cards and **no incident comment**. | Off is the strongest kill switch. DryRun still comments. |
 | C6 | Kill switch mid-run | Mode is re-read on every action, so switching to Off while waiting for approval stops the approved action (audited as `Disabled`). | 9.3: the kill switch must work "within seconds". |
-| C7 | Retries | 5xx retried for GET only, 429 for everything. | 11.1 said "429 and 5xx". Retrying a POST `isolate` after a 5xx can submit it twice; idempotency only covers our own repeats. |
+| C7 | Retries | 5xx retried for GET and for POSTs that only read (hunting queries, group checks), 429 for everything. | 11.1 said "429 and 5xx". Retrying a POST `isolate` after a 5xx can submit it twice; idempotency only covers our own repeats. |
 | C8 | Phishing verdict | Auto soft delete when any message entity has `Phish`, `Malware` or `HighConfPhish` in its threats; approval otherwise. | 7.1 step 4. AIR verdict lookup isn't built yet. |
 | C9 | Indicators without a TI match | Not blocked, noted in the comment. | 6.4 trigger says "that TI marks as malicious". |
 | C10 | Approver identity | The responder resolves the approver's UPN in Graph, then requires an enabled account in `SOAR-Approvers` that isn't a user target of any step on the card. | 5.5 approval rules. |

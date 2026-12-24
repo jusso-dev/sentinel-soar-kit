@@ -13,6 +13,9 @@ public sealed record IncidentAlert(string Id, string Name, string? RuleName = nu
 {
     public IReadOnlyList<string> Tactics { get; init; } = [];
 
+    /// <summary>The alert's own severity. The incident's is the highest of all its alerts. Null when the payload has none.</summary>
+    public IncidentSeverity? Severity { get; init; }
+
     /// <summary>Entra application IDs from the alert's custom details (quick win 7.9).</summary>
     public IReadOnlyList<string> AppIds { get; init; } = [];
 
@@ -36,4 +39,8 @@ public sealed record IncidentAlert(string Id, string Name, string? RuleName = nu
 /// every entity is still there, so nothing may act on one without a person.
 /// </param>
 /// <param name="LeftOut">Entities on the incident's other alerts only, which this run leaves alone.</param>
-public sealed record AlertFocus(IReadOnlyList<string> AlertNames, int OtherAlerts, bool EntitiesKnown, IReadOnlyList<string> LeftOut);
+public sealed record AlertFocus(IReadOnlyList<string> AlertNames, int OtherAlerts, bool EntitiesKnown, IReadOnlyList<string> LeftOut)
+{
+    /// <summary>The highest severity of these alerts. Null when any of them doesn't say.</summary>
+    public IncidentSeverity? Severity { get; init; }
+}

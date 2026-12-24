@@ -25,7 +25,7 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
     /// <summary><c>POST /users/{id}/checkMemberGroups</c>: transitive, covers nested groups.</summary>
     public async Task<bool> IsMemberOfGroupAsync(string userId, string groupId, CancellationToken ct)
     {
-        var node = await SendForJsonAsync(HttpMethod.Post, $"users/{Segment(userId)}/checkMemberGroups",
+        var node = await PostQueryAsync($"users/{Segment(userId)}/checkMemberGroups",
             new { groupIds = new[] { groupId } }, ct).ConfigureAwait(false);
         return node?["value"]?.AsArray().Any(v => string.Equals((string?)v, groupId, StringComparison.OrdinalIgnoreCase)) == true;
     }
@@ -33,6 +33,9 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
     /// <summary>
     /// Active roles (including through role-assignable groups) from <c>transitiveMemberOf/microsoft.graph.directoryRole</c>,
     /// plus PIM-eligible roles from <c>roleEligibilitySchedules</c>. For built-in roles the role definition ID is the template ID.
+    ///
+    /// A role can be made eligible for a group. The schedule then names the group and not its members, so this reads the
+    /// tenant's schedules (there are few) and matches them to the user and every group they're in.
     /// </summary>
     public async Task<IReadOnlyCollection<string>> GetDirectoryRoleTemplateIdsAsync(string userId, CancellationToken ct)
     {
@@ -53,7 +56,8 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
             next = NextLink(page);
         }
 
-        next = $"roleManagement/directory/roleEligibilitySchedules?$filter=principalId eq {ODataString(userId)}&$select=roleDefinitionId";
+        HashSet<string>? principals = null;
+        next = "roleManagement/directory/roleEligibilitySchedules?$select=principalId,roleDefinitionId";
         while (next is not null)
         {
             JsonNode? page;
@@ -70,7 +74,8 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
 
             foreach (var schedule in page?["value"]?.AsArray() ?? [])
             {
-                if ((string?)schedule?["roleDefinitionId"] is { } id)
+                principals ??= new([userId, .. await GetGroupIdsAsync(userId, ct).ConfigureAwait(false)], StringComparer.OrdinalIgnoreCase);
+                if ((string?)schedule?["roleDefinitionId"] is { } id && (string?)schedule["principalId"] is { } principal && principals.Contains(principal))
                 {
                     roles.Add(id);
                 }
@@ -80,6 +85,13 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
         }
 
         return roles;
+    }
+
+    /// <summary><c>POST /users/{id}/getMemberGroups</c>: every security group, nested ones too. Fails past 11,000, so it fails closed.</summary>
+    private async Task<IEnumerable<string>> GetGroupIdsAsync(string userId, CancellationToken ct)
+    {
+        var node = await PostQueryAsync($"users/{Segment(userId)}/getMemberGroups", new { securityEnabledOnly = true }, ct).ConfigureAwait(false);
+        return (node?["value"]?.AsArray() ?? []).Select(v => (string?)v).OfType<string>();
     }
 
     // Graph answers 400 AadPremiumLicenseRequired for PIM endpoints in tenants without Entra ID P2 (seen in the

@@ -96,7 +96,7 @@ public sealed class IncidentIntake(
             return new(202, $"None of this incident's alerts are ones {playbook} handles.");
         }
 
-        var runs = await StartRunsAsync(incident, playbook, match.Alerts, await HandledAsync(match.Alerts, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        var runs = await StartRunsAsync(incident, playbook, match, await HandledAsync(match.Alerts, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
         return Result(runs.LastOrDefault(r => r.New) ?? runs[^1]);
     }
 
@@ -118,7 +118,7 @@ public sealed class IncidentIntake(
         var handled = await HandledAsync([.. matches.SelectMany(m => m.Alerts)], ct).ConfigureAwait(false);
         foreach (var match in matches)
         {
-            await StartRunsAsync(incident, match.Playbook, match.Alerts, handled, ct).ConfigureAwait(false);
+            await StartRunsAsync(incident, match.Playbook, match.Match, handled, ct).ConfigureAwait(false);
         }
 
         return new(202, matches.Count == 0 ? "No JSON playbook matches this incident." : $"Matched: {string.Join(", ", matches.Select(m => m.Playbook))}.");
@@ -132,12 +132,12 @@ public sealed class IncidentIntake(
     /// which leads back to the same run. The other way round, a failed write would lose track of a run that had started.
     /// </summary>
     private async Task<List<Started>> StartRunsAsync(
-        IncidentContext incident, string playbook, IReadOnlyList<IncidentAlert> alerts, IReadOnlyList<HandledAlert> handled, CancellationToken ct)
+        IncidentContext incident, string playbook, AlertMatch match, IReadOnlyList<HandledAlert> handled, CancellationToken ct)
     {
         var runs = new List<Started>();
-        foreach (var start in AlertRouting.Plan(incident, playbook, alerts, handled))
+        foreach (var start in AlertRouting.Plan(incident, playbook, match.Alerts, handled))
         {
-            runs.Add(await StartAsync(incident, playbook, start, ct).ConfigureAwait(false));
+            runs.Add(await StartAsync(incident, playbook, start, ct, unsure: match.Unsure).ConfigureAwait(false));
         }
 
         return runs;
@@ -145,16 +145,30 @@ public sealed class IncidentIntake(
 
     private sealed record Started(bool New, string InstanceId, string CorrelationId);
 
-    private async Task<Started> StartAsync(IncidentContext incident, string playbook, RunStart start, CancellationToken ct, bool again = false)
+    private async Task<Started> StartAsync(IncidentContext incident, string playbook, RunStart start, CancellationToken ct, bool again = false, bool unsure = false)
     {
         var correlationId = Guid.NewGuid().ToString();
         HandledAlert[] rows = [.. (start.AlertIds ?? []).Select(a => new HandledAlert(a, playbook, incident.IncidentArmId, start.InstanceId, correlationId))];
         if (start.IsNew && rows.Length > 0)
         {
-            await ledger.AddAsync(rows, ct).ConfigureAwait(false);
+            // Sentinel can send "created" and "alert added" at the same moment, and both found these alerts free.
+            var won = await ledger.ClaimAsync(rows, ct).ConfigureAwait(false);
+            if (won.Count == 0)
+            {
+                logger.LogInformation("{Playbook} for {Incident}: another trigger has these {Alerts} alert(s)", playbook, incident.IncidentArmId, rows.Length);
+                return new(false, start.InstanceId, correlationId);
+            }
+
+            if (won.Count < rows.Length)
+            {
+                start = start with { AlertIds = [.. won.Select(r => r.AlertId)], FollowUp = true };
+            }
         }
 
-        var input = new WorkflowInput(incident, playbook, correlationId) { AlertIds = start.AlertIds, FollowUp = start.FollowUp, InstanceId = start.InstanceId };
+        var input = new WorkflowInput(incident, playbook, correlationId)
+        {
+            AlertIds = start.AlertIds, FollowUp = start.FollowUp, InstanceId = start.InstanceId, Unsure = unsure,
+        };
         var started = await orchestrations.StartIfNewAsync(start.InstanceId, input, ct, again).ConfigureAwait(false);
         if (started && !start.IsNew && rows.Length > 0)
         {

@@ -50,9 +50,13 @@ public abstract class JsonApiClient(HttpClient http, string apiName)
         return await ReadJsonAsync(response, ct).ConfigureAwait(false);
     }
 
-    protected async Task<HttpResponseMessage> SendJsonAsync(HttpMethod method, string path, object? body, CancellationToken ct)
+    protected Task<HttpResponseMessage> SendJsonAsync(HttpMethod method, string path, object? body, CancellationToken ct) =>
+        SendJsonAsync(method, path, body, readOnly: false, ct);
+
+    private async Task<HttpResponseMessage> SendJsonAsync(HttpMethod method, string path, object? body, bool readOnly, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
+        request.Options.Set(RetryPolicy.ReadOnly, readOnly);
         if (body is not null)
         {
             request.Content = JsonContent.Create(body, body.GetType(), options: Json);
@@ -74,6 +78,13 @@ public abstract class JsonApiClient(HttpClient http, string apiName)
     protected async Task<JsonNode?> SendForJsonAsync(HttpMethod method, string path, object? body, CancellationToken ct)
     {
         using var response = await SendJsonAsync(method, path, body, ct).ConfigureAwait(false);
+        return await ReadJsonAsync(response, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>A POST that only reads, so it's as safe to send again as a GET.</summary>
+    protected async Task<JsonNode?> PostQueryAsync(string path, object body, CancellationToken ct)
+    {
+        using var response = await SendJsonAsync(HttpMethod.Post, path, body, readOnly: true, ct).ConfigureAwait(false);
         return await ReadJsonAsync(response, ct).ConfigureAwait(false);
     }
 

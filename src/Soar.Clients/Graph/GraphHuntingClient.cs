@@ -11,7 +11,7 @@ public sealed class GraphHuntingClient(HttpClient http) : JsonApiClient(http, "G
 {
     public async Task<IReadOnlyList<JsonObject>> QueryAsync(string query, TimeSpan timespan, CancellationToken ct)
     {
-        var node = await SendForJsonAsync(HttpMethod.Post, "security/runHuntingQuery", new
+        var node = await PostQueryAsync("security/runHuntingQuery", new
         {
             Query = query,
             Timespan = XmlConvert.ToString(timespan),

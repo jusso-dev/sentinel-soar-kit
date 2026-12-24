@@ -7,18 +7,22 @@ namespace Soar.Clients.Http;
 /// <summary>
 /// Which responses are retried (DESIGN.md 11.1). 429 is always retried, honouring <c>Retry-After</c>,
 /// because the request wasn't processed. 5xx, timeouts and network errors are retried only for safe methods
-/// (GET, HEAD), so a POST such as <c>isolate</c> is never sent twice.
+/// (GET, HEAD), so a POST such as <c>isolate</c> is never sent twice. Some POSTs only read, such as a hunting query or a
+/// group check: those say so with <see cref="ReadOnly"/>.
 /// </summary>
 public static class RetryPolicy
 {
-    public static bool ShouldRetry(HttpMethod method, HttpStatusCode? status, Exception? exception)
+    /// <summary>Set on a request that changes nothing, whatever its method.</summary>
+    public static HttpRequestOptionsKey<bool> ReadOnly { get; } = new("Soar.ReadOnly");
+
+    public static bool ShouldRetry(HttpMethod method, HttpStatusCode? status, Exception? exception, bool readOnly = false)
     {
         if (status == HttpStatusCode.TooManyRequests)
         {
             return true;
         }
 
-        var safe = method == HttpMethod.Get || method == HttpMethod.Head;
+        var safe = readOnly || method == HttpMethod.Get || method == HttpMethod.Head;
         if (!safe)
         {
             return false;
@@ -43,9 +47,14 @@ public static class RetryPolicy
         options.Retry.MaxRetryAttempts = 4;
         options.Retry.UseJitter = true;
         options.Retry.ShouldRetryAfterHeader = true;
-        options.Retry.ShouldHandle = args => ValueTask.FromResult(ShouldRetry(
-            (args.Outcome.Result?.RequestMessage ?? args.Context.GetRequestMessage())?.Method ?? HttpMethod.Post,
-            args.Outcome.Result?.StatusCode,
-            args.Outcome.Exception));
+        options.Retry.ShouldHandle = args =>
+        {
+            var request = args.Outcome.Result?.RequestMessage ?? args.Context.GetRequestMessage();
+            return ValueTask.FromResult(ShouldRetry(
+                request?.Method ?? HttpMethod.Post,
+                args.Outcome.Result?.StatusCode,
+                args.Outcome.Exception,
+                request?.Options.TryGetValue(ReadOnly, out var readOnly) == true && readOnly));
+        };
     }
 }

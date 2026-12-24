@@ -51,10 +51,15 @@ public sealed class WorkflowServices(
         }
 
         var whole = input.Incident;
-        input = input with { Incident = await alertEntities.NarrowAsync(input.Incident, input.AlertIds, ct).ConfigureAwait(false) };
+        if (input.Playbook != PlaybookTypes.Notify)
+        {
+            // Notify is about the incident, whichever alerts it has.
+            input = input with { Incident = await alertEntities.NarrowAsync(input.Incident, input.AlertIds, input.Unsure, ct).ConfigureAwait(false) };
+        }
+
         var result = PlaybookTypes.IsKnown(input.Playbook) ? await PlanBuiltInAsync(input, ct).ConfigureAwait(false) : await playbooks.PlanAsync(input, ct).ConfigureAwait(false);
         var plan = PlanRules.ForFocus(result.Plan, input.Incident.Focus, input.FollowUp, whole, options.CurrentValue.FanOut);
-        return result with { Plan = await WithoutRepeatsAsync(input, plan, result.Mode, ct).ConfigureAwait(false) };
+        return result with { Plan = await WithoutRepeatsAsync(input, plan, result, ct).ConfigureAwait(false) };
     }
 
     private async Task<PlanResult> PlanBuiltInAsync(WorkflowInput input, CancellationToken ct)
@@ -68,14 +73,18 @@ public sealed class WorkflowServices(
     /// Takes out steps already done on this incident, or already on an approval card that's still open. An incident can
     /// gain an alert every few minutes, and a new card each time for the same account teaches people to approve without
     /// reading. In a first run only steps that would ask are checked: an automatic one reports "already done" itself.
+    ///
+    /// Asking is claimed here and not when the card is posted. Two playbooks can plan the same step at the same moment, and
+    /// with two cards, denying one wouldn't stop the other.
     /// </summary>
-    private async Task<ResponsePlan> WithoutRepeatsAsync(WorkflowInput input, ResponsePlan plan, SoarMode mode, CancellationToken ct)
+    private async Task<ResponsePlan> WithoutRepeatsAsync(WorkflowInput input, ResponsePlan plan, PlanResult result, CancellationToken ct)
     {
+        var mode = result.Mode;
         var (kept, notes) = (new List<PlannedStep>(), plan.Notes.ToList());
         foreach (var step in plan.Steps)
         {
             var asks = ModePolicy.Resolve(mode, step.Mode) == StepExecution.AwaitApproval;
-            if ((asks || (input.FollowUp && mode > SoarMode.DryRun)) && await RepeatAsync(input, step, asks, ct).ConfigureAwait(false) is { } why)
+            if ((asks || (input.FollowUp && mode > SoarMode.DryRun)) && await RepeatAsync(input, step, asks ? result.ApprovalTimeout : null, ct).ConfigureAwait(false) is { } why)
             {
                 notes.Add($"{step.ActionName} on {step.TargetId}: {why}");
                 continue;
@@ -88,7 +97,8 @@ public sealed class WorkflowServices(
         return plan with { Steps = kept, Notes = notes, Quiet = plan.Quiet || (input.FollowUp && kept.Count == 0) };
     }
 
-    private async Task<string?> RepeatAsync(WorkflowInput input, PlannedStep step, bool asks, CancellationToken ct)
+    /// <param name="askFor">How long approvers would have. Null when the step doesn't ask.</param>
+    private async Task<string?> RepeatAsync(WorkflowInput input, PlannedStep step, TimeSpan? askFor, CancellationToken ct)
     {
         if (!actions.TryGet(step.ActionName, out var action))
         {
@@ -98,12 +108,14 @@ public sealed class WorkflowServices(
         try
         {
             var key = action.KeyFor(Request(input.Incident.IncidentArmId, input.Incident, input.Playbook, input.CorrelationId, step, null));
-            if (await idempotency.GetAsync(key, ct).ConfigureAwait(false) is not null)
+            var now = time.GetUtcNow();
+            if (await idempotency.GetAsync(key, ct).ConfigureAwait(false) is { } done && action.StillDone(done, now))
             {
                 return "already done on this incident.";
             }
 
-            return asks && await ledger.FindAskedAsync(key, ct).ConfigureAwait(false) is { } asked && asked.Until > time.GetUtcNow() && asked.InstanceId != input.InstanceId
+            return askFor is { } period
+                && await ledger.TryAskAsync(key, new Lease(input.InstanceId ?? input.CorrelationId, now + period), now, ct).ConfigureAwait(false) is { } asked
                 ? $"approvers were already asked, so not asked again until {asked.Until.UtcDateTime:yyyy-MM-dd HH:mm} UTC."
                 : null;
         }
@@ -114,6 +126,11 @@ public sealed class WorkflowServices(
             return null;
         }
     }
+
+    private string KeyOf(WorkflowInput run, PlannedStep step) =>
+        step.Undo is null && actions.TryGet(step.ActionName, out var action)
+            ? action.KeyFor(Request(run.Incident.IncidentArmId, run.Incident, run.Playbook, run.CorrelationId, step, null))
+            : IdempotencyKey.Compute(run.Incident.IncidentArmId, step.ActionName, step.TargetId);
 
     private static ActionRequest Request(string incidentArmId, IncidentContext? incident, string playbook, string correlationId, PlannedStep step, string? approvedBy) =>
         new(incidentArmId, step.TargetId, step.Reason, approvedBy, correlationId, playbook, step.Parameters, incident, step.ModeCap);
@@ -142,23 +159,36 @@ public sealed class WorkflowServices(
     public async Task RequestApprovalAsync(ApprovalRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        await approvals.RequestAsync(request, SoarCards.Approval(request), ct).ConfigureAwait(false);
+        try
+        {
+            await approvals.RequestAsync(request, SoarCards.Approval(request), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Nobody was asked, so another playbook may. If this is retried, posting it takes the steps back.
+            await ForEachAskedAsync(request, key => ledger.ClearAskedAsync(key, request.InstanceId, ct)).ConfigureAwait(false);
+            throw;
+        }
 
-        var asked = new AskedStep(request.InstanceId, time.GetUtcNow() + request.Timeout);
+        // The card is posted. Failing here would post it again.
+        var asked = new Lease(request.InstanceId, time.GetUtcNow() + request.Timeout);
+        await ForEachAskedAsync(request, key => ledger.SetAskedAsync(key, asked, ct)).ConfigureAwait(false);
+    }
+
+    private async Task ForEachAskedAsync(ApprovalRequest request, Func<string, Task> record)
+    {
         foreach (var step in request.Steps.Where(s => s.Undo is null))
         {
             try
             {
                 if (actions.TryGet(step.ActionName, out var action))
                 {
-                    var key = action.KeyFor(Request(request.IncidentArmId, request.Incident, request.Playbook, request.CorrelationId, step, null));
-                    await ledger.SetAskedAsync(key, asked, ct).ConfigureAwait(false);
+                    await record(action.KeyFor(Request(request.IncidentArmId, request.Incident, request.Playbook, request.CorrelationId, step, null))).ConfigureAwait(false);
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // The card is posted. Failing here would post it again.
-                logger.LogWarning(ex, "Couldn't record that approvers were asked about {Action} on {Target}", step.ActionName, step.TargetId);
+                logger.LogWarning(ex, "Couldn't record whether approvers were asked about {Action} on {Target}", step.ActionName, step.TargetId);
             }
         }
     }
@@ -167,7 +197,6 @@ public sealed class WorkflowServices(
     {
         ArgumentNullException.ThrowIfNull(input);
         var armId = input.Workflow.Incident.IncidentArmId;
-        await AuditNotRunAsync(input, ct).ConfigureAwait(false);
         var comment = IncidentCommentBuilder.Build(input.Workflow.Incident, input.Plan, input.Mode, input.Outcomes, input.Workflow.CorrelationId);
         await incidents.AddCommentAsync(armId, comment, ct).ConfigureAwait(false);
 
@@ -190,8 +219,9 @@ public sealed class WorkflowServices(
     /// One audit row per step the approval stopped (timed out, denied, refused), so SoarAudit_CL and the weekly
     /// report see them. Steps that ran wrote their own row.
     /// </summary>
-    private async Task AuditNotRunAsync(WriteBackInput input, CancellationToken ct)
+    public async Task AuditNotRunAsync(WriteBackInput input, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(input);
         foreach (var o in input.Outcomes.Where(o => o.NotRun))
         {
             var record = new AuditRecord(
@@ -206,7 +236,7 @@ public sealed class WorkflowServices(
                 Result: o.Result.Status.ToString(),
                 ErrorCode: o.Result.ErrorCode,
                 CorrelationId: input.Workflow.CorrelationId,
-                IdempotencyKey: IdempotencyKey.Compute(input.Workflow.Incident.IncidentArmId, o.Step.ActionName, o.Step.TargetId),
+                IdempotencyKey: KeyOf(input.Workflow, o.Step),
                 DurationMs: 0,
                 GitSha: build.GitSha);
             try

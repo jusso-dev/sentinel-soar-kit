@@ -108,19 +108,26 @@ internal static class Reviewer
             warnings.Add($"**{name}** runs on every incident.");
         }
 
-        foreach (var action in NewlyAutomatic(before, playbook))
+        foreach (var (action, changed) in NewlyAutomatic(before, playbook))
         {
-            warnings.Add($"**{name}** now does `{action}` without asking anyone.");
+            warnings.Add(changed
+                ? $"**{name}** does `{action}` without asking anyone, and when it does has changed. Check the new condition."
+                : $"**{name}** now does `{action}` without asking anyone.");
         }
     }
 
-    /// <summary>Automatic actions that change something and weren't automatic, or had a condition that's now gone.</summary>
-    private static IEnumerable<string> NewlyAutomatic(PlaybookDefinition? before, PlaybookDefinition after)
+    /// <summary>
+    /// Automatic actions that change something and weren't automatic before, or whose condition isn't the same. Closing an
+    /// incident counts: it hides everything on it. Whether a changed condition is looser is for the person reading.
+    /// </summary>
+    private static IEnumerable<(string Action, bool ConditionChanged)> NewlyAutomatic(PlaybookDefinition? before, PlaybookDefinition after)
     {
         static IEnumerable<PlaybookStep> Automatic(PlaybookDefinition? p) => (p?.Steps ?? []).Where(s => s.Approval == StepApproval.Automatic
-            && PlaybookActions.TryGet(s.Do, out var a) && !a.NotifyOnly && s.To.Scope != FactScope.Incident);
+            && PlaybookActions.TryGet(s.Do, out var a) && !a.NotifyOnly && (s.To.Scope != FactScope.Incident || s.Do == ActionNames.CloseIncident));
+        static string? When(PlaybookStep s) => s.When is null ? null : Explainer.Condition(s.When, top: true);
         var earlier = Automatic(before).ToList();
-        return Automatic(after).Where(s => !earlier.Any(e => e.Do == s.Do && (e.When is null || s.When is not null))).Select(s => s.Do).Distinct(StringComparer.Ordinal);
+        return Automatic(after).Where(s => !earlier.Any(e => e.Do == s.Do && (e.When is null || When(e) == When(s))))
+            .Select(s => (s.Do, s.When is not null && earlier.Any(e => e.Do == s.Do))).Distinct();
     }
 
     private static void Client(PlaybookRepo repo, ClientFile client, string? oldJson, StringBuilder body, List<string> warnings)

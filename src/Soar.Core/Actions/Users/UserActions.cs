@@ -19,6 +19,7 @@ public sealed class RevokeSessionsAction(ActionServices services, ProtectedIdent
     : UserActionBase(services, guard)
 {
     public override string Name => ActionNames.RevokeSessions;
+    public override TimeSpan? DoneFor => DoneForNow;
     public override ActionMode DefaultMode => ActionMode.Auto;
 
     protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
@@ -29,15 +30,22 @@ public sealed class RevokeSessionsAction(ActionServices services, ProtectedIdent
 }
 
 /// <summary>Graph <c>PATCH /users/{id}</c> with <c>accountEnabled: false</c>. Always approval-gated.</summary>
-public sealed class DisableUserAction(ActionServices services, ProtectedIdentityGuard guard, IIdentityResponseClient identity)
+public sealed class DisableUserAction(ActionServices services, ProtectedIdentityGuard guard, IIdentityResponseClient identity, IUserDirectory directory)
     : UserActionBase(services, guard)
 {
     public override string Name => ActionNames.DisableUser;
+    public override TimeSpan? DoneFor => DoneForToday;
     public override bool CanUndo => true;
     public override ActionMode DefaultMode => ActionMode.RequiresApproval;
 
     protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
     {
+        // Somebody who left has a disabled account already. Recording that as the kit's work would let undo switch it on.
+        if (await directory.GetUserAsync(request.TargetId, ct).ConfigureAwait(false) is { AccountEnabled: false })
+        {
+            return ActionResult.Skipped("The account was already disabled, so it was left alone.", GuardCodes.AlreadySet);
+        }
+
         await identity.SetAccountEnabledAsync(request.TargetId, enabled: false, ct).ConfigureAwait(false);
         return ActionResult.Succeeded("Account disabled.");
     }
@@ -60,6 +68,7 @@ public sealed class ConfirmCompromisedAction(
     IUserDirectory directory) : UserActionBase(services, guard)
 {
     public override string Name => ActionNames.ConfirmCompromised;
+    public override TimeSpan? DoneFor => DoneForToday;
     public override bool CanUndo => true;
     public override ActionMode DefaultMode => ActionMode.Auto;
 
@@ -101,6 +110,7 @@ public sealed class ForcePasswordChangeAction(ActionServices services, Protected
     : UserActionBase(services, guard)
 {
     public override string Name => ActionNames.ForcePasswordChange;
+    public override TimeSpan? DoneFor => DoneForToday;
     public override bool CanUndo => true;
     public override ActionMode DefaultMode => ActionMode.RequiresApproval;
 

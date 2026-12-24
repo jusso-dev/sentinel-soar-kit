@@ -74,7 +74,7 @@ To give one client its own version, put a file with the same name in `clients/<c
 | `suspicious-script` | Suspicious PowerShell or scripts. Goes further only when Defender sees the device as risky | `run-av-scan`, `collect-package` | `restrict-app-execution` |
 | `token-theft` | A stolen session, often from a fake sign-in page | `revoke-sessions`, `confirm-compromised`, `add-incident-task`, `notify-teams` | `disable-user`, `delete-inbox-rule` |
 
-Phishing, malware, risky sign-in, inbox rule and app consent alerts are already handled by the playbooks built into the kit ([architecture.md section 13](architecture.md#13-playbook-catalogue)). Yours run as well as those. If both do the same thing to the same user or device, it happens once.
+Phishing, malware, risky sign-in, inbox rule and app consent alerts are already handled by the playbooks built into the kit ([architecture.md section 13](architecture.md#13-playbook-catalogue)). Yours run as well as those. If both do the same thing to the same user or device, it happens once, and approvers are asked once.
 
 ## What goes in the file
 
@@ -98,7 +98,7 @@ Fill in one or more. Every line you fill in must match. Within a line, any one v
 
 **When an incident has other alerts too**, the playbook acts only on the accounts, devices, files and emails that are on the alerts it matched. If the kit can't tell which those are, it asks before every action. It never closes an incident it only looked at part of.
 
-**When an alert is added later**, the playbook runs again for that alert if it matches. It doesn't repeat anything it has already done, or ask again while an earlier card is open.
+**When an alert is added later**, the playbook runs again for that alert if it matches. It doesn't ask again while an earlier card is open, or repeat what it has just done. "Just" is 4 hours for signing someone out, a scan or an evidence package, and a day for isolating a device, restricting its apps, disabling an account, confirming it as compromised or forcing a password change. After that a new alert is treated as new. Everything else is done once.
 
 ### steps: what to do
 
@@ -214,9 +214,10 @@ The JSON chooses actions. It can't switch off the kit's own rules, which are in 
 
 - Disruptive actions always need someone in `SOAR-Approvers`, who can't approve an action on their own account.
 - Protected accounts and devices are never touched. Allowlisted domains, addresses and files are never blocked.
-- An IP address or domain, or anything without a threat intelligence match, is never blocked without asking. The same goes for removing an email Defender hasn't judged malicious.
+- An IP address or domain, or anything without a threat intelligence match, is never blocked without asking. The same goes for removing an email Defender hasn't judged malicious, unless it's a copy (same sender and subject) of one it has. Sharing only a link's domain or an attachment with a malicious email isn't enough.
 - More than 5 users, 10 devices or 20 indicators on one incident means everything needs approval.
-- An incident with a protected account on it is never closed.
+- An incident with a protected account on it is never closed. Nor is one that has gained an alert, or a higher severity, since the playbook looked at it.
+- If Sentinel doesn't say which alerts an incident has, or which product they're from, every action on a user, device or email needs approval.
 - The kill switch stops JSON playbooks too.
 - Playbooks skip incidents the kit raises about itself, such as "automation attempted an action on a protected target", so they can't set themselves off.
 

@@ -37,9 +37,13 @@ public sealed class ProtectedDeviceGuard(
                 return GuardResult.Deny(GuardCodes.NotFound, "Device not found in Defender for Endpoint.");
             }
 
-            if (machine.ComputerDnsName is { } name
-                && config.Devices.Any(d => string.Equals(d, name, StringComparison.OrdinalIgnoreCase)
-                    || name.StartsWith(d + ".", StringComparison.OrdinalIgnoreCase)))
+            var names = config.Devices.Where(d => !EntityValidator.IsMachineId(d)).ToList();
+            if (names.Count > 0 && string.IsNullOrWhiteSpace(machine.ComputerDnsName))
+            {
+                return GuardResult.Deny(GuardCodes.GuardError, "Defender has no name for this device, so it can't be checked against the protected device list.");
+            }
+
+            if (names.Any(d => SameDevice(d, machine.ComputerDnsName!)))
             {
                 return GuardResult.Deny(GuardCodes.Protected, "Device is on the protected device list.");
             }
@@ -62,4 +66,10 @@ public sealed class ProtectedDeviceGuard(
             return GuardResult.Deny(GuardCodes.GuardError, "Protected device check failed, so the action is refused.");
         }
     }
+
+    /// <summary>Either side can be the short name: Defender reports one for a device that isn't joined to a domain.</summary>
+    private static bool SameDevice(string a, string b) =>
+        string.Equals(a, b, StringComparison.OrdinalIgnoreCase)
+        || a.StartsWith(b + ".", StringComparison.OrdinalIgnoreCase)
+        || b.StartsWith(a + ".", StringComparison.OrdinalIgnoreCase);
 }

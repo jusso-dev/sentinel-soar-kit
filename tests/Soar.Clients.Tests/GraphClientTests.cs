@@ -54,13 +54,16 @@ public class GraphClientTests
         _stub
             .Respond(HttpStatusCode.OK, $$"""{"value":[{"roleTemplateId":"r1"}],"@odata.nextLink":"{{Base}}users/u1/transitiveMemberOf/microsoft.graph.directoryRole?$skiptoken=x"}""")
             .Respond(HttpStatusCode.OK, """{"value":[{"roleTemplateId":"r2"}]}""")
-            .Respond(HttpStatusCode.OK, """{"value":[{"roleDefinitionId":"r3"},{"roleDefinitionId":"r1"}]}""");
+            .Respond(HttpStatusCode.OK, """{"value":[{"principalId":"U1","roleDefinitionId":"r3"},{"principalId":"u1","roleDefinitionId":"r1"},{"principalId":"admins","roleDefinitionId":"r4"},{"principalId":"someone-else","roleDefinitionId":"r5"}]}""")
+            .Respond(HttpStatusCode.OK, """{"value":["staff","admins"]}""");
 
         var roles = await new GraphUserDirectory(_stub.Client(Base)).GetDirectoryRoleTemplateIdsAsync("u1", default);
 
-        Assert.Equal(["r1", "r2", "r3"], roles.Order());
+        // r4 is eligible for a group the user is in. The schedule names the group, never the user.
+        Assert.Equal(["r1", "r2", "r3", "r4"], roles.Order());
         Assert.EndsWith("$skiptoken=x", _stub.Requests[1].Url, StringComparison.Ordinal);
-        Assert.Contains("roleEligibilitySchedules?$filter=principalId eq 'u1'", Uri.UnescapeDataString(_stub.Requests[2].Url), StringComparison.Ordinal);
+        Assert.EndsWith("roleEligibilitySchedules?$select=principalId,roleDefinitionId", Uri.UnescapeDataString(_stub.Requests[2].Url), StringComparison.Ordinal);
+        Assert.EndsWith("users/u1/getMemberGroups", _stub.Requests[3].Url, StringComparison.Ordinal);
     }
 
     [Fact]

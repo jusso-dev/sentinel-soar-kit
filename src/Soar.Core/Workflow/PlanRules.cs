@@ -25,7 +25,8 @@ public static class PlanRules
 
         var notes = new List<string>
         {
-            $"This run is about {Quoted(focus.AlertNames)}" + (followUp ? ", added after this playbook first ran" : "") + $". The incident has {focus.OtherAlerts} other alert(s).",
+            focus.AlertNames.Count == 0 ? $"Sentinel counts {focus.OtherAlerts} alert(s) on this incident but listed none of them, so what each one is about isn't known."
+            : $"This run is about {Quoted(focus.AlertNames)}" + (followUp ? ", added after this playbook first ran" : "") + $". The incident has {focus.OtherAlerts} other alert(s).",
         };
         if (focus.LeftOut.Count > 0)
         {
@@ -37,7 +38,7 @@ public static class PlanRules
         {
             // What's known about one alert says nothing about the others.
             steps = [.. steps.Where(s => s.ActionName != ActionNames.CloseIncident)];
-            notes.Add("Not closing the incident: this run didn't look at its other alerts.");
+            notes.Add("Not closing the incident: this run didn't look at all of its alerts.");
         }
 
         // The tag would read as a verdict on the whole incident.

@@ -24,6 +24,10 @@ public sealed record ApprovalRequest(
 {
     public string Playbook { get; init; } = "";
 
+    /// <summary>Which card this is, when the plan is too long for one.</summary>
+    public int Card { get; init; } = 1;
+    public int Cards { get; init; } = 1;
+
     /// <summary>For building the card. Not sent to the Logic App.</summary>
     public IncidentContext? Incident { get; init; }
 }
@@ -74,10 +78,10 @@ public sealed class ApprovalValidator(
                 return ApprovalCheck.Reject(GuardCodes.NotApprover, "Approver not found or disabled.");
             }
 
-            foreach (var step in steps.Where(s => s.TargetKind == TargetKind.User))
+            foreach (var person in steps.Select(Subject).OfType<string>())
             {
-                if (string.Equals(step.TargetId, approver.Id, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(step.TargetId, approver.UserPrincipalName, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(person, approver.Id, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(person, approver.UserPrincipalName, StringComparison.OrdinalIgnoreCase))
                 {
                     return ApprovalCheck.Reject(GuardCodes.SelfApproval, "An approver can't approve an action against their own account.");
                 }
@@ -98,4 +102,12 @@ public sealed class ApprovalValidator(
             return ApprovalCheck.Reject(GuardCodes.GuardError, "Approver check failed, so the approval is refused.");
         }
     }
+
+    /// <summary>Whose account a step is about. A consent is aimed at the grant, and the person is a parameter.</summary>
+    private static string? Subject(PlannedStep step) => step.TargetKind switch
+    {
+        TargetKind.User => step.TargetId,
+        TargetKind.Grant => step.Parameters?.GetValueOrDefault(Actions.Apps.RevokeOAuthGrantAction.PrincipalIdParameter),
+        _ => null,
+    };
 }
