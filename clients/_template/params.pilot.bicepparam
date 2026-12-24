@@ -50,6 +50,6 @@ param runnerRegistrationToken = ''
 // Second pass only, after the workflows are zip deployed (see main.bicep header).
 param deployAutomationRules = true
 
-// Placeholder workflow URL secrets for a new environment. The deploy job overrides this with false once the
-// workflows exist, so a redeploy keeps the real URLs.
-param seedWorkflowUrlSecrets = true
+// The deploy job sets this to true for a new environment only. True anywhere else resets the real workflow URLs, and
+// approvals stop.
+param seedWorkflowUrlSecrets = false

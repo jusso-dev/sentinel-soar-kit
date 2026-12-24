@@ -177,9 +177,9 @@ if (-not $changed) {
     return [pscustomobject]@{ Changed = $false; Summary = "Nothing to do. Already done: $summary"; Path = $path }
 }
 
-$errors = $null
-if (-not (Test-Json -Json (ConvertTo-Json -InputObject $config -Depth 30) -SchemaFile (Join-Path $Root 'schemas/soar.config.schema.json') -ErrorVariable errors -ErrorAction SilentlyContinue)) {
-    throw "That would leave clients/$Client/soar.config.json invalid, so nothing was changed: $($errors -join ' ')"
+$problems = @(Get-SoarSchemaProblem -Json (ConvertTo-Json -InputObject $config -Depth 30) -SchemaPath (Join-Path $Root 'schemas/soar.config.schema.json'))
+if ($problems.Count -gt 0) {
+    throw "That would leave clients/$Client/soar.config.json invalid, so nothing was changed: $($problems -join ' ')"
 }
 if ($PSCmdlet.ShouldProcess("clients/$Client/soar.config.json", $summary)) {
     Write-SoarJson -Path $path -Value $config

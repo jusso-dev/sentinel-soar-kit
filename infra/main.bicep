@@ -118,8 +118,11 @@ param runnerSshPublicKey string = ''
 @description('Deploy the Sentinel automation rules. False on the first pass, before the workflows are zip deployed.')
 param deployAutomationRules bool = true
 
-@description('Write placeholder values to the two workflow URL secrets. True for a new environment; the pipeline passes false once the workflows exist so a redeploy doesn\'t reset the real URLs.')
-param seedWorkflowUrlSecrets bool = true
+@description('Write placeholder values to the two workflow URL secrets, which resets the real URLs and stops approvals. Only the pipeline sets it, for a new environment.')
+param seedWorkflowUrlSecrets bool = false
+
+@description('Application (client) ID of the deploy identity, so the pipeline\'s smoke test can call the responder. Used together with deployPrincipalObjectId. Empty: only the Logic App can call it.')
+param smokeTestClientId string = ''
 
 @description('Allow the AzureConnectors service tag on the Logic App (Teams "wait for a response" callback; DESIGN.md 10.3, to verify). Uncomment-style toggle: leave false until the dev tenant shows it\'s needed.')
 param allowAzureConnectorsTag bool = false
@@ -373,7 +376,11 @@ module logicApp 'modules/logicAppStandard.bicep' = {
 }
 
 // Infra-derived settings. They win over soarAppSettings (union: later keys overwrite).
-var infraSettings = {
+//
+// The caller list starts at 100, so it adds to callers.allowedAppIds in soar.config.json (0, 1, ...) instead of
+// replacing its first entry. .NET reads every index into one list, whatever the gaps.
+var smokeTest = !empty(smokeTestClientId) && !empty(deployPrincipalObjectId)
+var infraSettings = union(smokeTest ? { Soar__Callers__AllowedAppIds__101: smokeTestClientId } : {}, {
   Soar__TenantId: tenant().tenantId
   Soar__GitSha: gitSha
   Soar__Clients__ManagedIdentityClientId: identity.outputs.clientId
@@ -385,10 +392,10 @@ var infraSettings = {
   Soar__Clients__PlaybookBundleUrl: '${storage.outputs.contentContainerUrl}/playbooks.json'
   // Managed identity tokens carry the identity's client (application) ID in appid (v1) or azp (v2); the object
   // ID never appears there. CallerAuthorizer reads azp, then appid.
-  Soar__Callers__AllowedAppIds__0: logicApp.outputs.clientId
+  Soar__Callers__AllowedAppIds__100: logicApp.outputs.clientId
   Soar__Clients__ApprovalWorkflowUrl: '@Microsoft.KeyVault(SecretUri=${keyVault.outputs.approvalSecretUri})'
   Soar__Clients__PostCardWorkflowUrl: '@Microsoft.KeyVault(SecretUri=${keyVault.outputs.postCardSecretUri})'
-}
+})
 
 // The weekly report timer reads %Soar:Report:Schedule% at host start, so the setting must always exist.
 // Flex Consumption has no WEBSITE_TIME_ZONE: the schedule is UTC. Monday 08:00 AEST is Sunday 22:00 UTC.
@@ -414,6 +421,8 @@ module functionApp 'modules/functionApp.bicep' = {
     responderAppIdUri: responderAppIdUri
     logicAppClientId: logicApp.outputs.clientId
     logicAppPrincipalId: logicApp.outputs.principalId
+    smokeTestClientId: smokeTest ? smokeTestClientId : ''
+    smokeTestPrincipalId: smokeTest ? deployPrincipalObjectId : ''
     logicAppOutboundIps: isPrivate ? '' : logicApp.outputs.possibleOutboundIpAddresses
     appSettings: union(defaultSettings, soarAppSettings, infraSettings)
     appInsightsConnectionString: monitoring.outputs.connectionString
@@ -635,13 +644,17 @@ module locks 'modules/locks.bicep' = if (deployLocks) {
 
 module runner 'modules/runner.bicep' = if (deployRunner && isPrivate) {
   name: 'soar-runner'
+  // Strict tier: the VM installs and registers itself on first boot, through the firewall. Without this it can boot first,
+  // with its only route out pointing at a firewall that isn't there yet, and never register.
+  dependsOn: [ firewall ]
   params: {
     location: location
     name: names.runner
     subnetId: network!.outputs.runnerSubnetId
     adminSshPublicKey: runnerSshPublicKey
     registrationToken: runnerRegistrationToken
-    labels: 'soar-deploy,${clientName}'
+    labels: 'soar-deploy,${clientName},${environment}'
+    killSwitchLabels: 'soar-killswitch,${clientName},${environment}'
     tags: allTags
   }
 }

@@ -3,3 +3,4 @@ self-hosted-runner:
   labels:
     - soar-ci
     - soar-deploy
+    - soar-killswitch

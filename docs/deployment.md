@@ -78,7 +78,7 @@ CI and the deploy job run the same check, so a config with a leftover placeholde
 | `deployment.deployPrincipalObjectId` | Object ID of the `gh-deploy-<client>` service principal |
 | `deployment.deployVaultWriterRoleId` | `secretWriterRole.bicep` output (section 1c) |
 | `deployment.sentinelAutomationPrincipalObjectId` | Optional. Object ID of the "Azure Security Insights" service principal |
-| `deployment.alertEmailAddresses` | MSP on-call addresses |
+| `deployment.alertEmailAddresses` | MSP on-call addresses. They're emailed when the kit itself fails. `[]` is allowed, and means nobody is |
 | `network.tier`, `network.addressSpace` | `standard` (/24) or `strict` (/23) |
 | `noiseReduction.knownBenign` | Delete the example rule or give it a real owner |
 
@@ -92,24 +92,44 @@ The strict tier needs a /23 address space; standard fits in a /24.
 
 ## 3. Runner
 
-The first deployment has to create the runner VM it will later run on. Bootstrap once from an admin workstation with a short-lived registration token (never stored):
+The first deployment has to create the runner VM it will later run on. Bootstrap **once, in an empty resource group**, from an admin workstation with a registration token (it lasts an hour and is never stored) and an SSH public key:
 
 ```sh
 az deployment group create -g rg-soar-prod -f infra/main.bicep \
   -p clients/<client>/params.prod.bicepparam \
-  -p deployRunner=true runnerRegistrationToken=<token from GitHub> deployAutomationRules=false
+  -p deployRunner=true deployAutomationRules=false \
+     runnerSshPublicKey="$(cat ~/.ssh/id_ed25519.pub)" runnerRegistrationToken=<token from GitHub>
 ```
 
-The runner registers with `--no-default-labels` and the labels `soar-deploy,<client>`, so it never picks up CI jobs. After that, every deployment runs on it with `runs-on: [soar-deploy, <client>]`. A runner registered before this change still has `self-hosted` and no `soar-deploy`: re-register it through Run Command with the same `config.sh` options.
+**Never run that command again on a live environment.** It has no `soarAppSettings`, so it would reset the app to defaults: `DryRun`, and no protected or approver groups. To replace a runner, delete the VM and deploy the runner on its own:
+
+```sh
+az deployment group create -g rg-soar-prod -n runner -f infra/modules/runner.bicep \
+  -p location=<region> name=vm-soar-runner-<client> \
+     subnetId=$(az network vnet subnet show -g rg-soar-prod --vnet-name vnet-soar-<client> -n snet-runner --query id -o tsv) \
+     labels=soar-deploy,<client>,prod killSwitchLabels=soar-killswitch,<client>,prod \
+     adminSshPublicKey="$(cat ~/.ssh/id_ed25519.pub)" registrationToken=<token from GitHub>
+```
+
+For pilot, add `-pilot` to the VM and VNet names and use `pilot` in both label lists.
+
+The VM registers two runners, both with `--no-default-labels`, so neither picks up CI jobs:
+
+| Labels | Runs |
+|---|---|
+| `soar-deploy,<client>,<environment>` | Deployments and playbook changes |
+| `soar-killswitch,<client>,<environment>` | Only the kill switch, so the button never waits for a deployment to finish |
+
+Before relying on them, check that both show as **Idle** under Settings > Actions > Runners. A runner registered before this change has neither the environment label nor a kill switch runner: replace it as above.
 
 ## 4. Deploy (`deploy-client.yml`)
 
-Started by `gitops.yml` when something changes, or by hand with `client`, `environment` and `version` (empty means the one in `release.json`). It stops if the kill switch is on ([runbook.md](runbook.md#kill-switch)). The job:
+Started by `gitops.yml` when something changes, or by hand with `client`, `environment` and `version` (empty means the one in `release.json`). It stops if the kill switch is on, or is pressed before the last Bicep pass ends ([runbook.md](runbook.md#kill-switch)). The job:
 
 1. Validates the client's config, downloads the release assets and checks their SHA256 sums.
 2. Signs in with GitHub OIDC.
 3. Flattens `soar.config.json` into `Soar__*` app settings (`scripts/ConvertTo-AppSettings.ps1`, which refuses anything that looks like a secret).
-4. **Pass 1:** deploys `main.json` with the compiled bicepparam, `soarAppSettings`, `gitSha` and `deployAutomationRules=false`. `seedWorkflowUrlSecrets` is `true` only when the Logic App has no `approval` workflow yet (a new environment), so a redeploy doesn't reset the real callback URLs to the placeholder. On a brand-new Logic App, pass 1 can fail with `ResourceNotFound` reading the app's system identity; the job retries once after 60 seconds.
+4. **Pass 1:** deploys `main.json` with the compiled bicepparam, `soarAppSettings`, `gitSha` and `deployAutomationRules=false`. `seedWorkflowUrlSecrets` is `true` only when neither workflow URL secret exists yet (a new environment), so a redeploy doesn't reset the real callback URLs to the placeholder. If the job can't tell, it stops before changing anything. On a brand-new Logic App, pass 1 can fail with `ResourceNotFound` reading the app's system identity; the job retries once after 60 seconds.
 5. Publishes the Function package with the Flex Consumption publish API (`/api/publish?type=zip` on the SCM host) and zip-deploys the Logic App workflows.
 6. **Pass 2:** the same deployment with `deployAutomationRules=true` (and `seedWorkflowUrlSecrets=false`). Sentinel checks that a rule's playbook exists, so rules go on only after the workflows are loaded. The job warns if the `teams` or `office365` connection isn't authorised yet (see below).
 7. Reads the `approval` and `post-card` workflow callback URLs and writes them to Key Vault (`approval-workflow-url`, `post-card-workflow-url`), masked. Then it refreshes the Function app's Key Vault references (`config/configreferences/appsettings/refresh`), restarts the app and fails unless both references report `Resolved`. A restart alone left the reference on the old value in the dev tenant.
@@ -133,7 +153,7 @@ Once the first deployment has created the identities:
   -DeployPrincipalId <gh-deploy-<client> object ID> -WhatIf
 ```
 
-It grants only what the enabled quick wins need (`scripts/SoarPermissionMap.psd1`), plus `Responder.Invoke` for the Logic App identity. It never removes roles. `-DeployPrincipalId` gives the deploy identity Graph `Application.Read.All` so the pipeline's drift check can run. `-DeploySmokeTest` also gives it `Responder.Invoke` for the smoke test; its app ID then has to be in `callers.allowedAppIds`.
+It grants only what the enabled quick wins need (`scripts/SoarPermissionMap.psd1`), plus `Responder.Invoke` for the Logic App identity. It never removes roles. `-DeployPrincipalId` gives the deploy identity Graph `Application.Read.All` so the pipeline's drift check can run. `-DeploySmokeTest` also gives it `Responder.Invoke` for the smoke test. The deployment lets that identity through Easy Auth by itself, as long as `deployment.deployPrincipalObjectId` is filled in. To do without the smoke test and keep that identity out, set the variable `SMOKE_TEST` to `false` on the GitHub environment.
 
 Then authorise the `teams` and `office365` API connections once, in the portal, as the Teams service account (API connection > Edit API connection > Authorize). Do it straight after the first deployment: the automation rules are already on, and until then no cards or emails go out (see section 4). Re-run `deploy-client.yml`, or check each connection's status shows `Connected`, to confirm.
 

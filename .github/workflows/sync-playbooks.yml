@@ -48,7 +48,7 @@ concurrency:
 jobs:
   publish:
     name: playbooks ${{ inputs.client }}-${{ inputs.environment }}
-    runs-on: [soar-deploy, "${{ inputs.client }}"]
+    runs-on: [soar-deploy, "${{ inputs.client }}", "${{ inputs.environment }}"]
     environment: ${{ inputs.client }}-${{ inputs.environment }}-playbooks
     timeout-minutes: 15
     defaults:

@@ -6,12 +6,13 @@
 # ovf-env.xml), readable by root only, which is why it must be a fresh one-hour registration token and never
 # a PAT.
 #
-# Installs the runner plus the tools DESIGN.md 13.2 lists for a client deploy runner: Azure CLI with Bicep,
-# PowerShell 7, the .NET SDK and Azure Functions Core Tools. Jobs must not cache Azure credentials (13.2), so
-# the runner runs as an unprivileged user and each workflow signs in with OIDC.
+# Installs the tools DESIGN.md 13.2 lists for a client deploy runner: Azure CLI with Bicep, GitHub CLI, PowerShell 7, the
+# .NET SDK and Azure Functions Core Tools. Jobs must not cache Azure credentials (13.2), so the runner runs as an
+# unprivileged user and each workflow signs in with OIDC.
 #
-# --no-default-labels drops self-hosted, Linux and X64, so the runner only takes jobs that ask for its own labels
-# (deploy-client.yml) and never a CI job.
+# Registers two runners on the one VM. A runner does one job at a time, and a deployment can take an hour, so the kill
+# switch has its own (kill-switch.yml). --no-default-labels drops self-hosted, Linux and X64, so each only takes jobs that
+# ask for its own labels, and never a CI job.
 
 package_update: true
 package_upgrade: true
@@ -21,6 +22,7 @@ packages:
   - jq
   - unzip
   - git
+  - gh
   - apt-transport-https
   - gnupg
 
@@ -43,34 +45,49 @@ write_files:
       REPO_URL="__REPO_URL__"
       RUNNER_NAME="__RUNNER_NAME__"
       RUNNER_LABELS="__RUNNER_LABELS__"
+      KILL_SWITCH_LABELS="__KILL_SWITCH_LABELS__"
       TOKEN_FILE=/opt/soar-runner/registration-token
+      # Whatever happens below, the token doesn't stay on disk.
+      trap 'shred -u "$TOKEN_FILE" 2>/dev/null || rm -f "$TOKEN_FILE"' EXIT
+      fetch() { curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors "$@"; }
 
-      # Microsoft package feed: Azure CLI, PowerShell, .NET SDK, Functions Core Tools.
+      # Microsoft package feeds: PowerShell, .NET SDK and Functions Core Tools from one, Azure CLI from its own.
       . /etc/os-release
-      curl -fsSL "https://packages.microsoft.com/config/ubuntu/${VERSION_ID}/packages-microsoft-prod.deb" -o /tmp/packages-microsoft-prod.deb
+      fetch "https://packages.microsoft.com/config/ubuntu/${VERSION_ID}/packages-microsoft-prod.deb" -o /tmp/packages-microsoft-prod.deb
       dpkg -i /tmp/packages-microsoft-prod.deb
-      curl -fsSL https://aka.ms/InstallAzureCLIDeb | bash
+      install -d -m 0755 /etc/apt/keyrings
+      fetch https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor --yes -o /etc/apt/keyrings/microsoft-azure-cli.gpg
+      chmod 0644 /etc/apt/keyrings/microsoft-azure-cli.gpg
+      echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/microsoft-azure-cli.gpg] https://packages.microsoft.com/repos/azure-cli/ ${VERSION_CODENAME} main" \
+        > /etc/apt/sources.list.d/azure-cli.list
       apt-get update
-      apt-get install -y powershell dotnet-sdk-10.0 azure-functions-core-tools-4
-      su - runner -c "az bicep install"
+      apt-get install -y azure-cli powershell dotnet-sdk-10.0 azure-functions-core-tools-4
+      # The version the pipeline pins (deploy-client.yml).
+      su - runner -c "az bicep install --version v0.45.15"
 
-      install -d -o runner -g runner /opt/actions-runner
-      cd /opt/actions-runner
-      curl -fsSLo runner.tar.gz "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz"
-      echo "${RUNNER_SHA256}  runner.tar.gz" | sha256sum -c -
-      tar xzf runner.tar.gz && rm runner.tar.gz
-      chown -R runner:runner /opt/actions-runner
-      ./bin/installdependencies.sh
+      fetch -o /tmp/actions-runner.tar.gz "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz"
+      echo "${RUNNER_SHA256}  /tmp/actions-runner.tar.gz" | sha256sum -c -
 
-      if [ -s "$TOKEN_FILE" ]; then
+      # register <folder> <name> <labels>
+      register() {
+        install -d -o runner -g runner "$1"
+        tar xzf /tmp/actions-runner.tar.gz -C "$1"
+        chown -R runner:runner "$1"
+        cd "$1"
+        ./bin/installdependencies.sh
+        if [ ! -s "$TOKEN_FILE" ]; then
+          echo "No registration token supplied; $2 installed but not registered. Register with Run Command." >&2
+          return 0
+        fi
         TOKEN="$(cat "$TOKEN_FILE")"
-        su runner -c "./config.sh --unattended --url '$REPO_URL' --token '$TOKEN' --name '$RUNNER_NAME' --labels '$RUNNER_LABELS' --no-default-labels --work _work --replace"
+        su runner -c "./config.sh --unattended --url '$REPO_URL' --token '$TOKEN' --name '$2' --labels '$3' --no-default-labels --work _work --replace"
         ./svc.sh install runner
         ./svc.sh start
-      else
-        echo "No registration token supplied; runner installed but not registered. Register with Run Command." >&2
-      fi
-      shred -u "$TOKEN_FILE" 2>/dev/null || rm -f "$TOKEN_FILE"
+      }
+      # The kill switch first: if anything fails after it, the button still works.
+      register /opt/actions-runner-killswitch "${RUNNER_NAME}-killswitch" "$KILL_SWITCH_LABELS"
+      register /opt/actions-runner "$RUNNER_NAME" "$RUNNER_LABELS"
+      rm -f /tmp/actions-runner.tar.gz /tmp/packages-microsoft-prod.deb
   - path: /opt/soar-runner/registration-token
     permissions: "0600"
     owner: root:root

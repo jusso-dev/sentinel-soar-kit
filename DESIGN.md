@@ -579,6 +579,8 @@ Three levels, fastest first:
 2. **Disable the automation rules** (one command in the runbook, or Bicep with `enabled: false`).
 3. **Disable the Logic Apps.**
 
+A deployment replaces every app setting, so it could undo level 1. Three things stop that: the switch leaves a marker (`SOAR_KILL_SWITCH`) that `deploy-client.yml` checks before it starts and around each Bicep pass; `Set-KillSwitch.ps1` holds the setting until no deployment is running; and the button has its own runner (section 10.7).
+
 New deployments go to production in `DryRun` for at least a week before `ApprovalOnly`.
 
 ### 9.4 Idempotency and loops
@@ -771,7 +773,8 @@ New VNets increasingly have no default outbound internet access, so the NAT gate
 
 With public access off, a runner on the internet can't deploy. Each client gets its own runner inside that client's SOAR VNet (`snet-runner`):
 
-- A small Linux VM or a Container Apps job registered to this repo as a self-hosted runner with `--no-default-labels` and only the labels `soar-deploy` and `<client>`. Jobs target it with `runs-on: [soar-deploy, <client>]`, so a job for one client can only run on that client's runner, inside that client's network, and no CI job (which never asks for those labels) can land on it.
+- A small Linux VM or a Container Apps job registered to this repo as a self-hosted runner with `--no-default-labels` and only the labels `soar-deploy`, `<client>` and `<environment>`. Jobs target it with `runs-on: [soar-deploy, <client>, <environment>]`, so a job for one client environment can only run on that environment's runner, inside its network, and no CI job (which never asks for those labels) can land on it. Pilot and prod have separate VNets, so the environment matters as much as the client.
+- The same VM registers a second runner, `[soar-killswitch, <client>, <environment>]`, only for the kill switch. A runner does one job at a time, and the button mustn't wait for a deployment.
 - The runner VM has no public IP, egresses through the same NAT gateway or firewall (add `github.com`, `*.actions.githubusercontent.com` and the GitHub release asset hosts to the strict allowlist), and is reached for maintenance with Azure Bastion on demand or Run Command, never SSH from the internet.
 - The runner signs in with the client's `gh-deploy-<client>` identity through GitHub OIDC. It holds no credentials at rest.
 - Not chosen: temporarily enabling public access during deployment. It's simpler but opens exactly the window this section exists to close.
@@ -1115,7 +1118,7 @@ Sentinel runs in an Azure subscription, so any of these also needs an Azure subs
 
 ### 13.2 GitHub Actions
 
-The repo is private, and all jobs use self-hosted runners registered to this repo. Build and release jobs use a dedicated CI runner with the label `soar-ci`; client deployments use that client's own runner inside its VNet, `runs-on: [soar-deploy, <client>]` (section 10.7). Client runners carry no default labels, so `self-hosted` never matches one. The runners are confirmed able to deploy to Azure (decision D4). GitHub-hosted runners are not used.
+The repo is private, and all jobs use self-hosted runners registered to this repo. Build and release jobs use a dedicated CI runner with the label `soar-ci`; client deployments use that client's own runner inside its VNet, `runs-on: [soar-deploy, <client>, <environment>]` (section 10.7). Client runners carry no default labels, so `self-hosted` never matches one. The runners are confirmed able to deploy to Azure (decision D4). GitHub-hosted runners are not used.
 
 *As built (v0.5):* `ci.yml` exists and needs no Azure access. Its `runs-on` comes from the repository variable `CI_RUNNER` and falls back to `ubuntu-latest` until the general self-hosted runner is registered. Set `CI_RUNNER=soar-ci` (the dedicated CI runner's label) to follow this section. Never set it to `self-hosted` or a client runner's label: CI runs pull request code. `release.yml` and `deploy-client.yml` aren't built.
 

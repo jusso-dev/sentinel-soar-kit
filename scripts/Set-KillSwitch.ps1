@@ -19,6 +19,11 @@
     (an automatic update could do that in the middle of an incident). The marker goes when you set the mode back to
     the one in soar.config.json, switch the action back on, or deploy with "clear_kill_switch".
 
+    A deployment that's already running replaces every app setting, which would undo the switch without a word. So
+    after setting it, this waits for any running deployment of this client and sets it again if it was replaced. The
+    switch is on the whole time apart from a few seconds: don't interrupt it. deploy-client.yml sees the marker before
+    its next step and stops.
+
     Automation rule and Logic App state have no marker: a deployment turns them back on.
 
     Uses the Azure CLI (az login as the operator, through PIM). Needs Website Contributor on the Function app and
@@ -44,6 +49,8 @@
     Responder Function app. Needed for -Level AppSetting.
 .PARAMETER LogicAppName
     Logic App Standard site. Needed for -Level LogicApps and AutomationRules.
+.PARAMETER HoldMinutes
+    How long to keep checking while a deployment runs. The default is longer than a deployment job may take.
 .PARAMETER WorkspaceResourceGroup
     Resource group of the Sentinel workspace. Needed for -Level AutomationRules.
 .PARAMETER WorkspaceName
@@ -92,7 +99,10 @@ param(
 
     [string] $WorkspaceResourceGroup,
 
-    [string] $WorkspaceName
+    [string] $WorkspaceName,
+
+    [ValidateRange(0, 240)]
+    [int] $HoldMinutes = 65
 )
 
 Set-StrictMode -Version Latest
@@ -106,6 +116,50 @@ if ($Subscription) { $common = @('--subscription', $Subscription) }
 function Get-SubscriptionId {
     $id = Invoke-SoarAzCli -Arguments (@('account', 'show', '--query', 'id', '-o', 'tsv') + $common) -Raw
     return $id.Trim()
+}
+
+function Set-AppSetting {
+    # Plain "NAME=value" pairs, never secrets.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'The caller asks.')]
+    param([string[]] $Pairs)
+    $null = Invoke-SoarAzCli -Arguments (@('functionapp', 'config', 'appsettings', 'set', '-g', $ResourceGroup, '-n', $FunctionAppName,
+            '--settings') + $Pairs + @('-o', 'none') + $common)
+}
+
+function Wait-RunningDeployment {
+    # Keeps $Pairs set until no deployment of this client is running. Looks for deployments first and reads the settings
+    # second, so when it finds none, nothing is left that could replace what it then reads.
+    param([string[]] $Pairs, [int] $Minutes)
+
+    $expected = @{}
+    foreach ($pair in $Pairs) { $key, $val = $pair -split '=', 2; $expected[$key] = $val }
+    $filter = @($expected.Keys | ForEach-Object { "name=='$_'" }) -join ' || '
+    $deadline = (Get-Date).AddMinutes($Minutes)
+    $said = $false
+    while ($true) {
+        $running = @(Invoke-SoarAzCli -Arguments (@('deployment', 'group', 'list', '-g', $ResourceGroup, '--query',
+                    "[?starts_with(name, 'soar-$Client-') && (properties.provisioningState=='Running' || properties.provisioningState=='Accepted')].name", '-o', 'json') + $common) | Where-Object { $_ })
+        $now = @{}
+        foreach ($setting in @(Invoke-SoarAzCli -Arguments (@('functionapp', 'config', 'appsettings', 'list', '-g', $ResourceGroup, '-n', $FunctionAppName,
+                        '--query', "[?$filter].{name:name, value:value}", '-o', 'json') + $common) | Where-Object { $_ })) { $now[$setting.name] = $setting.value }
+
+        $lost = @($expected.Keys | Where-Object { $now[$_] -cne $expected[$_] })
+        if ($lost.Count -gt 0) {
+            Write-Host 'A deployment replaced the setting. Setting it again.'
+            Set-AppSetting -Pairs $Pairs
+        }
+        elseif ($running.Count -eq 0) { return }
+
+        if ((Get-Date) -ge $deadline) {
+            Write-Warning "Still not settled after $Minutes minutes. Check $FunctionAppName by hand, and cancel the deployment ($($running -join ', '))."
+            return
+        }
+        if ($running.Count -gt 0 -and -not $said) {
+            Write-Host "The switch is on. A deployment is running ($($running -join ', ')), so this keeps it on until that ends. Don't interrupt it."
+            $said = $true
+        }
+        Start-Sleep -Seconds 10
+    }
 }
 
 if ($PSCmdlet.ParameterSetName -eq 'Action' -and $Level -ne 'AppSetting') {
@@ -161,7 +215,9 @@ switch ($Level) {
         }
         else { $restoring = $Enabled }
 
-        if ($current -ceq $value) {
+        # Already right, and nothing to add: when switching off, that includes the marker, or the next deployment would
+        # switch it back on.
+        if ($current -ceq $value -and ($restoring -or $hasMarker)) {
             Write-Host "$FunctionAppName $name is already $value."
             $result.Unchanged += $name
             if ($restoring -and $hasMarker -and $PSCmdlet.ShouldProcess("$FunctionAppName ($Client)", 'Remove the kill switch marker, so deployments work again.')) {
@@ -182,8 +238,9 @@ switch ($Level) {
         else { "Action $Action is $($Enabled ? 'allowed' : 'blocked') for client $Client." }
 
         if ($PSCmdlet.ShouldProcess("$FunctionAppName ($Client)", "Set $name from $shown to $value. $impact The app restarts.")) {
-            $null = Invoke-SoarAzCli -Arguments (@('functionapp', 'config', 'appsettings', 'set', '-g', $ResourceGroup, '-n', $FunctionAppName,
-                    '--settings', "$name=$value") + ($restoring ? @() : @("$marker=$name set to $value at $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm')) UTC")) + @('-o', 'none') + $common)
+            $pairs = @("$name=$value")
+            if (-not $restoring) { $pairs += "$marker=$name set to $value at $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) UTC" }
+            Set-AppSetting -Pairs $pairs
             if ($restoring -and $hasMarker) {
                 $null = Invoke-SoarAzCli -Arguments (@('functionapp', 'config', 'appsettings', 'delete', '-g', $ResourceGroup, '-n', $FunctionAppName,
                         '--setting-names', $marker, '-o', 'none') + $common)
@@ -191,6 +248,14 @@ switch ($Level) {
             Write-Host ("$FunctionAppName $name set to $value. " + ($restoring ? 'Deployments work as normal.'
                     : "Deployments to this environment are blocked until it's put back. To keep it this way, also change clients/$Client/soar.config.json."))
             $result.Changed += $name
+
+            if (-not $restoring) {
+                try { Wait-RunningDeployment -Pairs $pairs -Minutes $HoldMinutes }
+                catch {
+                    # The switch itself worked. Say what wasn't checked rather than report the whole thing as failed.
+                    Write-Warning "The switch is on, but it couldn't be checked for a running deployment, which could replace it: $($_.Exception.Message) Run this again in a few minutes."
+                }
+            }
         }
     }
 

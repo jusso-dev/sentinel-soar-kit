@@ -70,7 +70,7 @@ All names follow `infra/main.bicep`. `<client>` is the client name, `<env>` the 
 | Private link scope | `ampls-soar-<client>` | Private path to App Insights, the audit DCE and the client's Sentinel workspace | Private endpoint in `snet-private-endpoints` |
 | Audit ingestion | DCE `dce-soar-audit-<client>`, DCR `dcr-soar-audit-<client>` | Logs Ingestion API into `SoarAudit_CL` | The responder needs Monitoring Metrics Publisher on the DCR |
 | Network | VNet `vnet-soar-<client>`, NSGs, NAT gateway `ng-soar-<client>` (standard) or Azure Firewall Basic `afw-soar-<client>` with route table (strict), 10 private DNS zones | Section 3 | |
-| Deploy runner | VM `vm-soar-runner-<client>` (Ubuntu, B2s) | Runs `deploy-client.yml` inside the VNet | No public IP; SSH keys only; inbound from the VNet only; labels `soar-deploy,<client>`, no default labels |
+| Deploy runner | VM `vm-soar-runner-<client>` (Ubuntu, B2s) | Runs `deploy-client.yml` inside the VNet | No public IP; SSH keys only; inbound from the VNet only; two runners, labelled `soar-deploy,<client>,<environment>` and `soar-killswitch,<client>,<environment>`, no default labels |
 | Platform controls | Azure Policy assignments, `CanNotDelete` locks, diagnostic settings, Defender for Storage, metric and log alerts | Section 8 | Built-in policy definitions, deny where available |
 | Workbook | `SOAR operations: <client>` | What the kit did, who approved it, what's still in DryRun | Reads `SoarAudit_CL` and `SecurityIncident` with the viewer's own access |
 
@@ -222,7 +222,7 @@ Not granted on purpose: `Directory.ReadWrite.All`, `User.ReadWrite.All`, `Mail.S
 | ID | Crossing | From to | Authentication | Authorisation and validation |
 |---|---|---|---|---|
 | T1 | MSP engineer to Azure | B1 to B4 | Entra in the MSP tenant, PIM activation | Lighthouse role definitions, resource group scope |
-| T2 | Pipeline to Azure | B2 to B4/B5 | GitHub OIDC federated credential on `gh-deploy-<client>` (scope its subject to the client's GitHub environment) | Environment reviewers; job only runs on the client's own runner (`[soar-deploy, <client>]`); RBAC in 4.3 |
+| T2 | Pipeline to Azure | B2 to B4/B5 | GitHub OIDC federated credential on `gh-deploy-<client>` (scope its subject to the client's GitHub environment) | Environment reviewers; job only runs on that environment's own runner (`[soar-deploy, <client>, <environment>]`); RBAC in 4.3 |
 | T3 | Sentinel to Logic App trigger | B3 to B5 | Workflow SAS signature in the callback URL | `AzureSentinel` service tag access restriction; Logic App passes the payload on unchanged and does no logic |
 | T4 | Logic App to responder | inside B5 | Managed identity token, audience `api://soar-responder-<client>` | Easy Auth: tenant, allowed client app (Logic App client ID), allowed principal (its object ID). Code (`CallerAuthorizer`) re-checks `tid`, `appid`/`azp` and the `Responder.Invoke` role claim. Payload validated (UPN, GUID, machine ID, IP, hash formats) |
 | T5 | Responder to Microsoft APIs | B5 to B3 | Managed identity tokens per resource | App roles in 4.2; egress allowlist (strict) |

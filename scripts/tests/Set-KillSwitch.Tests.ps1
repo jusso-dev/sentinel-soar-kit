@@ -24,6 +24,8 @@ Describe 'Set-KillSwitch' {
         $global:SoarTestCurrentSetting = 'Enforce'
         $global:SoarTestSettingNames = @('Soar__mode', 'Soar__tenantId', 'Soar__actions__IsolateDevice__enabled', 'AzureWebJobsStorage__accountName')
         $global:SoarTestLogicAppState = 'Running'
+        $global:SoarTestLive = @{}
+        $global:SoarTestDeployments = [System.Collections.Generic.Queue[object]]::new()
         $global:SoarTestRules = @(
             @{ name = 'r1'; etag = '"e1"'; properties = @{ displayName = 'SOAR respond-user'; order = 1
                     triggeringLogic = @{ isEnabled = $true; triggersOn = 'Incidents'; triggersWhen = 'Created' }
@@ -40,14 +42,31 @@ Describe 'Set-KillSwitch' {
         )
 
         Mock Write-Host {}
+        Mock Start-Sleep {}
         Mock Invoke-SoarAzCli {
             $global:SoarTestAzCalls.Add(@($Arguments))
             switch ($Arguments[0]) {
                 'account' { return $global:SoarTestSub }
                 'functionapp' {
                     if ($Arguments -contains '[].name') { return $global:SoarTestSettingNames }
+                    if ($Arguments -contains 'list' -and "$Arguments" -match '\{name:name') {
+                        return @($global:SoarTestLive.GetEnumerator() | ForEach-Object { @{ name = $_.Key; value = $_.Value } })
+                    }
                     if ($Arguments -contains 'list') { return $global:SoarTestCurrentSetting }
+                    if ($Arguments -contains 'set') {
+                        foreach ($pair in $Arguments | Where-Object { $_ -match '^(Soar__|SOAR_KILL_SWITCH)[^=]*=' }) {
+                            $key, $val = $pair -split '=', 2
+                            $global:SoarTestLive[$key] = $val
+                        }
+                    }
                     return $null
+                }
+                'deployment' {
+                    # Each look takes one from the list: the deployments running at that moment. A script block runs first.
+                    if ($global:SoarTestDeployments.Count -eq 0) { return $null }
+                    $next = $global:SoarTestDeployments.Dequeue()
+                    if ($next -is [scriptblock]) { & $next; return 'soar-contoso-prod-1.0.0-1' }
+                    return $next
                 }
                 'logicapp' {
                     if ($Arguments[1] -eq 'show') { return $global:SoarTestLogicAppState }
@@ -97,9 +116,44 @@ Describe 'Set-KillSwitch' {
 
         It 'does nothing when the value is already set' {
             $global:SoarTestCurrentSetting = 'Off'
+            $global:SoarTestSettingNames += 'SOAR_KILL_SWITCH'
             $result = & $script:Script @script:Fn -Mode Off
             (Get-AzWrite).Count | Should -Be 0
             $result.Unchanged | Should -Be @('Soar__mode')
+        }
+
+        It 'adds the marker when the app is already off without one' {
+            $global:SoarTestCurrentSetting = 'Off'
+            $null = & $script:Script @script:Fn -Mode Off
+            (Get-AzWrite)[0] -like 'SOAR_KILL_SWITCH=*' | Should -Not -BeNullOrEmpty
+        }
+
+        It 'sets it again when a deployment that was already running replaces the settings' {
+            $global:SoarTestDeployments.Enqueue('soar-contoso-prod-1.0.0-1')
+            $global:SoarTestDeployments.Enqueue({ $global:SoarTestLive = @{ Soar__mode = 'Enforce' } })
+            $null = & $script:Script @script:Fn -Mode Off
+            (Get-AzWrite).Count | Should -Be 2
+            $global:SoarTestLive['Soar__mode'] | Should -Be 'Off'
+            $global:SoarTestLive['SOAR_KILL_SWITCH'] | Should -BeLike 'Soar__mode set to Off at *'
+        }
+
+        It 'does not wait for a deployment when things are put back' {
+            $global:SoarTestDeployments.Enqueue('soar-contoso-prod-1.0.0-1')
+            $null = & $script:Script @script:Fn -Mode Enforce -WarningAction SilentlyContinue
+            @($global:SoarTestAzCalls | Where-Object { $_[0] -eq 'deployment' }).Count | Should -Be 0
+        }
+
+        It 'still reports the switch as on when deployments can''t be listed' {
+            $global:SoarTestDeployments.Enqueue({ throw 'forbidden' })
+            $result = & $script:Script @script:Fn -Mode Off -WarningVariable warnings -WarningAction SilentlyContinue
+            $result.Changed | Should -Be @('Soar__mode')
+            "$warnings" | Should -BeLike "*couldn't be checked*forbidden*"
+        }
+
+        It 'gives up after -HoldMinutes, and says so' {
+            1..3 | ForEach-Object { $global:SoarTestDeployments.Enqueue('soar-contoso-prod-1.0.0-1') }
+            $null = & $script:Script @script:Fn -Mode Off -HoldMinutes 0 -WarningVariable warnings -WarningAction SilentlyContinue
+            "$warnings" | Should -BeLike '*cancel the deployment (soar-contoso-prod-1.0.0-1)*'
         }
 
         It 'marks the app so an automatic deployment can''t switch it back on' {
@@ -142,8 +196,12 @@ Describe 'Set-KillSwitch' {
 
         It 'reads setting names and only the one value it changes, never all values' {
             $null = & $script:Script @script:Fn -Mode DryRun
-            $queries = @($global:SoarTestAzCalls | Where-Object { $_ -contains 'list' } | ForEach-Object { $_[([array]::IndexOf($_, '--query') + 1)] })
-            $queries | Should -Be @('[].name', "[?name=='Soar__mode'].value | [0]")
+            $queries = @($global:SoarTestAzCalls | Where-Object { $_[0] -eq 'functionapp' -and $_ -contains 'list' } | ForEach-Object { $_[([array]::IndexOf($_, '--query') + 1)] })
+            $queries[0..1] | Should -Be @('[].name', "[?name=='Soar__mode'].value | [0]")
+            # Then the two it wrote, to check no deployment replaced them.
+            $queries.Count | Should -Be 3
+            $queries[2] | Should -BeLike "[[]?*name=='Soar__mode'*].{name:name, value:value}"
+            $queries[2] | Should -BeLike "*name=='SOAR_KILL_SWITCH'*"
         }
 
         It 'passes -Subscription through to az' {

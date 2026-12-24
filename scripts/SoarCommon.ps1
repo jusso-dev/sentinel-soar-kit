@@ -407,3 +407,28 @@ function ConvertTo-SoarVersion {
     if ($Tag -match '^v(\d+)\.(\d+)\.(\d+)$') { return [version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3]) }
     return $null
 }
+
+function Get-SoarSchemaProblem {
+    <#
+    .SYNOPSIS
+        Checks JSON text against a schema. Returns nothing when it's valid, and always at least one line when it isn't.
+    .DESCRIPTION
+        Test-Json can answer $false without writing an error: PowerShell 7.6 does for a wrong value or an unknown name
+        inside a nested object. So the answer has to come from its result, never from whether there were errors.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string] $Json,
+        [Parameter(Mandatory)] [string] $SchemaPath
+    )
+
+    $errors = $null
+    if (Test-Json -Json $Json -SchemaFile $SchemaPath -ErrorVariable errors -ErrorAction SilentlyContinue) { return }
+    $lines = @($errors | ForEach-Object { "$_" } | Where-Object { $_ })
+    if ($lines.Count -gt 0) {
+        foreach ($line in $lines) { $line }
+        return
+    }
+    return "It doesn't match schemas/$(Split-Path -Leaf $SchemaPath): a name isn't one the schema knows, or a value isn't allowed. An editor that reads `$schema, such as VS Code, marks the line."
+}

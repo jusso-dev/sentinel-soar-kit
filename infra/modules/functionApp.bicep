@@ -40,6 +40,10 @@ param logicAppClientId string
 @description('Logic App system-assigned identity: object ID (allowed identity).')
 param logicAppPrincipalId string
 
+@description('Deploy identity allowed to call the responder for the smoke test: client ID and object ID. Empty: nobody but the Logic App.')
+param smokeTestClientId string = ''
+param smokeTestPrincipalId string = ''
+
 @description('tier none only: Logic App outbound IPs, comma-separated, allowed alongside the LogicApps service tag.')
 param logicAppOutboundIps string = ''
 
@@ -58,6 +62,8 @@ param instanceMemoryMB int = 2048
 param tags object = {}
 
 var isPrivate = tier != 'none'
+var callerClientIds = concat([ logicAppClientId ], empty(smokeTestClientId) ? [] : [ smokeTestClientId ])
+var callerPrincipalIds = concat([ logicAppPrincipalId ], empty(smokeTestPrincipalId) ? [] : [ smokeTestPrincipalId ])
 
 resource plan 'Microsoft.Web/serverfarms@2024-11-01' = {
   name: planName
@@ -165,8 +171,9 @@ resource settings 'Microsoft.Web/sites/config@2024-11-01' = {
 }
 
 // Easy Auth (10.4): every request needs an Entra token for the responder app registration, from the client
-// tenant, issued to the Logic App's managed identity. allowedApplications checks appid/azp against the
-// identity's client ID; allowedPrincipals.identities checks oid against its object ID. The responder checks
+// tenant, issued to the Logic App's managed identity (or the deploy identity, when the smoke test is on).
+// allowedApplications checks appid/azp against the client ID; allowedPrincipals.identities checks oid against the
+// object ID, and a caller must pass both. The responder checks
 // the same claims again in code (CallerAuthorizer), plus the Responder.Invoke role, which Easy Auth doesn't. Managed identity tokens are v1 by default (the app registration's
 // accessTokenAcceptedVersion), so the audience is the Application ID URI and the caller is in appid.
 resource auth 'Microsoft.Web/sites/config@2024-11-01' = {
@@ -199,13 +206,13 @@ resource auth 'Microsoft.Web/sites/config@2024-11-01' = {
             responderAppClientId
           ]
           defaultAuthorizationPolicy: {
-            allowedApplications: [ logicAppClientId ]
+            allowedApplications: callerClientIds
             allowedPrincipals: {
-              identities: [ logicAppPrincipalId ]
+              identities: callerPrincipalIds
             }
           }
           jwtClaimChecks: {
-            allowedClientApplications: [ logicAppClientId ]
+            allowedClientApplications: callerClientIds
           }
         }
       }

@@ -191,7 +191,7 @@ All settings are app settings with `__` as the separator. Client values come fro
 |---|---|---|
 | `Soar__Mode` | `DryRun` | Kill switch |
 | `Soar__TenantId` | none | Client tenant. Callers from other tenants get 403. Required. |
-| `Soar__Callers__AllowedAppIds__0..n` | none | Logic App managed identity app IDs. Required. |
+| `Soar__Callers__AllowedAppIds__0..n` | none | Logic App managed identity app IDs. Required. Deployments set index 100 (the Logic App) and 101 (the smoke test), so they add to `callers.allowedAppIds` in the config. |
 | `Soar__Callers__RequiredRole` | `Responder.Invoke` | App role the caller must hold |
 | `Soar__Callers__AllowUnauthenticatedLocal` | `false` | Skip the caller check. Development only. |
 | `Soar__Actions__<Key>__Enabled` | `true` | Per-action switch, for example `IsolateDevice` |

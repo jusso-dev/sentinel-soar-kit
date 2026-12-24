@@ -18,7 +18,9 @@
     "deployPrincipalObjectId": "",
     "deployVaultWriterRoleId": "",
     "sentinelAutomationPrincipalObjectId": "",
-    "alertEmailAddresses": []
+    "alertEmailAddresses": [
+      "REPLACE-oncall@msp.example"
+    ]
   },
   "actions": {
     "IsolateDevice": {

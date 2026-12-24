@@ -2,8 +2,9 @@ name: deploy-client
 
 # Deploys one kit release to one client environment (DESIGN.md 10.7, 13.2).
 #
-# - Runs only on that client's self-hosted runner inside its SOAR VNet: runs-on [soar-deploy, <client>]. The runner
-#   is registered with --no-default-labels and only those two labels, so CI jobs (CI_RUNNER) can never land on it.
+# - Runs only on that client environment's self-hosted runner inside its SOAR VNet: runs-on [soar-deploy, <client>,
+#   <environment>]. The runner is registered with --no-default-labels and only those labels, so CI jobs (CI_RUNNER) can
+#   never land on it, and a prod job can't land in pilot's network.
 # - Uses the GitHub environment <client>-<environment>, which holds vars AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
 #   AZURE_CLIENT_ID and RESOURCE_GROUP, and has required reviewers. No secrets: azure/login uses GitHub OIDC with the
 #   federated credential on gh-deploy-<client>.
@@ -76,7 +77,7 @@ concurrency:
 jobs:
   deploy:
     name: deploy ${{ inputs.client }}-${{ inputs.environment }} ${{ inputs.version }}
-    runs-on: [soar-deploy, "${{ inputs.client }}"]
+    runs-on: [soar-deploy, "${{ inputs.client }}", "${{ inputs.environment }}"]
     environment: ${{ inputs.github_environment || format('{0}-{1}', inputs.client, inputs.environment) }}
     timeout-minutes: 60
     defaults:
@@ -90,6 +91,9 @@ jobs:
       ASSETS_ARTIFACT: ${{ inputs.assets_artifact }}
       CLEAR_KILL_SWITCH: ${{ inputs.clear_kill_switch }}
       RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
+      # The smoke test calls the responder as the deploy identity, so Easy Auth has to let that identity in. Both Bicep
+      # passes get the same value, or the second would undo the first.
+      SMOKE_TEST_CLIENT_ID: ${{ vars.SMOKE_TEST != 'false' && vars.AZURE_CLIENT_ID || '' }}
     steps:
       # First, because the version can come from clients/<client>/release.json.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -195,21 +199,31 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
       # A deployment re-applies soar.config.json, which would switch everything back on. Set-KillSwitch.ps1 leaves a
-      # marker, so an automatic deployment in the middle of an incident stops here instead.
+      # marker, so an automatic deployment in the middle of an incident stops here instead. Someone can also press it
+      # while this job runs, so the same check runs again before and after each Bicep pass. Set-KillSwitch.ps1 puts its
+      # setting back if a pass replaces it, so the marker is there to find.
+      #
+      # clear_kill_switch clears the switch that was on when the job started, never one pressed since.
       - name: Respect the kill switch
         run: |
           set -euo pipefail
+          cat > "$RUNNER_TEMP/kill-switch.sh" <<'EOF'
+          set -euo pipefail
+          cleared="$RUNNER_TEMP/kill-switch-cleared"
           app=$(az resource list --resource-group "$RESOURCE_GROUP" --resource-type Microsoft.Web/sites \
             --query "[?!contains(kind, 'workflowapp') && tags.\"soar-client\" == '$CLIENT' && tags.\"soar-environment\" == '$DEPLOY_ENV'].name | [0]" -o tsv)
           if [ -z "$app" ]; then echo "Not deployed yet."; exit 0; fi
           marker=$(az functionapp config appsettings list --resource-group "$RESOURCE_GROUP" --name "$app" \
             --query "[?name=='SOAR_KILL_SWITCH'].value | [0]" -o tsv)
           if [ -z "$marker" ]; then echo "The kill switch isn't on."; exit 0; fi
-          if [ "$CLEAR_KILL_SWITCH" = "true" ]; then
+          if [ "$CLEAR_KILL_SWITCH" = "true" ] && [ "${1:-}" = "start" ]; then printf '%s' "$marker" > "$cleared"; fi
+          if [ -f "$cleared" ] && [ "$marker" = "$(cat "$cleared")" ]; then
             echo "::warning::Clearing the kill switch ($marker), as asked."; exit 0
           fi
-          echo "::error::The kill switch is on: $marker. Put it back with scripts/Set-KillSwitch.ps1, or run this again with clear_kill_switch (docs/runbook.md)."
+          echo "::error::The kill switch is on: $marker. This deployment stops here. Put it back with scripts/Set-KillSwitch.ps1, or run this again with clear_kill_switch (docs/runbook.md)."
           exit 1
+          EOF
+          bash "$RUNNER_TEMP/kill-switch.sh" start
 
       - name: Build app settings from soar.config.json
         shell: pwsh
@@ -224,10 +238,10 @@ jobs:
       # compile the .bicepparam to a JSON parameters file (against the release's main.bicep, checked out above),
       # then deploy the release's main.json with that file and inline overrides. Later --parameters win.
       #
-      # seedWorkflowUrlSecrets: Bicep writes placeholder workflow URL secrets only on a new environment. If this
-      # client's Logic App already has the approval workflow (hostruntime API, the same one the callback URL step
-      # uses), the real URLs are in Key Vault and pass false so they aren't reset. Any lookup failure falls back to
-      # seeding, which is safe: the callback URL step below always writes the real URLs.
+      # seedWorkflowUrlSecrets: Bicep writes placeholder workflow URL secrets only on a new environment. Once either
+      # secret exists, pass false so the real URLs aren't reset. This asks Azure Resource Manager whether the secret
+      # exists, which never returns its value. If that can't be answered, stop: seeding on a guess would leave approvals
+      # broken if a later step failed.
       - name: Deploy infrastructure (Bicep)
         env:
           VERSION: ${{ steps.v.outputs.version }}
@@ -239,15 +253,19 @@ jobs:
           name="${name:0:64}"
 
           seed=true
-          sub=$(az account show --query id -o tsv)
           # Pilot and prod can share a resource group, so match on the kit's client and environment tags.
-          existing=$(az resource list --resource-group "$RESOURCE_GROUP" --resource-type Microsoft.Web/sites \
-            --query "[?contains(kind, 'workflowapp') && tags.\"soar-client\" == '$CLIENT' && tags.\"soar-environment\" == '$DEPLOY_ENV'].name | [0]" \
-            -o tsv 2>/dev/null || true)
-          if [ -n "$existing" ] && az rest --method get -o none \
-            --url "https://management.azure.com/subscriptions/$sub/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Web/sites/$existing/hostruntime/runtime/webhooks/workflow/api/management/workflows/approval?api-version=2024-04-01" \
-            2>/dev/null; then
-            seed=false
+          vault=$(az resource list --resource-group "$RESOURCE_GROUP" --resource-type Microsoft.KeyVault/vaults \
+            --query "[?tags.\"soar-client\" == '$CLIENT' && tags.\"soar-environment\" == '$DEPLOY_ENV'].id | [0]" -o tsv)
+          if [ -n "$vault" ]; then
+            for secret in approval-workflow-url post-card-workflow-url; do
+              if az rest --method get -o none --url "https://management.azure.com$vault/secrets/$secret?api-version=2024-11-01" \
+                2> "$RUNNER_TEMP/secret-err.txt"; then
+                seed=false
+              elif ! grep -qiE 'NotFound|Not Found' "$RUNNER_TEMP/secret-err.txt"; then
+                cat "$RUNNER_TEMP/secret-err.txt" >&2
+                echo "::error::Couldn't tell whether $secret exists, so nothing was deployed. Run this again."; exit 1
+              fi
+            done
           fi
           echo "seedWorkflowUrlSecrets=$seed"
 
@@ -258,19 +276,23 @@ jobs:
               --template-file "$RUNNER_TEMP/dist/main.json" \
               --parameters "@$RUNNER_TEMP/params.json" \
               --parameters "soarAppSettings=@$RUNNER_TEMP/soar-app-settings.json" "gitSha=$RELEASE_SHA" \
-                "deployAutomationRules=false" "seedWorkflowUrlSecrets=$seed" \
+                "deployAutomationRules=false" "seedWorkflowUrlSecrets=$seed" "smokeTestClientId=$SMOKE_TEST_CLIENT_ID" \
               --query properties.outputs -o json > "$RUNNER_TEMP/outputs.json" 2> "$RUNNER_TEMP/deploy-err.txt"
           }
           # On a brand-new Logic App, reading its system identity (Microsoft.ManagedIdentity/identities 'default')
           # can race the site and fail with ResourceNotFound; it passed on retry in the dev tenant. Retry once.
+          bash "$RUNNER_TEMP/kill-switch.sh"
           if ! deploy; then
             cat "$RUNNER_TEMP/deploy-err.txt" >&2
             if ! grep -q ResourceNotFound "$RUNNER_TEMP/deploy-err.txt"; then exit 1; fi
             echo "::warning::Pass 1 failed with ResourceNotFound (new Logic App identity race). Retrying once in 60 s."
             sleep 60
+            bash "$RUNNER_TEMP/kill-switch.sh"
             if ! deploy; then cat "$RUNNER_TEMP/deploy-err.txt" >&2; exit 1; fi
           fi
           cat "$RUNNER_TEMP/deploy-err.txt" >&2
+          # Pass 1 replaced the settings, so the switch that was asked to be cleared is gone. Any marker now is a new one.
+          rm -f "$RUNNER_TEMP/kill-switch-cleared"
           # Pass 1 of 2. Automation rules are deployed in pass 2, after the workflows exist (Sentinel checks that a
           # rule's playbook exists). Kept for pass 2:
           echo "DEPLOY_NAME=$name" >> "$GITHUB_ENV"
@@ -340,14 +362,16 @@ jobs:
       - name: Deploy Sentinel automation rules (pass 2)
         run: |
           set -euo pipefail
+          bash "$RUNNER_TEMP/kill-switch.sh"
           az deployment group create \
             --resource-group "$RESOURCE_GROUP" \
             --name "${DEPLOY_NAME:0:58}-rules" \
             --template-file "$RUNNER_TEMP/dist/main.json" \
             --parameters "@$RUNNER_TEMP/params.json" \
             --parameters "soarAppSettings=@$RUNNER_TEMP/soar-app-settings.json" "gitSha=$RELEASE_SHA" \
-              "deployAutomationRules=true" "seedWorkflowUrlSecrets=false" \
+              "deployAutomationRules=true" "seedWorkflowUrlSecrets=false" "smokeTestClientId=$SMOKE_TEST_CLIENT_ID" \
             -o none
+          bash "$RUNNER_TEMP/kill-switch.sh"
           # The teams and office365 connections are authorised once by hand (docs/deployment.md). Until then the
           # rules run but no card or email goes out, so say so.
           for c in teams office365; do
@@ -493,7 +517,8 @@ jobs:
       # Posts a sanitised fixture from inside the VNet with an Entra token for the responder's app ID URI. Checks the
       # private path, Easy Auth, the caller check and intake (202). Only runs while the client is in DryRun or Off,
       # so a fixture can never trigger a real action or a Teams card. Needs Responder.Invoke for the deploy identity
-      # and its app ID in callers.allowedAppIds (Grant-AppRoles.ps1 -DeploySmokeTest).
+      # (Grant-AppRoles.ps1 -DeploySmokeTest) and deployment.deployPrincipalObjectId in soar.config.json; smokeTestClientId
+      # above does the rest. Set the variable SMOKE_TEST to 'false' to skip it and keep that identity out of Easy Auth.
       - name: Smoke test
         if: vars.SMOKE_TEST != 'false'
         run: |

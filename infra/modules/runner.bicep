@@ -25,8 +25,11 @@ param registrationToken string = ''
 @description('Repository URL the runner registers to.')
 param repoUrl string = 'https://github.com/jusso-dev/sentinel-soar-kit'
 
-@description('Comma-separated runner labels. DESIGN.md 10.7: soar-deploy plus the client name. No default labels are added.')
+@description('Comma-separated labels of the deploy runner. DESIGN.md 10.7: soar-deploy, the client name and the environment. No default labels are added.')
 param labels string
+
+@description('Comma-separated labels of the second runner on this VM, which only takes kill switch jobs, so the button never waits for a deployment to finish.')
+param killSwitchLabels string
 
 @description('GitHub Actions runner version and the SHA-256 of its linux-x64 tarball (from the release notes).')
 param runnerVersion string = '2.338.2'
@@ -42,6 +45,7 @@ var cloudInit = reduce([
   { key: '__REPO_URL__', value: repoUrl }
   { key: '__RUNNER_NAME__', value: name }
   { key: '__RUNNER_LABELS__', value: labels }
+  { key: '__KILL_SWITCH_LABELS__', value: killSwitchLabels }
   { key: '__REGISTRATION_TOKEN__', value: registrationToken }
 ], loadTextContent('runner.cloud-init.yaml'), (text, item) => replace(string(text), item.key, item.value))
 

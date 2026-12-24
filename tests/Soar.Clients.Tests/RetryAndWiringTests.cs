@@ -42,6 +42,20 @@ public class RetryPolicyTests
 public class ServiceWiringTests
 {
     [Fact]
+    public void Callers_from_the_config_and_from_bicep_are_all_allowed()
+    {
+        // Bicep adds its callers from index 100 (infra/main.bicep), so it can't replace one from soar.config.json.
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Soar:callers:allowedAppIds:0"] = "from-config",
+            ["Soar:Callers:AllowedAppIds:100"] = "logic-app",
+            ["Soar:Callers:AllowedAppIds:101"] = "smoke-test",
+        }).Build();
+
+        Assert.Equal(["from-config", "logic-app", "smoke-test"], config.GetSection(SoarOptions.SectionName).Get<SoarOptions>()!.Callers.AllowedAppIds);
+    }
+
+    [Fact]
     public void Everything_resolves_from_config_alone()
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

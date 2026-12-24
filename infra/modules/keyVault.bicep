@@ -19,7 +19,7 @@ param tags object = {}
 param placeholderUrl string = 'https://workflow-url-pending.invalid/'
 
 @description('Write the placeholder workflow URL secrets. False keeps the real URLs the pipeline stored earlier.')
-param seedWorkflowUrlSecrets bool = true
+param seedWorkflowUrlSecrets bool = false
 
 var approvalSecretName = 'approval-workflow-url'
 var postCardSecretName = 'post-card-workflow-url'

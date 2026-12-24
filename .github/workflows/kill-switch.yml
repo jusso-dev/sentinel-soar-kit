@@ -34,16 +34,18 @@ permissions:
   contents: read
 
 concurrency:
-  # Not shared with deployments: the button never waits behind one.
+  # Not shared with deployments: the button never waits behind one. It also has a runner of its own (soar-killswitch,
+  # infra/modules/runner.cloud-init.yaml), because a runner does one job at a time and a deployment can take an hour.
   group: killswitch-${{ inputs.client }}-${{ inputs.environment }}
   cancel-in-progress: false
 
 jobs:
   stop:
     name: ${{ inputs.client }}-${{ inputs.environment }} to ${{ inputs.mode }}
-    runs-on: [soar-deploy, "${{ inputs.client }}"]
+    runs-on: [soar-killswitch, "${{ inputs.client }}", "${{ inputs.environment }}"]
     environment: ${{ inputs.client }}-${{ inputs.environment }}-killswitch
-    timeout-minutes: 10
+    # The switch is on within seconds. The rest is Set-KillSwitch.ps1 keeping it on while a deployment finishes.
+    timeout-minutes: 75
     env:
       CLIENT: ${{ inputs.client }}
       DEPLOY_ENV: ${{ inputs.environment }}

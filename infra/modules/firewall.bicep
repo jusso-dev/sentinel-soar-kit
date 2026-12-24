@@ -46,8 +46,12 @@ var logicFqdns = [
   '*.azure-apim.net'
 ]
 
-// 10.7: GitHub runner hosts, plus the package sources the runner's cloud-init uses.
-var runnerHttpsFqdns = [
+// Where GitHub keeps job logs, summaries and artifacts: the exact accounts from https://api.github.com/meta
+// (domains.actions), checked 24-12-2026. Not *.blob.*, which would let the runner send data to anyone's storage account.
+var actionsResultsFqdns = map(concat(range(0, 20), range(30, 20)), i => 'productionresultssa${i}.blob.${az.environment().suffixes.storage}')
+
+// 10.7: GitHub runner hosts, plus the package sources the runner's cloud-init uses and what the deploy job calls.
+var runnerHttpsFqdns = concat(actionsResultsFqdns, [
   'github.com'
   'api.github.com'
   'codeload.github.com'
@@ -64,7 +68,12 @@ var runnerHttpsFqdns = [
   'builds.dotnet.microsoft.com'
   'aka.ms'
   'azcliprod.blob.${az.environment().suffixes.storage}'
-]
+  // az bicep install, Test-AppRoles.ps1, and Install-PSResource.
+  'downloads.bicep.azure.com'
+  'graph.microsoft.com'
+  'www.powershellgallery.com'
+  'cdn.powershellgallery.com'
+])
 
 var runnerHttpFqdns = [
   'azure.archive.ubuntu.com'

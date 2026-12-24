@@ -30,6 +30,7 @@ BeforeAll {
         $d.teamsTeamId = '1f6b8a7d-6c9e-4baa-8c8f-7a2d3e4f5b66'
         $d.teamsChannelId = '19:abc123@thread.tacv2'
         $d.breakGlassAccounts = @('bg01@acme.com.au')
+        $d.alertEmailAddresses = @('oncall@msp.com.au')
     }
 }
 
@@ -61,6 +62,7 @@ Describe 'Test-ClientConfig' {
         @{ Kind = 'zero GUID'; Section = 'approvals'; Key = 'approverGroupId'; Value = '00000000-0000-0000-0000-000000000000' }
         @{ Kind = 'contoso UPN'; Section = 'deployment'; Key = 'breakGlassAccounts'; Value = @('breakglass01@contoso.com') }
         @{ Kind = 'REPLACE marker'; Section = 'deployment'; Key = 'teamsChannelId'; Value = '19:replace-me@thread.tacv2' }
+        @{ Kind = 'on-call address'; Section = 'deployment'; Key = 'alertEmailAddresses'; Value = @('REPLACE-oncall@msp.example') }
     ) {
         $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c; $c[$Section][$Key] = $Value }
         & $script:Script -Root $root | Out-Null
@@ -106,7 +108,17 @@ Describe 'Test-ClientConfig' {
         $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c }
         Copy-Item (Join-Path $script:RepoRoot 'clients/_template/params.*.bicepparam') (Join-Path $root 'clients/acme')
         Set-Content (Join-Path $root 'clients/acme/release.json') $Json
-        & $script:Script -Root $root -Client acme | Out-Null
+        $out = & $script:Script -Root $root -Client acme 6>&1 | Out-String
         $LASTEXITCODE | Should -Be $Exit
+        # A failure always comes with a reason, even when Test-Json gives none (PowerShell 7.6).
+        if ($Exit -ne 0) { $out | Should -Match '(?m)^FAIL .*release\.json\s+\S' }
+    }
+
+    It 'fails closed when Test-Json says no without saying why' {
+        Mock Test-Json { $false }
+        $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c }
+        $out = & $script:Script -Root $root -Client acme 6>&1 | Out-String
+        $LASTEXITCODE | Should -Be 1
+        $out | Should -Match "doesn't match schemas/soar\.config\.schema\.json"
     }
 }

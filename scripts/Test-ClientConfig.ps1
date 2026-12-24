@@ -30,6 +30,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'SoarCommon.ps1')
 
 # Values that only ever come from clients/_template. A real client config holding one is unfinished.
 $placeholderPatterns = [ordered]@{
@@ -79,9 +80,8 @@ $failed = 0
 foreach ($file in $files) {
     $folder = $file.Directory.Name
     $json = Get-Content -Path $file.FullName -Raw
-    $errors = $null
-    $valid = Test-Json -Json $json -SchemaFile $schema -ErrorVariable errors -ErrorAction SilentlyContinue
-    $problems = @($errors | ForEach-Object { "$_" })
+    $problems = @(Get-SoarSchemaProblem -Json $json -SchemaPath $schema)
+    $valid = $problems.Count -eq 0
 
     # Here rather than in the schema, which can only say it in a way that shows up next to every other mistake.
     if ($valid) {
@@ -121,13 +121,9 @@ foreach ($file in $files) {
 # Which release each client runs (docs/gitops.md). Optional: a client without the file is deployed by hand.
 $releaseSchema = Join-Path $Root 'schemas/release.schema.json'
 foreach ($file in @(Get-ChildItem -Path $searchRoot -Filter 'release.json' -Recurse)) {
-    $errors = $null
     $json = Get-Content -Path $file.FullName -Raw
-    $problems = @()
-    if (-not (Test-Json -Json $json -SchemaFile $releaseSchema -ErrorVariable errors -ErrorAction SilentlyContinue)) {
-        $problems += @($errors | ForEach-Object { "$_" })
-    }
-    else {
+    $problems = @(Get-SoarSchemaProblem -Json $json -SchemaPath $releaseSchema)
+    if ($problems.Count -eq 0) {
         $environments = ($json | ConvertFrom-Json -AsHashtable).environments
         foreach ($name in $environments.Keys) {
             $follows = $environments[$name]['follows']

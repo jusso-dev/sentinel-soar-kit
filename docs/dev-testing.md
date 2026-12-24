@@ -40,7 +40,7 @@ Scenarios: `user`, `device`, `ioc`, `email`, `inbox-rule`, `oauth-consent`, `bre
 
 ## Deploy and tear down
 
-Deployed from a workstation, mirroring `deploy-client.yml`: Bicep pass 1 (`deployAutomationRules=false`, and `seedWorkflowUrlSecrets=false` on a redeploy), publish the Function and zip deploy the workflows, pass 2, store the callback URLs in Key Vault, refresh the Key Vault references and restart, then `Grant-AppRoles.ps1` and `Test-AppRoles.ps1`. Then deploy `infra/dev/testIncidents.bicep` to the Sentinel workspace's resource group.
+Deployed from a workstation, mirroring `deploy-client.yml`: Bicep pass 1 (`deployAutomationRules=false`, and `seedWorkflowUrlSecrets=true` on the very first one only), publish the Function and zip deploy the workflows, pass 2, store the callback URLs in Key Vault, refresh the Key Vault references and restart, then `Grant-AppRoles.ps1` and `Test-AppRoles.ps1`. Then deploy `infra/dev/testIncidents.bicep` to the Sentinel workspace's resource group.
 
 Cost while deployed is a few US dollars a day, mostly the Logic App WS1 plan. Locks are off in dev, so teardown is:
 
