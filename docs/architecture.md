@@ -504,7 +504,7 @@ The kit is watched the same way it watches the tenant: from Sentinel.
 
 Diagnostic setting `soar-to-sentinel` sends `allLogs` or `audit` and `AllMetrics` from the Function app, the Logic App, Key Vault, every storage service, the NSGs and (strict) the firewall to the client's Sentinel workspace. VNet flow logs and the subscription activity log are left to the client's landing zone.
 
-The weekly report (`WeeklyReportService`) is skipped when the mode is Off or `weeklyReport` is off. It queries the last 7 days of `SoarAudit_CL` (actions, approvals, timeouts, denials, failures, protected-target refusals, DryRun counts) and `SecurityIncident` (by severity, and mean minutes from creation to the first successful action), posts the card through `post-card`, and emails it when `Report:EmailTo` is set. A failed query becomes a note on the card rather than failing the report.
+The weekly report (`WeeklyReportService`) is skipped when the mode is Off or `weeklyReport` is off. It queries the last 7 days of `SoarAudit_CL` (actions, approvals, timeouts, denials, failures, protected-target refusals, DryRun counts, cards that couldn't be posted), `SecurityIncident` (by severity, and mean minutes from creation to the first successful action) and `SentinelHealth` (data connectors and automation rules whose latest report is a failure), posts the card through `post-card`, and emails it when `Report:EmailTo` is set. A failed query becomes a note on the card rather than failing the report.
 
 ## 16. Configuration flow
 

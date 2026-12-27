@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Soar.Core.Abstractions;
 using Soar.Core.Cards;
+using Soar.Core.Enrichment;
 using Soar.Core.Model;
 using Soar.Core.Options;
 using Soar.Core.Queries;
@@ -12,7 +13,7 @@ using Soar.Core.Validation;
 namespace Soar.Core.Reports;
 
 /// <summary>
-/// Quick win 7.11: summarises the last 7 days from SoarAudit_CL and SecurityIncident, posts the report card
+/// Quick win 7.11: summarises the last 7 days from SoarAudit_CL, SecurityIncident and SentinelHealth, posts the report card
 /// and, when <c>Report:EmailTo</c> is set, has the post-card workflow email it too. A query that fails is
 /// reported as a note rather than skipping the report: silence would hide breakage.
 /// </summary>
@@ -47,6 +48,11 @@ public sealed class WeeklyReportService(
         var notes = new List<string>();
         var audit = await QueryOneAsync(SentinelQueries.AuditSummary(Window), "audit", notes, ct).ConfigureAwait(false);
         var incidents = await QueryOneAsync(SentinelQueries.IncidentSummary(Window), "incidents", notes, ct).ConfigureAwait(false);
+        var health = await QueryAsync(SentinelQueries.Health(Window), "health", "a broken data connector wouldn't show here", notes, ct).ConfigureAwait(false);
+        if (health is { Count: 0 })
+        {
+            notes.Add("Sentinel has no health data, so a broken data connector wouldn't show here. Turn on auditing and health monitoring in Sentinel's settings.");
+        }
 
         double? mttc = incidents?["MeanMinutesToContain"] is JsonValue v
             && double.TryParse(v.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
@@ -61,20 +67,29 @@ public sealed class WeeklyReportService(
             Int(audit, "SkippedProtected"), Int(audit, "DryRun"), mttc,
             audit is null ? [] : Strings(audit, "DryRunActions"),
             options.CurrentValue.Mode.ToString(),
-            notes);
+            notes)
+        {
+            CardsFailed = Int(audit, "CardsFailed"),
+            HealthReporting = health?.Count,
+            Failing = [.. (health ?? []).Where(r => Int(r, "Failing") > 0).Select(r => string.Create(CultureInfo.InvariantCulture,
+                $"{r.Str("Type") ?? "Resource"} \"{r.Str("Name") ?? "unnamed"}\" ({Int(r, "Failures")} failed reports this week)"))],
+        };
     }
 
-    private async Task<JsonObject?> QueryOneAsync(string query, string what, List<string> notes, CancellationToken ct)
+    private async Task<JsonObject?> QueryOneAsync(string query, string what, List<string> notes, CancellationToken ct) =>
+        await QueryAsync(query, what, "those figures show as zero", notes, ct).ConfigureAwait(false) is [var first, ..] ? first : null;
+
+    /// <summary>Null when the query failed, with a note that says what that leaves out.</summary>
+    private async Task<IReadOnlyList<JsonObject>?> QueryAsync(string query, string what, string consequence, List<string> notes, CancellationToken ct)
     {
         try
         {
-            var rows = await logs.QueryAsync(query, Window, ct).ConfigureAwait(false);
-            return rows.Count > 0 ? rows[0] : null;
+            return await logs.QueryAsync(query, Window, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogError(ex, "Weekly report {What} query failed", what);
-            notes.Add($"The {what} query failed ({ex.GetType().Name}); those figures show as zero.");
+            notes.Add($"The {what} query failed ({ex.GetType().Name}); {consequence}.");
             return null;
         }
     }

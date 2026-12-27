@@ -519,7 +519,7 @@ Justin rates phishing as the biggest win: it comes up often and the response is 
 
 | | |
 |---|---|
-| What | Timer-triggered Function every Monday 8:00am client local time. Posts a Teams card and emails a short report: incidents by severity, actions taken, approvals and timeouts, failures, skipped-protected count, mean time to contain, rules still in DryRun, and any connector or Logic App connection health problems. |
+| What | Timer-triggered Function every Monday 8:00am client local time. Posts a Teams card and emails a short report: incidents by severity, actions taken, approvals and timeouts, failures, skipped-protected count, mean time to contain, rules still in DryRun, data connectors and automation rules that are failing (from `SentinelHealth`), and Teams cards that couldn't be posted. |
 | Value | Medium. Proves the kit works and catches silent breakage. |
 | Risk | None |
 | Mode | Auto |
@@ -962,7 +962,7 @@ As built, two steps moved: the fan-out cap is applied by the decision engine whe
 
 **Built and tested locally:** everything in sections 5 to 9 and 10 to 13, as listed in the README. That covers the responder (13 actions, guards, decision engine for all seven playbook types, enrichment, cards, weekly report), `infra/` (both network tiers, every module in section 12, Logic App workflows, automation and analytics rules, Lighthouse), `scripts/` (section 12 list plus `ConvertTo-AppSettings.ps1`, `New-ResponderAppRegistration.ps1` and a shared permission map), and `ci.yml`, `release.yml` and `deploy-client.yml`. Checks: 536 .NET tests, 133 Pester tests, zero build, Bicep, PSScriptAnalyzer or actionlint warnings, and a local Functions host run through every playbook including the approval round trip.
 
-**Not built:** the connector and Logic App connection health section of the weekly report (7.11); the optional later phases (PowerShell sender block, C# Teams bot). The MFA fatigue template now ships as the JSON playbook `mfa-fatigue`. **Done:** a dev-tenant deployment without Defender licences, tested with Sentinel-made incidents (`docs/dev-testing.md`). Section 19 lists what still needs a tenant with Defender.
+**Not built:** the optional later phases (PowerShell sender block, C# Teams bot). The MFA fatigue template now ships as the JSON playbook `mfa-fatigue`. **Done:** a dev-tenant deployment without Defender licences, tested with Sentinel-made incidents (`docs/dev-testing.md`). Section 19 lists what still needs a tenant with Defender.
 
 **Decisions the code made.** These need Justin's confirmation; each is one place in `DecisionEngine` or `ModePolicy` to change.
 
@@ -1327,6 +1327,7 @@ Found during the v0.6 build (also in `docs/deployment.md`):
 - `listCallbackUrl` through `hostruntime` at api-version 2024-04-01.
 - `GET machines/{id}` with `Machine.Read.All` (Learn lists only `Machine.ReadWrite.All` for that endpoint).
 - Inbox-rule folder lookup (`GET mailFolders/{id}`) may need `Mail.ReadBasic.All` beyond `MailboxSettings.ReadWrite`. If it fails, those rules aren't assessed and a note says so.
+- The weekly report's `SentinelHealth` query in a workspace without that table: `union isfuzzy` should return no rows. If Log Analytics calls it a partial error instead, the report says the health query failed.
 - Advanced Hunting column and ActionType names: `EntraIdSignInEvents`, `EmailPostDeliveryEvents`, `UrlClickEvents`, `AuthenticationDetails`. Also the SecurityIncident and SecurityAlert entity keys the related-incidents and weekly-report queries use.
 - "Alert added" automation rules: that they fire on merges too, and that the payload then lists every alert.
 - How long Defender alerts take to reach `SecurityAlert`. Runs on part of an incident ask before every action until then.

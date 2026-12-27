@@ -197,6 +197,8 @@ Everyone and everything else stays in DryRun, whatever the mode: the incident co
 
 Change `mode` in `soar.config.json` and redeploy, or use `scripts/Set-KillSwitch.ps1` for an immediate change (see the runbook).
 
+Turn on [auditing and health monitoring](https://learn.microsoft.com/en-us/azure/sentinel/enable-monitoring) in the client's Sentinel settings. The weekly report uses it to name data connectors and automation rules that are failing, and says there's no health data until it's on.
+
 ## Releases (`release.yml`)
 
 Tag `vX.Y.Z` on `main`. The workflow builds and tests, publishes `soar-responder-<v>.zip`, `main.json`, `soar-workflows-<v>.zip`, `soar-cli-<v>-linux-x64.zip`, `release-manifest.json` (with the commit SHA) and `SHA256SUMS` as a GitHub release. If `DEV_ENABLED=true`, it deploys to `dev` first and blocks the release if that fails.

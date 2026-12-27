@@ -156,15 +156,34 @@ public static class SentinelQueries
         $"""
         SoarAudit_CL
         | where TimeGenerated > ago({Kql.Minutes(window)})
-        | where Action !in ({NotAResponse})
-        | summarize Actions = countif(Result == "Succeeded"),
-            Approved = countif(Result == "Succeeded" and isnotempty(ApprovedBy)),
-            TimedOut = countif(ErrorCode == "timed-out"),
-            Denied = countif(ErrorCode in ("denied", "not-approver", "self-approval")),
-            Failures = countif(Result == "Failed"),
-            SkippedProtected = countif(ErrorCode == "protected"),
-            DryRun = countif(Result == "DryRun"),
-            DryRunActions = make_set_if(Action, Result == "DryRun", 20)
+        | extend Response = Action !in ({NotAResponse})
+        | summarize Actions = countif(Response and Result == "Succeeded"),
+            Approved = countif(Response and Result == "Succeeded" and isnotempty(ApprovedBy)),
+            TimedOut = countif(Response and ErrorCode == "timed-out"),
+            Denied = countif(Response and ErrorCode in ("denied", "not-approver", "self-approval")),
+            Failures = countif(Response and Result == "Failed"),
+            SkippedProtected = countif(Response and ErrorCode == "protected"),
+            DryRun = countif(Response and Result == "DryRun"),
+            DryRunActions = make_set_if(Action, Response and Result == "DryRun", 20),
+            CardsFailed = countif((Action == "{ActionNames.NotifyTeams}" and Result == "Failed") or ErrorCode == "approval-request-failed")
+        """;
+
+    /// <summary>
+    /// One row per data connector and automation rule that reported its health, failing ones first (DESIGN.md 7.11). No rows
+    /// means health monitoring is off, not that all is well. A connector reports hourly, so one that has said nothing for a
+    /// day was removed or switched off. A rule reports only when it runs.
+    /// </summary>
+    public static string Health(TimeSpan window) =>
+        $"""
+        // The empty datatable keeps the query valid in a workspace that has no SentinelHealth table yet.
+        union isfuzzy=true (datatable(TimeGenerated: datetime, OperationName: string, SentinelResourceId: string, SentinelResourceName: string, SentinelResourceType: string, Status: string)[]), SentinelHealth
+        | where TimeGenerated > ago({Kql.Minutes(window)})
+        | where (OperationName == "Data fetch status change" and Status in ("Success", "Failure")) or OperationName == "Automation rule run"
+        | summarize Failures = countif(Status != "Success"), arg_max(TimeGenerated, Status) by SentinelResourceType, SentinelResourceName, SentinelResourceId
+        | where SentinelResourceType != "Data connector" or TimeGenerated > ago(1d)
+        | project Type = SentinelResourceType, Name = SentinelResourceName, Failures, Failing = iff(Status != "Success", 1, 0)
+        | order by Failing desc, Failures desc, Name asc
+        | take 1000
         """;
 
     /// <summary>Incidents by severity, and mean minutes from creation to the kit's first successful action.</summary>

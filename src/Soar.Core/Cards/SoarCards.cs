@@ -25,7 +25,25 @@ public sealed record WeeklyReport(
     double? MeanMinutesToContain,
     IReadOnlyList<string> ActionsStillInDryRun,
     string Mode,
-    IReadOnlyList<string> Notes);
+    IReadOnlyList<string> Notes)
+{
+    /// <summary>Teams cards, approval cards included, that couldn't be posted.</summary>
+    public int CardsFailed { get; init; }
+
+    /// <summary>Data connectors and automation rules that reported their health. Null when it couldn't be read.</summary>
+    public int? HealthReporting { get; init; }
+
+    /// <summary>Those whose latest report is a failure, one line each.</summary>
+    public IReadOnlyList<string> Failing { get; init; } = [];
+
+    internal string HealthSummary => HealthReporting switch
+    {
+        null => "couldn't be read",
+        0 => "no data",
+        { } n when Failing.Count == 0 => string.Create(CultureInfo.InvariantCulture, $"{n} reporting, none failing"),
+        { } n => string.Create(CultureInfo.InvariantCulture, $"{Failing.Count} of {n} failing"),
+    };
+}
 
 public enum NotifyKind
 {
@@ -211,7 +229,15 @@ public static class SoarCards
             .Fact("Failures", report.Failures.ToString(CultureInfo.InvariantCulture))
             .Fact("Protected skips", report.SkippedProtected.ToString(CultureInfo.InvariantCulture))
             .Fact("DryRun actions", report.DryRunActions.ToString(CultureInfo.InvariantCulture))
-            .Fact("Mean time to contain", FormatMeanMinutes(report.MeanMinutesToContain));
+            .Fact("Mean time to contain", FormatMeanMinutes(report.MeanMinutesToContain))
+            .Fact("Connectors and rules", report.HealthSummary)
+            .Fact("Cards not posted", report.CardsFailed == 0 ? null : report.CardsFailed.ToString(CultureInfo.InvariantCulture));
+
+        if (report.Failing.Count > 0)
+        {
+            card.Heading("Failing now", "Attention", "Default").List(report.Failing, 10, 300)
+                .Text("While a data connector is down, the incidents it would raise don't arrive, so nothing responds to them.", subtle: true);
+        }
 
         if (report.ActionsStillInDryRun.Count > 0)
         {
@@ -243,6 +269,7 @@ public static class SoarCards
             ("Denied or refused", report.Denied), ("Failures", report.Failures), ("Protected skips", report.SkippedProtected),
             ("DryRun actions", report.DryRunActions),
             ("Mean time to contain", FormatMeanMinutes(report.MeanMinutesToContain)),
+            ("Connectors and rules", report.HealthSummary), ("Failing now", string.Join("; ", report.Failing)), ("Cards not posted", report.CardsFailed),
             ("Still in DryRun", string.Join(", ", report.ActionsStillInDryRun)),
         };
         return $"<h2>SOAR weekly report</h2><p>{E(report.From.ToString("dd MMM yyyy", CultureInfo.InvariantCulture))} to {E(report.To.ToString("dd MMM yyyy", CultureInfo.InvariantCulture))} (mode {E(report.Mode)})</p><table>"

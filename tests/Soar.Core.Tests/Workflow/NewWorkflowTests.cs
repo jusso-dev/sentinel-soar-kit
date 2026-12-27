@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Soar.Core.Approvals;
+using Soar.Core.Cards;
 using Soar.Core.Model;
 using Soar.Core.Options;
 using Soar.Core.Reporting;
@@ -155,8 +156,14 @@ public class WeeklyReportTests
 {
     private readonly Kit _kit = new();
 
-    private void Script() => _kit.SentinelLogs.Respond = q => q.Contains("SoarAudit_CL\n| where TimeGenerated", StringComparison.Ordinal) && !q.Contains("SecurityIncident", StringComparison.Ordinal)
-        ? [new JsonObject { ["Actions"] = 9, ["Approved"] = 3, ["TimedOut"] = 1, ["Denied"] = 2, ["Failures"] = 1, ["SkippedProtected"] = 1, ["DryRun"] = 4, ["DryRunActions"] = "[\"isolate-device\",\"close-incident\"]" }]
+    private JsonObject[] _health = [Health("Data connector", "Office 365", 0, failing: false), Health("Automation rule", "SOAR respond-user", 0, failing: false)];
+
+    private static JsonObject Health(string type, string name, int failures, bool failing) =>
+        new() { ["Type"] = type, ["Name"] = name, ["Failures"] = failures, ["Failing"] = failing ? 1 : 0 };
+
+    private void Script() => _kit.SentinelLogs.Respond = q => q.Contains("SentinelHealth", StringComparison.Ordinal) ? _health
+        : q.Contains("SoarAudit_CL\n| where TimeGenerated", StringComparison.Ordinal) && !q.Contains("SecurityIncident", StringComparison.Ordinal)
+        ? [new JsonObject { ["Actions"] = 9, ["Approved"] = 3, ["TimedOut"] = 1, ["Denied"] = 2, ["Failures"] = 1, ["SkippedProtected"] = 1, ["DryRun"] = 4, ["DryRunActions"] = "[\"isolate-device\",\"close-incident\"]", ["CardsFailed"] = 2 }]
         : [new JsonObject { ["Incidents"] = 12, ["High"] = 2, ["Medium"] = 5, ["Low"] = 4, ["Informational"] = 1, ["MeanMinutesToContain"] = 17.5 }];
 
     [Fact]
@@ -173,6 +180,36 @@ public class WeeklyReportTests
         Assert.False(priority);
         Assert.Null(email);
         Assert.Equal(TimeSpan.FromDays(7), _kit.SentinelLogs.Queries[0].Timespan);
+        Assert.Equal((2, 2), (report.HealthReporting, report.CardsFailed));
+        Assert.Empty(report.Failing);
+        Assert.Empty(report.Notes);
+    }
+
+    [Fact]
+    public async Task Names_the_connectors_and_rules_that_are_failing()
+    {
+        _health = [Health("Data connector", "Office 365", 37, failing: true), Health("Automation rule", "SOAR respond-user", 4, failing: false)];
+        Script();
+        var report = await _kit.Reports.RunAsync(default);
+
+        // The rule failed earlier in the week but its last run worked, so it isn't listed.
+        Assert.Equal(["Data connector \"Office 365\" (37 failed reports this week)"], report!.Failing);
+        var card = Assert.Single(_kit.Notifications.Posted).Card.ToJsonString();
+        Assert.Contains("1 of 2 failing", card, StringComparison.Ordinal);
+        Assert.Contains("Failing now", card, StringComparison.Ordinal);
+        Assert.Contains("1 of 2 failing", SoarCards.ReportHtml(report), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task No_health_data_is_not_reported_as_healthy()
+    {
+        _health = [];
+        Script();
+        var report = await _kit.Reports.RunAsync(default);
+
+        Assert.Contains(report!.Notes, n => n.Contains("no health data", StringComparison.Ordinal));
+        var card = Assert.Single(_kit.Notifications.Posted).Card.ToJsonString();
+        Assert.DoesNotContain("none failing", card, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -191,8 +228,9 @@ public class WeeklyReportTests
     {
         _kit.SentinelLogs.Throw = new InvalidOperationException("LA down");
         var report = await _kit.Reports.RunAsync(default);
-        Assert.Equal(2, report!.Notes.Count);
-        Assert.Single(_kit.Notifications.Posted);
+        Assert.Equal(3, report!.Notes.Count);
+        Assert.Null(report.HealthReporting);
+        Assert.Contains("couldn", Assert.Single(_kit.Notifications.Posted).Card.ToJsonString(), StringComparison.Ordinal);
     }
 
     [Theory]
