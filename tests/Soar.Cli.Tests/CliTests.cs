@@ -188,12 +188,47 @@ public sealed class CliTests : IDisposable
     public void Review_explains_client_changes_and_flags_the_risky_ones()
     {
         var text = Review(
-            new() { ["playbooks/a-a.json"] = Playbook("a-a"), ["clients/acme/soar.config.json"] = Client("\"a-a\": \"Enforce\"", extra: ", \"allowlist\": { \"domains\": [\"x.com\"] }") },
+            new() { ["playbooks/a-a.json"] = Playbook("a-a"), ["clients/acme/soar.config.json"] = Client("\"a-a\": \"Enforce\"", extra: ", \"allowlist\": { \"domains\": [\"x.com\"] }, \"pilot\": { \"enabled\": false }, \"actions\": { \"DisableUser\": { \"mode\": \"Auto\" } }, \"noiseReduction\": { \"enabled\": true }") },
             new() { ["playbooks/a-a.json"] = Playbook("a-a"), ["clients/acme/soar.config.json"] = Client("", "DryRun") });
         Assert.Contains("Mode: DryRun → **Enforce**", text, StringComparison.Ordinal);
         Assert.Contains("Playbook a-a: Off → **Enforce**", text, StringComparison.Ordinal);
         Assert.Contains("goes straight to Enforce", text, StringComparison.Ordinal);
         Assert.Contains("`allowlist` changed. It's one of the kit's safety settings", text, StringComparison.Ordinal);
+        Assert.Contains("`pilot` changed. It's one of the kit's safety settings", text, StringComparison.Ordinal);
+        Assert.Contains("`actions` changed. It's one of the kit's safety settings", text, StringComparison.Ordinal);
+        Assert.Contains("`noiseReduction` changed. It's one of the kit's safety settings", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Review_warns_when_automatic_playbook_changes_target_trigger_or_lookup()
+    {
+        var beforeTarget = Playbook("a-a", """{ "do": "revoke-sessions", "to": "usersWhoClicked" }""", tests: "");
+        var afterTarget = Playbook("a-a", """{ "do": "revoke-sessions", "to": "accounts" }""", tests: "");
+        Assert.Contains("now does `revoke-sessions` without asking", Review(new() { ["playbooks/a-a.json"] = afterTarget }, new() { ["playbooks/a-a.json"] = beforeTarget }), StringComparison.Ordinal);
+
+        var beforeTrigger = Playbook("a-a", tests: "", trigger: """{ "alertNameContains": ["travel"], "severity": ["High"] }""");
+        var afterTrigger = Playbook("a-a", tests: "", trigger: """{ "alertNameContains": ["travel"] }""");
+        Assert.Contains("its trigger changed", Review(new() { ["playbooks/a-a.json"] = afterTrigger }, new() { ["playbooks/a-a.json"] = beforeTrigger }), StringComparison.Ordinal);
+
+        var beforeLookup = Playbook("a-a", tests: "").Replace("\"steps\"", "\"lookups\": [ { \"name\": \"q\", \"source\": \"sentinel\", \"query\": \"SigninLogs | where ResultType == '500121' | count\" } ], \"steps\"", StringComparison.Ordinal);
+        var afterLookup = beforeLookup.Replace("500121", "0", StringComparison.Ordinal);
+        Assert.Contains("a lookup query changed", Review(new() { ["playbooks/a-a.json"] = afterLookup }, new() { ["playbooks/a-a.json"] = beforeLookup }), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Review_summarizes_release_file_changes_and_flags_risky_update_policies()
+    {
+        const string Before = """{ "updates": { "automatic": true, "allow": "minor", "merge": "review" }, "environments": { "prod": { "version": "v1.2.0" } } }""";
+        const string After = """{ "updates": { "automatic": true, "allow": "major", "merge": "automatic" }, "environments": { "prod": { "version": "v2.0.0" } } }""";
+        var text = Review(
+            new() { ["clients/acme/release.json"] = After },
+            new() { ["clients/acme/release.json"] = Before });
+
+        Assert.Contains("### Release: acme", text, StringComparison.Ordinal);
+        Assert.Contains("Environment `prod`: v1.2.0 → **v2.0.0**", text, StringComparison.Ordinal);
+        Assert.Contains("jumps a major version", text, StringComparison.Ordinal);
+        Assert.Contains("updates.merge: automatic", text, StringComparison.Ordinal);
+        Assert.Contains("updates.allow: major", text, StringComparison.Ordinal);
     }
 
     [Fact]

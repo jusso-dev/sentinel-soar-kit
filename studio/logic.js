@@ -185,13 +185,101 @@
     if (everyIncident && Object.keys(narrowing).length > 0) add('trigger', '"Every incident" is on, so the other choices would never matter. Turn one of them off.');
     for (const t of p.trigger.alertNameContains || []) if (t.trim().length < 3) add('trigger', `${quote(t)} is too short. Use at least 3 characters.`);
 
+    const ALLOWED_PLUGINS = new Set(['bag_unpack', 'pivot', 'narrow', 'autocluster', 'basket', 'diffpatterns']);
+    const INCIDENT_VARS = new Set((catalog.queryVariables || []).map(v => v.name));
+    const stripKql = query => {
+      let out = '';
+      for (let i = 0; i < query.length;) {
+        if ((query.startsWith('```', i) || query.startsWith('~~~', i))) {
+          const end = query.indexOf(query.slice(i, i + 3), i + 3);
+          if (end >= 0) { out += '""'; i = end + 3; continue; }
+        }
+        if (query[i] === '@' && (query[i + 1] === '"' || query[i + 1] === '\'')) {
+          const q = query[i + 1];
+          let j = i + 2;
+          while (j < query.length) {
+            if (query[j] === q) { if (query[j + 1] === q) { j += 2; continue; } break; }
+            j++;
+          }
+          if (j < query.length) { out += '""'; i = j + 1; continue; }
+        }
+        if (query[i] === '"' || query[i] === '\'') {
+          const q = query[i];
+          let j = i + 1;
+          while (j < query.length && query[j] !== '\r' && query[j] !== '\n') {
+            if (query[j] === '\\' && j + 1 < query.length) { j += 2; continue; }
+            if (query[j] === q) break;
+            j++;
+          }
+          if (j < query.length && query[j] === q) { out += '""'; i = j + 1; continue; }
+        }
+        if (query[i] === '/' && query[i + 1] === '/') {
+          i += 2;
+          while (i < query.length && query[i] !== '\r' && query[i] !== '\n') i++;
+          continue;
+        }
+        out += query[i++];
+      }
+      return out;
+    };
+    const splitStatements = cleaned => {
+      const statements = [];
+      let paren = 0, brace = 0, bracket = 0, start = 0;
+      for (let i = 0; i < cleaned.length; i++) {
+        const c = cleaned[i];
+        if (c === '(') paren++;
+        else if (c === ')' && paren > 0) paren--;
+        else if (c === '{') brace++;
+        else if (c === '}' && brace > 0) brace--;
+        else if (c === '[') bracket++;
+        else if (c === ']' && bracket > 0) bracket--;
+        else if (c === ';' && paren === 0 && brace === 0 && bracket === 0) {
+          statements.push(cleaned.slice(start, i).trim());
+          start = i + 1;
+        }
+      }
+      statements.push(cleaned.slice(start).trim());
+      return statements.filter(Boolean);
+    };
+    const checkQuery = (where, raw) => {
+      const query = Array.isArray(raw) ? raw.join('\n') : String(raw ?? '');
+      if (!query.trim()) { add(where, 'The lookup needs a query.'); return; }
+      if (query.length > 8000) add(where, `The query is ${query.length} characters. The most is 8000.`);
+      const cleaned = stripKql(query);
+      if (!cleaned.trim()) { add(where, 'The query has nothing to run.'); return; }
+      if (cleaned.trimEnd().endsWith(';')) add(where, 'Remove the semicolon at the end of the query.');
+      const statements = splitStatements(cleaned);
+      if (statements.some(s => s.startsWith('.'))) add(where, "The query can't be a management command (starting with a dot).");
+      if (statements.length > 1 && statements.slice(0, -1).some(s => !/^let\s/i.test(s))) add(where, 'Only let statements can come before a semicolon; the lookup must be a single query.');
+      if (statements.some(s => /^(set|alias|declare|restrict)\b/i.test(s))) add(where, "The query can't use set, alias, declare, or restrict statements.");
+      const outside = /\b(externaldata|external_data|external_table|stored_query_result|http_request|http_request_post|cluster|workspace|database|app|adx|arg)\s*\(|\b(externaldata|external_data|macro-expand)\b/i.exec(cleaned);
+      if (outside) add(where, `The query can't use ${outside[0].replace(/\($/, '').trim()}: lookups only read this tenant's own Defender and Sentinel tables.`);
+      for (const m of cleaned.matchAll(/\bevaluate\b(?:\s+hint\.[\w.]+\s*=\s*(?:""|[^\s(,)]+))*\s*(\w+)?/gi)) {
+        const plugin = m[1] || '';
+        if (!plugin) add(where, "The query can't use evaluate without one of the allowed plugins.");
+        else if (!ALLOWED_PLUGINS.has(plugin.toLowerCase())) add(where, `The query can't use the ${plugin} plugin.`);
+      }
+      for (const m of cleaned.matchAll(/\blet\s+(\w+)\b/gi)) {
+        if (INCIDENT_VARS.has(m[1])) add(where, `${quote(m[1])} is filled in from the incident, so the query can't define it with let.`);
+      }
+    };
+
     const lookups = new Set();
     (p.lookups || []).forEach((l, i) => {
       if (!/^[a-z][A-Za-z0-9]{0,29}$/.test(l.name || '')) add(`lookup-${i}`, 'The lookup needs a name: letters and numbers, starting with a small letter.');
       else if (lookups.has(l.name)) add(`lookup-${i}`, `Two lookups are called ${quote(l.name)}.`);
       lookups.add(l.name);
-      if (!showValue(l.query).trim()) add(`lookup-${i}`, 'The lookup needs a query.');
+      checkQuery(`lookup-${i}`, l.query);
     });
+
+    if (p.limits) {
+      if (p.limits.maxRunsPerHour !== undefined && (!Number.isInteger(p.limits.maxRunsPerHour) || p.limits.maxRunsPerHour < 1 || p.limits.maxRunsPerHour > 500)) {
+        add('limits', 'maxRunsPerHour must be a whole number between 1 and 500.');
+      }
+      if (p.limits.approvalMinutes !== undefined && (!Number.isInteger(p.limits.approvalMinutes) || p.limits.approvalMinutes < 5 || p.limits.approvalMinutes > 1440)) {
+        add('limits', 'approvalMinutes must be a whole number between 5 and 1440.');
+      }
+    }
 
     const checkFact = (where, name) => {
       const m = /^lookup\.([^.]+)\./.exec(name || '');

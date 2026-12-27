@@ -32,6 +32,11 @@ internal static class Reviewer
             Client(repo, client, readBase(client.Path), body, warnings);
         }
 
+        foreach (var path in changed.Where(IsRelease).Order(StringComparer.Ordinal))
+        {
+            Release(repo, path, readBase(path), body, warnings);
+        }
+
         if (body.Length == 0)
         {
             return sb.AppendLine("No playbooks or client settings.").ToString();
@@ -57,6 +62,9 @@ internal static class Reviewer
         return path.EndsWith(".json", StringComparison.Ordinal) && parts[^1] != PlaybookRepo.CatalogFile
             && (parts is ["playbooks", _] || parts is ["clients", _, "playbooks", _]);
     }
+
+    public static bool IsRelease(string path) =>
+        path.Split('/') is ["clients", var client, "release.json"] && client != "_template";
 
     private static void Playbook(PlaybookRepo repo, string path, Func<string, string?> readBase, PlaybookTester tester, StringBuilder body, List<string> warnings)
     {
@@ -114,20 +122,42 @@ internal static class Reviewer
                 ? $"**{name}** does `{action}` without asking anyone, and when it does has changed. Check the new condition."
                 : $"**{name}** now does `{action}` without asking anyone.");
         }
+
+        if (before is not null && AutomaticSteps(playbook).Any())
+        {
+            if (!TriggerKey(before.Trigger).Equals(TriggerKey(playbook.Trigger), StringComparison.Ordinal))
+            {
+                warnings.Add($"**{name}** has automatic actions and its trigger changed. Check which incidents it now matches.");
+            }
+
+            if (!LookupsKey(before.Lookups).Equals(LookupsKey(playbook.Lookups), StringComparison.Ordinal))
+            {
+                warnings.Add($"**{name}** has automatic actions and a lookup query changed. Check what data its conditions now read.");
+            }
+        }
     }
 
+    private static IEnumerable<PlaybookStep> AutomaticSteps(PlaybookDefinition? p) => (p?.Steps ?? []).Where(s => s.Approval == StepApproval.Automatic
+        && PlaybookActions.TryGet(s.Do, out var a) && !a.NotifyOnly && (s.To.Scope != FactScope.Incident || s.Do == ActionNames.CloseIncident));
+
+    private static string TriggerKey(PlaybookTrigger t) => string.Join("\n", Explainer.Trigger(t));
+
+    private static string LookupsKey(IReadOnlyList<PlaybookLookup> lookups) =>
+        string.Join("\n---\n", lookups.OrderBy(l => l.Name, StringComparer.Ordinal)
+            .Select(l => $"{l.Name}|{l.Source}|{l.Lookback.TotalMinutes}|{l.Query.Trim()}"));
+
     /// <summary>
-    /// Automatic actions that change something and weren't automatic before, or whose condition isn't the same. Closing an
-    /// incident counts: it hides everything on it. Whether a changed condition is looser is for the person reading.
+    /// Automatic actions that change something and weren't automatic before, or whose target or condition isn't the same.
+    /// Closing an incident counts: it hides everything on it. Whether a changed condition is looser is for the person reading.
     /// </summary>
     private static IEnumerable<(string Action, bool ConditionChanged)> NewlyAutomatic(PlaybookDefinition? before, PlaybookDefinition after)
     {
-        static IEnumerable<PlaybookStep> Automatic(PlaybookDefinition? p) => (p?.Steps ?? []).Where(s => s.Approval == StepApproval.Automatic
-            && PlaybookActions.TryGet(s.Do, out var a) && !a.NotifyOnly && (s.To.Scope != FactScope.Incident || s.Do == ActionNames.CloseIncident));
         static string? When(PlaybookStep s) => s.When is null ? null : Explainer.Condition(s.When, top: true);
-        var earlier = Automatic(before).ToList();
-        return Automatic(after).Where(s => !earlier.Any(e => e.Do == s.Do && (e.When is null || When(e) == When(s))))
-            .Select(s => (s.Do, s.When is not null && earlier.Any(e => e.Do == s.Do))).Distinct();
+        var earlier = AutomaticSteps(before).ToList();
+        return AutomaticSteps(after)
+            .Where(s => !earlier.Any(e => e.Do == s.Do && e.To.Name == s.To.Name && (e.When is null || When(e) == When(s))))
+            .Select(s => (s.Do, s.When is not null && earlier.Any(e => e.Do == s.Do && e.To.Name == s.To.Name)))
+            .Distinct();
     }
 
     private static void Client(PlaybookRepo repo, ClientFile client, string? oldJson, StringBuilder body, List<string> warnings)
@@ -164,7 +194,7 @@ internal static class Reviewer
         foreach (var key in ChangedSettings(oldJson, File.ReadAllText(Path.Combine(repo.Root, client.Path))))
         {
             lines.Add($"Setting `{key}` changed");
-            if (key is "protectedIdentities" or "protectedDevices" or "allowlist" or "approvals" or "fanOut" or "callers")
+            if (key is "protectedIdentities" or "protectedDevices" or "allowlist" or "approvals" or "fanOut" or "callers" or "pilot" or "actions" or "noiseReduction")
             {
                 warnings.Add($"**{client.Name}**: `{key}` changed. It's one of the kit's safety settings, so read the diff.");
             }
@@ -175,6 +205,90 @@ internal static class Reviewer
         {
             body.AppendLine(CultureInfo.InvariantCulture, $"- {(i.IsWarning ? "" : "❌ ")}{i}");
         }
+    }
+
+    private static void Release(PlaybookRepo repo, string path, string? oldJson, StringBuilder body, List<string> warnings)
+    {
+        var client = path.Split('/')[1];
+        var full = Path.Combine(repo.Root, path);
+        if (!File.Exists(full))
+        {
+            body.AppendLine(CultureInfo.InvariantCulture, $"### Removed release file: {client}").AppendLine();
+            return;
+        }
+
+        body.AppendLine(CultureInfo.InvariantCulture, $"### {(oldJson is null ? "New release" : "Release")}: {client}").AppendLine();
+        JsonObject? before = null;
+        JsonObject? after = null;
+        try
+        {
+            before = oldJson is null ? null : JsonNode.Parse(oldJson)?.AsObject();
+            after = JsonNode.Parse(File.ReadAllText(full))?.AsObject();
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            body.AppendLine("The release file isn't valid JSON.").AppendLine();
+            return;
+        }
+
+        if (after is null)
+        {
+            body.AppendLine("The release file is empty.").AppendLine();
+            return;
+        }
+
+        var lines = new List<string>();
+        var beforeEnvs = before?["environments"] as JsonObject;
+        var afterEnvs = after["environments"] as JsonObject;
+        foreach (var env in (beforeEnvs?.Select(p => p.Key) ?? []).Concat(afterEnvs?.Select(p => p.Key) ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            var was = (string?)beforeEnvs?[env]?["version"] ?? "";
+            var now = (string?)afterEnvs?[env]?["version"] ?? "";
+            if (!string.Equals(was, now, StringComparison.Ordinal))
+            {
+                lines.Add($"Environment `{env}`: {(string.IsNullOrEmpty(was) ? "(unset)" : was)} → **{(string.IsNullOrEmpty(now) ? "(unset)" : now)}**");
+                if (TryMajor(was, out var oldMajor) && TryMajor(now, out var newMajor) && newMajor > oldMajor)
+                {
+                    warnings.Add($"**{client}** `{env}` jumps a major version ({was} → {now}). Read the release notes before approving.");
+                }
+            }
+        }
+
+        var beforeUpdates = before?["updates"] as JsonObject;
+        var afterUpdates = after["updates"] as JsonObject;
+        foreach (var key in (beforeUpdates?.Select(p => p.Key) ?? []).Concat(afterUpdates?.Select(p => p.Key) ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            if (JsonNode.DeepEquals(beforeUpdates?[key], afterUpdates?[key]))
+            {
+                continue;
+            }
+
+            var was = beforeUpdates?[key]?.ToJsonString() ?? "(unset)";
+            var now = afterUpdates?[key]?.ToJsonString() ?? "(unset)";
+            lines.Add($"Update setting `{key}`: {was} → **{now}**");
+            if (key == "merge" && string.Equals((string?)afterUpdates?[key], "automatic", StringComparison.OrdinalIgnoreCase))
+            {
+                warnings.Add($"**{client}** sets automatic update PRs to merge without review (`updates.merge: automatic`).");
+            }
+            else if (key == "allow" && string.Equals((string?)afterUpdates?[key], "major", StringComparison.OrdinalIgnoreCase))
+            {
+                warnings.Add($"**{client}** allows automatic major version updates (`updates.allow: major`).");
+            }
+        }
+
+        body.AppendLine(lines.Count == 0 ? "No release or update policy changes." : string.Join("\n", lines.Select(l => $"- {l}"))).AppendLine();
+    }
+
+    private static bool TryMajor(string version, out int major)
+    {
+        major = 0;
+        if (!version.StartsWith('v'))
+        {
+            return false;
+        }
+
+        var dot = version.IndexOf('.', StringComparison.Ordinal);
+        return dot > 1 && int.TryParse(version.AsSpan(1, dot - 1), NumberStyles.None, CultureInfo.InvariantCulture, out major);
     }
 
     private static List<string> ChangedSettings(string? before, string after)

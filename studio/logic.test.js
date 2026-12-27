@@ -45,6 +45,12 @@ test('says what is wrong while typing', () => {
   assert.match(messages({ steps: [{ do: 'revoke-sessions', when: { fact: 'user.riskLevel' } }] }), /Say what user.riskLevel should be/);
   assert.match(messages({ steps: [{ do: 'revoke-sessions', when: { not: { fact: 'lookup.x.rows', atLeast: 1 } } }] }), /no lookup called "x"/);
   assert.match(messages({ steps: [{ do: 'tag-incident', with: { tags: ['SOAR-x'] } }] }), /can't start with soar-/);
+  assert.match(messages({ lookups: [{ name: 'q', source: 'sentinel', query: 'SigninLogs | evaluate hint.distribution = per_node python("x")' }], steps: [{ do: 'revoke-sessions' }] }), /python plugin/);
+  assert.match(messages({ lookups: [{ name: 'q', source: 'sentinel', query: '// note\n.drop table X' }], steps: [{ do: 'revoke-sessions' }] }), /management command/);
+  assert.match(messages({ lookups: [{ name: 'q', source: 'sentinel', query: 'SigninLogs | take 9999; print 1' }], steps: [{ do: 'revoke-sessions' }] }), /Only let statements/);
+  assert.match(messages({ lookups: [{ name: 'q', source: 'sentinel', query: 'let accounts = dynamic([]); SigninLogs' }], steps: [{ do: 'revoke-sessions' }] }), /can't define it with let/);
+  assert.match(messages({ limits: { maxRunsPerHour: 0 }, steps: [{ do: 'revoke-sessions' }] }), /maxRunsPerHour must be/);
+  assert.match(messages({ limits: { approvalMinutes: 2 }, steps: [{ do: 'revoke-sessions' }] }), /approvalMinutes must be/);
   assert.equal(messages({ steps: [{ do: 'revoke-sessions' }] }), '');
 });
 
