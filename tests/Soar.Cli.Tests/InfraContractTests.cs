@@ -832,6 +832,9 @@ public sealed partial class InfraContractTests
                 var schemaProps = triggers["manual"]?["inputs"]?["schema"]?["properties"]?.AsObject();
                 Assert.NotNull(schemaProps);
                 Assert.True(schemaProps.ContainsKey("playbook"), "approval trigger schema should declare 'playbook' matching ApprovalWorkflowClient.");
+                Assert.True(schemaProps.ContainsKey("cardId"), "approval trigger schema should declare 'cardId' matching ApprovalWorkflowClient.");
+                // Without it, an answer that arrives twice could approve the next card.
+                Assert.Equal("@triggerBody()?['cardId']", (string?)callback["inputs"]?["body"]?["cardId"]);
                 Assert.Equal(1, (int?)schemaProps["timeoutMinutes"]?["minimum"]);
             }
             else if (string.Equals(folder, "post-card", StringComparison.Ordinal))

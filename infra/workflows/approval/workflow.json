@@ -55,6 +55,12 @@
               "correlationId": {
                 "type": "string"
               },
+              "cardId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "card": {
                 "type": "object"
               }
@@ -114,7 +120,8 @@
           "body": {
             "approved": "@or(equals(body('Post_adaptive_card_and_wait_for_a_response')?['submitActionId'], 'Approve'), equals(body('Post_adaptive_card_and_wait_for_a_response')?['data']?['action'], 'approve'))",
             "responderUpn": "@{coalesce(body('Post_adaptive_card_and_wait_for_a_response')?['responder']?['userPrincipalName'], body('Post_adaptive_card_and_wait_for_a_response')?['responder']?['email'])}",
-            "comment": "@body('Post_adaptive_card_and_wait_for_a_response')?['data']?['comment']"
+            "comment": "@body('Post_adaptive_card_and_wait_for_a_response')?['data']?['comment']",
+            "cardId": "@triggerBody()?['cardId']"
           },
           "authentication": {
             "type": "ManagedServiceIdentity",

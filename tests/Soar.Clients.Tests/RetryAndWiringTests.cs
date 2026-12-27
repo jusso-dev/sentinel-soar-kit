@@ -2,7 +2,10 @@ using System.Net;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Soar.Clients.Defender;
+using Soar.Clients.Graph;
 using Soar.Clients.Http;
+using Soar.Clients.Sentinel;
 using Soar.Core;
 using Soar.Core.Abstractions;
 using Soar.Core.Actions;
@@ -94,6 +97,13 @@ public class ServiceWiringTests
         Assert.NotNull(provider.GetRequiredService<Core.Abstractions.IMailboxRuleClient>());
         Assert.NotNull(provider.GetRequiredService<Core.Abstractions.IOAuthGrantClient>());
         Assert.IsType<NullNotificationClient>(provider.GetRequiredService<Core.Abstractions.INotificationClient>());
+
+        // HttpClient's own timeout looks like a cancellation, which the action pipeline lets through without an audit row.
+        // The resilience handler has to be the one that gives up.
+        var http = provider.GetRequiredService<IHttpClientFactory>();
+        Assert.All(
+            [nameof(DefenderClient), nameof(GraphIdentityResponseClient), nameof(SentinelIncidentWriter), nameof(ApprovalWorkflowClient), nameof(NotificationWorkflowClient)],
+            name => Assert.Equal(Timeout.InfiniteTimeSpan, http.CreateClient(name).Timeout));
 
         var options = provider.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<SoarOptions>>().CurrentValue;
         Assert.Equal(Core.Model.SoarMode.ApprovalOnly, options.Mode);

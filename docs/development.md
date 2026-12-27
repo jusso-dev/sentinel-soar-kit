@@ -251,11 +251,11 @@ Body: the Sentinel incident trigger payload, unchanged. `playbookType` is one of
 
 ### `POST /api/approvals/{instanceId}`
 
-Body: `{"approved": true, "responderUpn": "user@tenant", "comment": "optional"}` (max 64 KiB UTF-8 bytes, including chunked streams; returns 413 if larger). Returns 202, or 404 when no orchestration with that ID is waiting. The responder re-checks the approver before acting.
+Body: `{"approved": true, "responderUpn": "user@tenant", "comment": "optional", "cardId": "1.1"}` (max 64 KiB UTF-8 bytes, including chunked streams; returns 413 if larger). Returns 202, or 404 when no orchestration with that ID is waiting. The responder re-checks the approver before acting. An answer whose `cardId` isn't the open card's is ignored; one without a `cardId` counts for the open card.
 
 ### Approval workflow request
 
-What the responder POSTs to the `approval` Logic App: `instanceId`, `incidentArmId`, `incidentTitle`, `severity`, `playbook`, `steps` (action, target, mode, reason, parameters), `notes`, `timeoutMinutes`, `correlationId` and `card` (Adaptive Card 1.4). The card's Approve and Deny buttons submit `{"action":"approve"}` or `{"action":"deny"}`; the comment input's id is `comment`. The workflow posts the card, waits, then builds the callback URL itself from its own `responderBaseUrl` app setting (`{responderBaseUrl}/api/approvals/{instanceId}`) — never from the request body — and POSTs `{"approved", "responderUpn", "comment"}` with its managed identity.
+What the responder POSTs to the `approval` Logic App: `instanceId`, `incidentArmId`, `incidentTitle`, `severity`, `playbook`, `steps` (action, target, mode, reason, parameters), `notes`, `timeoutMinutes`, `correlationId`, `cardId` (which card this is: its number and round) and `card` (Adaptive Card 1.4). The card's Approve and Deny buttons submit `{"action":"approve"}` or `{"action":"deny"}`; the comment input's id is `comment`. The workflow posts the card, waits, then builds the callback URL itself from its own `responderBaseUrl` app setting (`{responderBaseUrl}/api/approvals/{instanceId}`) — never from the request body — and POSTs `{"approved", "responderUpn", "comment", "cardId"}` with its managed identity.
 
 ### Post-card workflow request
 

@@ -22,7 +22,7 @@ public class ApprovalWorkflowClientTests
     public async Task Posts_card_content_and_no_callback_url()
     {
         var stub = new StubHandler().Respond(HttpStatusCode.Accepted);
-        await new ApprovalWorkflowClient(new HttpClient(stub), Trigger).RequestAsync(Request(), new JsonObject { ["type"] = "AdaptiveCard" }, default);
+        await new ApprovalWorkflowClient(new HttpClient(stub), Trigger).RequestAsync(Request() with { CardId = "2.1" }, new JsonObject { ["type"] = "AdaptiveCard" }, default);
 
         var (method, url, body) = Assert.Single(stub.Requests);
         Assert.Equal(HttpMethod.Post, method);
@@ -33,6 +33,7 @@ public class ApprovalWorkflowClientTests
         Assert.Equal("respond-user-abc", (string?)json["instanceId"]);
         Assert.Equal(30, (int)json["timeoutMinutes"]!);
         Assert.Equal("High", (string?)json["severity"]);
+        Assert.Equal("2.1", (string?)json["cardId"]);
         Assert.Equal("RequiresApproval", (string?)json["steps"]![0]!["mode"]);
         Assert.Equal("AdaptiveCard", (string?)json["card"]!["type"]);
     }

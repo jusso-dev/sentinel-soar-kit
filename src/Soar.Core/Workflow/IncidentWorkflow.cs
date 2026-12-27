@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.ExceptionServices;
 using Soar.Core.Approvals;
 using Soar.Core.Cards;
@@ -239,6 +240,7 @@ public static class IncidentWorkflow
                 return Skip(steps, GuardCodes.TimedOut, $"No valid approval within {timeout}. No action taken.");
             }
 
+            var cardId = string.Create(CultureInfo.InvariantCulture, $"{card.Number}.{round}");
             try
             {
                 await ops.RequestApprovalAsync(new ApprovalRequest(
@@ -249,6 +251,7 @@ public static class IncidentWorkflow
                     Incident = input.Incident,
                     Card = card.Number,
                     Cards = card.Of,
+                    CardId = cardId,
                 }).ConfigureAwait(true);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -258,6 +261,15 @@ public static class IncidentWorkflow
             }
 
             decision = await ops.WaitForApprovalAsync(remaining).ConfigureAwait(true);
+
+            // The Logic App sends a decision again when the reply gets lost, and a card can be posted twice. The second answer
+            // waits in the queue, and would approve the next card, whose actions nobody has seen.
+            while (decision?.CardId is { } answered && answered != cardId)
+            {
+                remaining = deadline - ops.UtcNow;
+                decision = remaining > TimeSpan.Zero ? await ops.WaitForApprovalAsync(remaining).ConfigureAwait(true) : null;
+            }
+
             if (decision is null)
             {
                 return Skip(steps, GuardCodes.TimedOut, $"No approval within {timeout}. No action taken.");

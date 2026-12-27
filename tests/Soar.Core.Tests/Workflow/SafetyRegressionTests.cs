@@ -98,6 +98,29 @@ public class SafetyRegressionTests
     }
 
     [Fact]
+    public async Task An_answer_that_arrives_twice_doesnt_approve_the_next_card()
+    {
+        var first = Yes with { CardId = "1.1" };
+        var ops = new Ops(_kit, first, first, new ApprovalDecision(false, Kit.ApproverUpn) { CardId = "2.1" });
+        var outcomes = await IncidentWorkflow.RunAsync(Input(PlaybookTypes.RespondUser, Crowd(10)), "inst", ops);
+
+        Assert.Equal(["1.1", "2.1"], ops.Asked.Select(a => a.CardId));
+        Assert.Equal(ops.Asked[0].Steps, outcomes.Where(o => !o.NotRun).Select(o => o.Step));
+        Assert.Equal(ops.Asked[1].Steps, outcomes.Where(o => o.NotRun).Select(o => o.Step));
+    }
+
+    [Fact]
+    public async Task A_refused_answer_that_arrives_twice_doesnt_use_up_a_round()
+    {
+        var outsider = new ApprovalDecision(false, Kit.OutsiderUpn) { CardId = "1.1" };
+        var ops = new Ops(_kit, outsider, outsider, outsider, Yes with { CardId = "1.2" });
+        var outcomes = await IncidentWorkflow.RunAsync(Input(PlaybookTypes.RespondUser, Crowd(2)), "inst", ops);
+
+        Assert.Equal(["1.1", "1.2"], ops.Asked.Select(a => a.CardId));
+        Assert.DoesNotContain(outcomes, o => o.NotRun);
+    }
+
+    [Fact]
     public void Recipients_are_counted_and_a_target_is_never_split_from_its_name()
     {
         var recipients = string.Join(',', Enumerable.Range(0, 200).Select(i => $"person{i}@contoso.com"));

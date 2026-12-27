@@ -29,6 +29,7 @@ public sealed class ApprovalWorkflowClient(HttpClient http, Uri workflowUrl) : I
             // Never send PT0M when less than a minute remains (e.g. a later approval round near the deadline), and avoid int overflow.
             TimeoutMinutes = (int)Math.Clamp(Math.Ceiling(request.Timeout.TotalMinutes), 1, int.MaxValue),
             request.CorrelationId,
+            request.CardId,
             Card = card,
         };
 

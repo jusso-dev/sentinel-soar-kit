@@ -9,7 +9,11 @@ using Soar.Core.Validation;
 namespace Soar.Core.Approvals;
 
 /// <summary>What the approval Logic App posts back to the approval callback (DESIGN.md 5.5).</summary>
-public sealed record ApprovalDecision(bool Approved, string ResponderUpn, string? Comment = null);
+public sealed record ApprovalDecision(bool Approved, string ResponderUpn, string? Comment = null)
+{
+    /// <summary>The <see cref="ApprovalRequest.CardId"/> this answers. Null from an approval workflow deployed before cards had one.</summary>
+    public string? CardId { get; init; }
+}
 
 /// <summary>What the orchestration sends to <c>la-approval</c> to post a Teams card.</summary>
 public sealed record ApprovalRequest(
@@ -27,6 +31,9 @@ public sealed record ApprovalRequest(
     /// <summary>Which card this is, when the plan is too long for one.</summary>
     public int Card { get; init; } = 1;
     public int Cards { get; init; } = 1;
+
+    /// <summary>Tells one card's answer from another's. The Logic App sends it back with the decision.</summary>
+    public string? CardId { get; init; }
 
     /// <summary>For building the card. Not sent to the Logic App.</summary>
     public IncidentContext? Incident { get; init; }

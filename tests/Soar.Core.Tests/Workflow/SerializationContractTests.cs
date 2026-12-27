@@ -66,6 +66,7 @@ public class SerializationContractTests
         var step = new PlannedStep(ActionNames.DisableUser, TargetKind.User, Kit.AliceId, ActionMode.RequiresApproval, "r");
         Assert.Equal(ActionResult.Skipped("x", GuardCodes.Protected), RoundTrip(ActionResult.Skipped("x", GuardCodes.Protected), options));
         Assert.Equal(new ApprovalDecision(true, Kit.ApproverUpn, "ok"), RoundTrip(new ApprovalDecision(true, Kit.ApproverUpn, "ok"), options));
+        Assert.Equal("2.1", RoundTrip(new ApprovalDecision(true, Kit.ApproverUpn) { CardId = "2.1" }, options).CardId);
         Assert.Equal(ApprovalCheck.Reject(GuardCodes.Denied, "no"), RoundTrip(ApprovalCheck.Reject(GuardCodes.Denied, "no"), options));
 
         var request = RoundTrip(new ApprovalRequest("i", Kit.IncidentArmId, "t", IncidentSeverity.High, [step], [], TimeSpan.FromHours(4), "c"), options);
