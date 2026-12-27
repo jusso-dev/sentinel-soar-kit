@@ -16,6 +16,7 @@ public sealed record IncidentEnrichment
     public EmailEnrichment? Email { get; init; }
     public IReadOnlyList<InboxRuleFinding> InboxRules { get; init; } = [];
     public IReadOnlyList<OAuthGrantFinding> OAuthGrants { get; init; } = [];
+    public IReadOnlyList<FileEnrichment> Files { get; init; } = [];
 
     /// <summary>
     /// Values that matched <c>ThreatIntelIndicators</c> but aren't incident indicator entities, for example
@@ -77,6 +78,13 @@ public sealed record DeviceEnrichment(
     /// <summary>The device's address inside one of the client's VPN ranges (<c>enrichment.vpnRanges</c>), or null.</summary>
     public string? VpnAddress { get; init; }
 }
+
+/// <summary>Where else a file on the incident has been in the last 30 days, which is as far back as Advanced Hunting goes.</summary>
+public sealed record FileEnrichment(
+    string Hash,
+    int Devices,
+    IReadOnlyList<string> DeviceNames,
+    DateTimeOffset? FirstSeen);
 
 public sealed record RelatedIncident(
     string IncidentName,

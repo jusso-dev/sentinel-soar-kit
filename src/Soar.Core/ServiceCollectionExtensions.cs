@@ -66,6 +66,7 @@ public static class ServiceCollectionExtensions
         services.AddTransient<IEnrichmentSource, UserEnrichmentSource>();
         services.AddTransient<IEnrichmentSource, SignInEnrichmentSource>();
         services.AddTransient<IEnrichmentSource, DeviceEnrichmentSource>();
+        services.AddTransient<IEnrichmentSource, FileEnrichmentSource>();
         services.AddTransient<IEnrichmentSource, RelatedIncidentSource>();
         services.AddTransient<IEnrichmentSource, EmailEnrichmentSource>();
         services.AddTransient<IEnrichmentSource, InboxRuleEnrichmentSource>();

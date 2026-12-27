@@ -104,6 +104,7 @@ public sealed class CliTests : IDisposable
             Soar.Core.Queries.HuntingQueries.SignIns("EntraIdSignInEvents", ["alice@contoso.com"], TimeSpan.FromDays(7)),
             Soar.Core.Queries.HuntingQueries.EmailCopies(["73ca4154-58d8-43d0-a890-08dc18c52e6d"], [("phish@evil.example", "Subject")], ["evil.example"], ["275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"], TimeSpan.FromHours(48), 500),
             Soar.Core.Queries.HuntingQueries.MessageArtefacts(["73ca4154-58d8-43d0-a890-08dc18c52e6d"], TimeSpan.FromHours(48)),
+            Soar.Core.Queries.HuntingQueries.FilePrevalence(["275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"], TimeSpan.FromDays(30)),
             Soar.Core.Queries.HuntingQueries.UrlClicks(["73ca4154-58d8-43d0-a890-08dc18c52e6d"], TimeSpan.FromHours(48)),
             Soar.Core.Queries.SentinelQueries.RelatedIncidents("inc-1", ["Impossible travel"], ["alice@contoso.com"], TimeSpan.FromDays(7)),
             Soar.Core.Queries.SentinelQueries.AlertEntities(["d0d0d0d0-1161-4000-8000-000000001161"], TimeSpan.FromDays(14)),

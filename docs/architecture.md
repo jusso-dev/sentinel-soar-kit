@@ -333,7 +333,7 @@ The code is in three layers:
 |---|---|
 | `Parsing` | `SentinelIncidentParser`: Sentinel incident payload to `IncidentContext` |
 | `Validation` | `EntityValidator` (UPN, GUID, machine ID, IP, hash, URL formats), `IpRange` |
-| `Enrichment` | `EnrichmentService` and 9 sources: protected account, threat intel, user, sign-in, device, related incident, email, inbox rule, OAuth grant |
+| `Enrichment` | `EnrichmentService` and 10 sources: protected account, threat intel, user, sign-in, device, file, related incident, email, inbox rule, OAuth grant |
 | `Decisions` | `DecisionEngine`, `PlannedStep`, `ResponsePlan`, fan-out caps |
 | `Guards` | `ProtectedIdentityGuard`, `ProtectedDeviceGuard`, `AllowlistGuard` |
 | `Actions` | `ResponseActionBase` (section 12) and the 19 actions |

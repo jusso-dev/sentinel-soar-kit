@@ -205,6 +205,45 @@ public sealed class DeviceEnrichmentSource(IDefenderClient defender, Microsoft.E
 }
 
 /// <summary>
+/// How far each file on the incident has spread (Advanced Hunting, needs Defender for Endpoint Plan 2). Whoever is asked to
+/// isolate one laptop should know when the same file is on ten.
+/// </summary>
+public sealed class FileEnrichmentSource(IHuntingClient hunting) : IEnrichmentSource
+{
+    private static readonly TimeSpan Window = TimeSpan.FromDays(30);
+    private const int MaxFiles = 20;
+
+    public string Name => "files";
+    public int Order => 35;
+
+    public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
+        config.EnrichmentCommentOn() && CanRun(incident, config);
+
+    public bool CanRun(IncidentContext incident, SoarOptions config) =>
+        config.Licences.DefenderForEndpointPlan >= 2 && Hashes(incident).Any();
+
+    public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
+    {
+        var all = Hashes(incident).ToList();
+        var hashes = all.Take(MaxFiles).ToList();
+        var rows = await hunting.QueryAsync(HuntingQueries.FilePrevalence(hashes, Window), Window, ct).ConfigureAwait(false);
+        var seen = rows.Where(r => r.Str("Hash") is not null).ToLookup(r => r.Str("Hash")!, StringComparer.OrdinalIgnoreCase);
+        var files = hashes.Select(h => seen[h].FirstOrDefault() is { } r
+            ? new FileEnrichment(h, r.Int("Devices"), r.Strings("DeviceNames"), r.Date("FirstSeen"))
+            : new FileEnrichment(h, 0, [], null)).ToList();
+        return incident.With(e => e with
+        {
+            Files = files,
+            Notes = all.Count > MaxFiles ? [.. e.Notes, $"Only the first {MaxFiles} of {all.Count} files were looked up on other devices."] : e.Notes,
+        });
+    }
+
+    private static IEnumerable<string> Hashes(IncidentContext incident) => incident.Indicators
+        .Where(i => i.Type is IndicatorType.FileSha256 or IndicatorType.FileSha1 or IndicatorType.FileMd5)
+        .Select(i => i.Value.ToLowerInvariant()).Distinct(StringComparer.Ordinal);
+}
+
+/// <summary>
 /// Marks indicators that match <c>ThreatIntelIndicators</c>, and checks phishing sender addresses and
 /// domains too. Runs for every playbook: the decisions depend on it.
 /// </summary>

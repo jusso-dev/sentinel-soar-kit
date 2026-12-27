@@ -30,6 +30,45 @@ public class EnrichmentServiceTests
         Assert.Contains("users", incident.Enrichment.Sources);
     }
 
+    private const string EicarHash = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f";
+
+    [Fact]
+    public async Task Whoever_decides_on_a_device_sees_how_far_the_file_has_spread()
+    {
+        _kit.Hunting.Respond = q => q.Contains("DeviceFileEvents", StringComparison.Ordinal)
+            ? [new JsonObject { ["Hash"] = EicarHash, ["Devices"] = 7, ["DeviceNames"] = new JsonArray("ws-1", "ws-2", "ws-3", "ws-4", "ws-5", "ws-6"), ["FirstSeen"] = "2026-11-16T22:10:00Z" }]
+            : [];
+
+        var incident = await Enrich("device-malware", PlaybookTypes.RespondDevice);
+
+        Assert.Contains("files", incident.Enrichment!.Sources);
+        var file = Assert.Single(incident.Enrichment.Files);
+        Assert.Equal((EicarHash, 7), (file.Hash, file.Devices));
+        const string line = "File 275a021bbfb6…: on 7 devices (ws-1, ws-2, ws-3, ws-4, ws-5, …), first seen 2026-11-16 22:10 UTC";
+        var step = new Soar.Core.Decisions.PlannedStep(ActionNames.IsolateDevice, TargetKind.Device, incident.Hosts[0].MachineId!, ActionMode.RequiresApproval, "r");
+        var card = Soar.Core.Cards.SoarCards.Approval(new("i", incident.IncidentArmId, incident.Title, incident.Severity, [step], [], TimeSpan.FromMinutes(30), "c") { Incident = incident });
+        Assert.Contains(line, System.Text.RegularExpressions.Regex.Unescape(card.ToJsonString()), StringComparison.Ordinal);
+        Assert.Contains(line, System.Net.WebUtility.HtmlDecode(Soar.Core.Reporting.IncidentCommentBuilder.Build(incident, new("p", [], []), SoarMode.Enforce, [], "c")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_file_without_events_is_reported_as_that()
+    {
+        var file = Assert.Single((await Enrich("device-malware", PlaybookTypes.RespondDevice)).Enrichment!.Files);
+        Assert.Equal((EicarHash, 0), (file.Hash, file.Devices));
+    }
+
+    [Theory]
+    [InlineData("device-malware", 1)]
+    [InlineData("identity-high", 2)]
+    public async Task Files_are_only_looked_up_with_plan_2_and_a_file_on_the_incident(string fixture, int plan)
+    {
+        _kit.Config.Licences.DefenderForEndpointPlan = plan;
+        var incident = await Enrich(fixture, PlaybookTypes.Notify);
+        Assert.DoesNotContain("files", incident.Enrichment!.Sources);
+        Assert.DoesNotContain(_kit.Hunting.Queries, q => q.Query.Contains("DeviceFileEvents", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task A_failing_source_adds_a_note_and_never_blocks()
     {

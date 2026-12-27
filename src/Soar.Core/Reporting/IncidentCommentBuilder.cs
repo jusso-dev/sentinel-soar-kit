@@ -234,6 +234,7 @@ public static class IncidentCommentBuilder
         lines.AddRange(e.Devices.Select(d =>
             $"Device {d.ComputerDnsName ?? d.MachineId}: {d.OsPlatform ?? "unknown OS"}, risk {d.RiskScore ?? "unknown"}, exposure {d.ExposureLevel ?? "unknown"}, "
             + $"health {d.HealthStatus ?? "unknown"}, group {d.DeviceGroup ?? "none"}" + (d.Tags.Count > 0 ? $", tags {Join(d.Tags)}" : "")));
+        lines.AddRange(e.Files.Select(Cards.SoarCards.DescribeFile));
         lines.AddRange(e.ThreatIntelMatches.Select(v => $"Threat intel match: {v}"));
         if (e.Email is { } email)
         {

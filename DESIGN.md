@@ -227,7 +227,7 @@ Before any decision, the responder builds an `IncidentContext`. Per decision D6,
 | IP, domain, URL, file hash matches | Sentinel `ThreatIntelIndicators` table (and `ThreatIntelObjects` for actor context), fed by the Microsoft Defender Threat Intelligence data connector and any other Microsoft TI connectors the client has ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/sentinel/work-with-threat-indicators?tabs=defender-portal)) | Raise confidence on known-bad |
 | Existing Defender custom indicators | Defender for Endpoint `indicators` API | Avoid duplicate blocks, spot already-blocked IOCs |
 | Defender verdicts | Alert and evidence verdicts on the incident; email `ThreatTypes`, `DetectionMethods` and delivery details in `EmailEvents`; attachment and URL detail in `EmailAttachmentInfo` and `EmailUrlInfo`; clicks in `UrlClickEvents` | Phishing decisions (section 7.1) |
-| File prevalence and first-seen | Advanced Hunting (`DeviceFileEvents`) | Device response decisions |
+| File prevalence and first-seen, over 30 days | Advanced Hunting (`DeviceFileEvents`, Defender for Endpoint Plan 2) | Device response decisions: shown on the card and the comment |
 | MDTI articles, host and reputation data | Defender portal threat intelligence, only where licensed (**to verify**: Graph `security/threatIntelligence` API licensing after MDTI was folded into Defender and Sentinel) | Optional extra context, never required |
 | Related incidents in last 7 days | Sentinel incidents API or KQL | Spot repeat offenders |
 

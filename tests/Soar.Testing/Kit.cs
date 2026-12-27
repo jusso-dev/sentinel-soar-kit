@@ -141,6 +141,7 @@ public sealed class Kit
             new UserEnrichmentSource(Profiles, Directory, Options),
             new SignInEnrichmentSource(Hunting, Options),
             new DeviceEnrichmentSource(Defender, Options),
+            new FileEnrichmentSource(Hunting),
             new RelatedIncidentSource(SentinelLogs, Options),
             new EmailEnrichmentSource(Hunting, ThreatIntel, Options),
             new InboxRuleEnrichmentSource(MailboxRules, Options),

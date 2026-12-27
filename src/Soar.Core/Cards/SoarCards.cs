@@ -357,6 +357,7 @@ public static class SoarCards
             + (s.Countries.Count > 0 ? $" from {string.Join(", ", s.Countries)}" : "")));
         lines.AddRange(e.Devices.Select(d =>
             $"{d.ComputerDnsName ?? d.MachineId}: {d.OsPlatform ?? "unknown OS"}, risk {d.RiskScore ?? "unknown"}, exposure {d.ExposureLevel ?? "unknown"}, group {d.DeviceGroup ?? "none"}"));
+        lines.AddRange(e.Files.Select(DescribeFile));
         if (e.Email is { } email)
         {
             lines.Add(string.Create(CultureInfo.InvariantCulture, $"{email.Copies.Count} copies in mailboxes, {email.Clicks.Count(c => c.Reached)} click(s) that reached the URL"));
@@ -370,6 +371,15 @@ public static class SoarCards
         {
             card.Heading("Enrichment", size: "Default").List(lines, 15, 300);
         }
+    }
+
+    /// <summary>One line on how far a file has spread.</summary>
+    internal static string DescribeFile(FileEnrichment f)
+    {
+        var hash = f.Hash.Length > 12 ? f.Hash[..12] + "…" : f.Hash;
+        return f.Devices == 0 ? $"File {hash}: no file events on any device in 30 days"
+            : string.Create(CultureInfo.InvariantCulture, $"File {hash}: on {f.Devices} device{(f.Devices == 1 ? "" : "s")} ({string.Join(", ", f.DeviceNames.Take(5))}{(f.Devices > Math.Min(5, f.DeviceNames.Count) ? ", …" : "")})")
+                + (f.FirstSeen is { } first ? string.Create(CultureInfo.InvariantCulture, $", first seen {first:yyyy-MM-dd HH:mm} UTC") : "");
     }
 
     private static string FormatMeanMinutes(double? minutes) =>

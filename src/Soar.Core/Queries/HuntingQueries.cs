@@ -32,6 +32,22 @@ public static class HuntingQueries
     }
 
     /// <summary>
+    /// How many devices each file has been on, and since when (DESIGN.md 5.4). One row per hash, by whichever kind of hash
+    /// the incident has. Counted exactly: "one device" and "two devices" are different incidents.
+    /// </summary>
+    public static string FilePrevalence(IReadOnlyCollection<string> hashes, TimeSpan window) =>
+        $"""
+        {Kql.Let("hashes", hashes.Select(h => h.ToLowerInvariant()).ToArray())}
+        DeviceFileEvents
+        | where Timestamp > ago({Kql.Minutes(window)})
+        | extend _sha256 = tolower(SHA256), _sha1 = tolower(SHA1), _md5 = tolower(MD5)
+        | where _sha256 in (hashes) or _sha1 in (hashes) or _md5 in (hashes)
+        | extend Hash = case(_sha256 in (hashes), _sha256, _sha1 in (hashes), _sha1, _md5)
+        | summarize FirstSeen = min(Timestamp), DeviceName = take_any(DeviceName) by Hash, DeviceId
+        | summarize Devices = count(), DeviceNames = make_set(DeviceName, 10), FirstSeen = min(FirstSeen) by Hash
+        """;
+
+    /// <summary>
     /// Copies of the reported messages and near copies (DESIGN.md 7.1 step 3): the same NetworkMessageId,
     /// or the same sender and subject, or a shared URL domain or attachment hash, within the window.
     /// Anything already removed (EmailPostDeliveryEvents) is excluded.
