@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Soar.Core.Guards;
 using Soar.Core.Model;
 using Soar.Core.Options;
@@ -121,6 +122,58 @@ public class ProtectedIdentityGuardTests
         Assert.Contains(DefaultProtectedRoles.GlobalAdministrator, options.RoleTemplateIds);
         Assert.Contains(DefaultProtectedRoles.PrivilegedRoleAdministrator, options.RoleTemplateIds);
     }
+
+    [Fact]
+    public async Task Built_in_protected_roles_stay_protected_even_when_configuration_overwrites_role_list()
+    {
+        // Binding a single RoleTemplateIds:0 setting replaces index 0 of the default list in IConfiguration;
+        // the guard must still enforce every built-in protected role in addition to custom IDs.
+        var customRole = "11111111-2222-3333-4444-555555555555";
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Soar:ProtectedIdentities:GroupId"] = Kit.ProtectedGroupId,
+                ["Soar:ProtectedIdentities:RoleTemplateIds:0"] = $"  {customRole}  ",
+            })
+            .Build();
+        var bound = new SoarOptions();
+        Microsoft.Extensions.Configuration.ConfigurationBinder.Bind(config.GetSection(SoarOptions.SectionName), bound);
+
+        var guard = new ProtectedIdentityGuard(_kit.Directory, new TestOptionsMonitor<SoarOptions>(bound),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ProtectedIdentityGuard>.Instance);
+
+        var adminResult = await guard.CheckAsync(Kit.GlobalAdminId, default);
+        Assert.Equal(GuardCodes.Protected, adminResult.Code);
+
+        _kit.Directory.AddRole(Kit.AliceId, customRole);
+        var customResult = await guard.CheckAsync(Kit.AliceId, default);
+        Assert.Equal(GuardCodes.Protected, customResult.Code);
+    }
+
+    [Fact]
+    public async Task Blank_directory_upn_fails_closed_when_upn_patterns_are_configured()
+    {
+        var id = "dddddddd-1111-2222-3333-444444444444";
+        _kit.Directory.AddUser(id, "   ");
+
+        var result = await _kit.IdentityGuard.CheckAsync(id, default);
+
+        Assert.False(result.Allowed);
+        Assert.Equal(GuardCodes.GuardError, result.Code);
+    }
+
+    [Fact]
+    public async Task Null_and_whitespace_patterns_or_roles_do_not_crash_guard()
+    {
+        _kit.Config.ProtectedIdentities.UpnPatterns = ["", "   ", null!, "  breakglass*@*  "];
+        _kit.Config.ProtectedIdentities.RoleTemplateIds = [null!, "   "];
+
+        Assert.True((await _kit.IdentityGuard.CheckAsync(Kit.AliceId, default)).Allowed);
+        Assert.Equal(GuardCodes.Protected, (await _kit.IdentityGuard.CheckAsync(Kit.GlobalAdminId, default)).Code);
+
+        _kit.Config.ProtectedIdentities.UpnPatterns = null!;
+        Assert.True((await _kit.IdentityGuard.CheckAsync(Kit.AliceId, default)).Allowed);
+    }
 }
 
 public class ProtectedDeviceGuardTests
@@ -182,6 +235,38 @@ public class ProtectedDeviceGuardTests
         _kit.Defender.ThrowOnMachineLookup = new HttpRequestException("MDE down");
         Assert.Equal(GuardCodes.GuardError, (await _kit.DeviceGuard.CheckAsync(Kit.Workstation, default)).Code);
     }
+
+    [Fact]
+    public async Task Blank_dns_name_fails_closed_when_named_devices_are_configured()
+    {
+        var noName = "2222222222222222222222222222222222222222";
+        _kit.Defender.AddMachine(noName, "   ");
+        _kit.Config.ProtectedDevices.Devices.Add("finance-pc");
+
+        var result = await _kit.DeviceGuard.CheckAsync(noName, default);
+
+        Assert.False(result.Allowed);
+        Assert.Equal(GuardCodes.GuardError, result.Code);
+    }
+
+    [Fact]
+    public async Task Trimmed_tags_and_groups_and_null_entries_are_handled_safely()
+    {
+        _kit.Config.ProtectedDevices.Devices = [null!, "   "];
+        _kit.Config.ProtectedDevices.Tags = [null!, "  soar-no-isolate  "];
+        _kit.Config.ProtectedDevices.DeviceGroups = [null!, "  Domain Controllers  "];
+
+        Assert.True((await _kit.DeviceGuard.CheckAsync(Kit.Workstation, default)).Allowed);
+        Assert.Equal(GuardCodes.Protected, (await _kit.DeviceGuard.CheckAsync(Kit.TaggedServer, default)).Code);
+        Assert.Equal(GuardCodes.Protected, (await _kit.DeviceGuard.CheckAsync(Kit.DomainController, default)).Code);
+    }
+
+    [Fact]
+    public async Task Cancellation_is_not_swallowed()
+    {
+        _kit.Defender.ThrowOnMachineLookup = new OperationCanceledException();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => _kit.DeviceGuard.CheckAsync(Kit.Workstation, default));
+    }
 }
 
 public class AllowlistGuardTests
@@ -218,6 +303,26 @@ public class AllowlistGuardTests
     [Fact]
     public void Invalid_value_is_refused() =>
         Assert.Equal(GuardCodes.InvalidTarget, _kit.AllowlistGuard.Check(IndicatorType.IpAddress, "bad.example").Code);
+
+    [Fact]
+    public void Leading_dot_domain_whitespace_hash_and_null_entries_are_handled()
+    {
+        _kit.Config.Allowlist.Domains = [null!, "  ", ".", " .example.org. "];
+        _kit.Config.Allowlist.IpRanges = [null!, "  ", "10.0.0.0/8"];
+        _kit.Config.Allowlist.FileHashes = [null!, "  e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  "];
+
+        Assert.Equal(GuardCodes.Allowlisted, _kit.AllowlistGuard.Check(IndicatorType.DomainName, "example.org").Code);
+        Assert.Equal(GuardCodes.Allowlisted, _kit.AllowlistGuard.Check(IndicatorType.DomainName, "sub.example.org").Code);
+        Assert.Equal(GuardCodes.Allowlisted, _kit.AllowlistGuard.Check(IndicatorType.FileSha256, "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855").Code);
+        Assert.Equal(GuardCodes.InvalidTarget, _kit.AllowlistGuard.Check((IndicatorType)999, "x").Code);
+
+        _kit.Config.Allowlist.Domains = null!;
+        _kit.Config.Allowlist.IpRanges = null!;
+        _kit.Config.Allowlist.FileHashes = null!;
+        Assert.True(_kit.AllowlistGuard.Check(IndicatorType.DomainName, "example.org").Allowed);
+        Assert.True(_kit.AllowlistGuard.Check(IndicatorType.IpAddress, "10.0.0.1").Allowed);
+        Assert.True(_kit.AllowlistGuard.Check(IndicatorType.FileSha256, "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855").Allowed);
+    }
 }
 
 public class PilotAndApprovalHardeningTests
@@ -250,6 +355,66 @@ public class PilotAndApprovalHardeningTests
 
         Assert.False(check.Valid);
         Assert.Equal(GuardCodes.SelfApproval, check.Code);
+    }
+
+    [Fact]
+    public async Task Pilot_trims_config_checks_device_tags_handles_errors_and_truncates_long_notes()
+    {
+        var pilotGroup = "99999999-1111-2222-3333-444444444444";
+        _kit.Config.Pilot.UserGroupId = $"  {pilotGroup}  ";
+        _kit.Config.Pilot.DeviceTag = "  pilot-ring  ";
+        _kit.Directory.AddToGroup(pilotGroup, Kit.AliceId);
+        _kit.Defender.AddMachine(Kit.Workstation, "ws-0042.corp.contoso.com", null, " pilot-ring ");
+
+        var pilot = new PilotScope(_kit.Directory, _kit.Defender, _kit.Options, Microsoft.Extensions.Logging.Abstractions.NullLogger<PilotScope>.Instance);
+        var steps = new List<Soar.Core.Decisions.PlannedStep>
+        {
+            new(ActionNames.RevokeSessions, TargetKind.User, Kit.AliceId, ActionMode.Auto, "in pilot"),
+            new(ActionNames.RunAvScan, TargetKind.Device, Kit.Workstation, ActionMode.Auto, "in pilot"),
+            new(ActionNames.RunAvScan, TargetKind.Device, "not-a-machine-id", ActionMode.Auto, "invalid machine"),
+            new(ActionNames.RevokeSessions, TargetKind.User, "not-a-user", ActionMode.Auto, "invalid user"),
+        };
+        for (var i = 0; i < 10; i++)
+        {
+            steps.Add(new(ActionNames.BlockIndicator, TargetKind.Indicator, $"198.51.100.{i + 1}", ActionMode.Auto, "outside"));
+        }
+
+        var capped = await pilot.ApplyAsync(new Soar.Core.Decisions.ResponsePlan(PlaybookTypes.RespondUser, steps, []), default);
+
+        Assert.Null(capped.Steps[0].ModeCap);
+        Assert.Null(capped.Steps[1].ModeCap);
+        Assert.Equal(SoarMode.DryRun, capped.Steps[2].ModeCap);
+        Assert.Equal(SoarMode.DryRun, capped.Steps[3].ModeCap);
+        Assert.Contains(capped.Notes, n => n.Contains("and 2 more", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Pilot_directory_error_fails_closed_to_dry_run_and_cancellation_propagates()
+    {
+        _kit.Config.Pilot.UserGroupId = Kit.ApproverGroupId;
+        var pilot = new PilotScope(_kit.Directory, _kit.Defender, _kit.Options, Microsoft.Extensions.Logging.Abstractions.NullLogger<PilotScope>.Instance);
+        var plan = new Soar.Core.Decisions.ResponsePlan(PlaybookTypes.RespondUser,
+            [new(ActionNames.RevokeSessions, TargetKind.User, Kit.AliceId, ActionMode.Auto, "r")], []);
+
+        _kit.Directory.ThrowOnLookup = new HttpRequestException("Graph down");
+        var capped = await pilot.ApplyAsync(plan, default);
+        Assert.Equal(SoarMode.DryRun, Assert.Single(capped.Steps).ModeCap);
+
+        _kit.Directory.ThrowOnLookup = new OperationCanceledException();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => pilot.ApplyAsync(plan, default));
+    }
+
+    [Fact]
+    public async Task Approval_rejects_grant_self_approval_and_propagates_cancellation()
+    {
+        var grantStep = new Soar.Core.Decisions.PlannedStep(ActionNames.RevokeOAuthGrant, TargetKind.Grant, "grant1234567890", ActionMode.RequiresApproval, "r",
+            new Dictionary<string, string> { [Soar.Core.Actions.Apps.RevokeOAuthGrantAction.PrincipalIdParameter] = Kit.ApproverId });
+
+        var check = await _kit.Approvals.ValidateAsync(new(true, Kit.ApproverUpn), [grantStep], default);
+        Assert.Equal(GuardCodes.SelfApproval, check.Code);
+
+        _kit.Directory.ThrowOnLookup = new OperationCanceledException();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => _kit.Approvals.ValidateAsync(new(true, Kit.ApproverUpn), [grantStep], default));
     }
 
     private sealed class AliasDirectory : Soar.Core.Abstractions.IUserDirectory

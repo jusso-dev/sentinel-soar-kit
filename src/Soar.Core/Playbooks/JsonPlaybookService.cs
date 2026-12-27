@@ -84,5 +84,6 @@ public sealed class JsonPlaybookService(
         }
     }
 
-    private static string Short(string commit) => commit.Length > 7 ? commit[..7] : commit;
+    private static string Short(string? commit) =>
+        string.IsNullOrWhiteSpace(commit) ? "unknown" : commit.Length > 7 ? commit[..7] : commit;
 }

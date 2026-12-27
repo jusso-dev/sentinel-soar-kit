@@ -35,10 +35,27 @@ public class EntityValidatorTests
 
     [Theory]
     [InlineData("203.0.113.50", true)]
+    [InlineData("0.0.0.0", true)]
+    [InlineData("255.255.255.255", true)]
     [InlineData("2001:db8::1", true)]
+    [InlineData("::1", true)]
+    [InlineData("::ffff:10.0.0.1", true)]
     [InlineData("999.1.1.1", false)]
     [InlineData("1.2.3", false)]
+    [InlineData("1.2.3.4.", false)]
     [InlineData("10", false)]
+    [InlineData("010.0.0.1", false)]
+    [InlineData("0177.0.0.1", false)]
+    [InlineData("10.00.0.1", false)]
+    [InlineData("0x0a.0.0.1", false)]
+    [InlineData("0x7f.0.0.1", false)]
+    [InlineData(" 10.0.0.1", false)]
+    [InlineData("10.0.0.1 ", false)]
+    [InlineData("fe80::1%eth0", false)]
+    [InlineData("fe80::1%1", false)]
+    [InlineData("fe80::1%0", false)]
+    [InlineData("::ffff:010.0.0.1", false)]
+    [InlineData("::ffff:0x0a.0.0.1", false)]
     [InlineData("", false)]
     public void IsIpAddress(string value, bool expected) => Assert.Equal(expected, EntityValidator.IsIpAddress(value));
 
@@ -76,6 +93,8 @@ public class EntityValidatorTests
         Assert.True(EntityValidator.IsUserTarget("aaaaaaaa-1111-2222-3333-444444444444"));
         Assert.True(EntityValidator.IsUserTarget("alice@contoso.com"));
         Assert.False(EntityValidator.IsUserTarget("alice"));
+        Assert.False(EntityValidator.IsUpn(new string('a', 250) + "@contoso.com"));
+        Assert.False(EntityValidator.IsValidIndicator((IndicatorType)999, "anything"));
     }
 }
 
@@ -83,8 +102,11 @@ public class IpRangeTests
 {
     [Theory]
     [InlineData("10.0.0.0/8", "10.200.1.1", true)]
+    [InlineData("10.0.0.1/24", "10.0.0.99", true)]
     [InlineData("10.0.0.0/8", "::ffff:10.200.1.1", true)]
     [InlineData("::ffff:10.0.0.0/104", "10.200.1.1", true)]
+    [InlineData("::ffff:10.0.0.1/120", "10.0.0.99", true)]
+    [InlineData("::ffff:0.0.0.0/96", "203.0.113.5", true)]
     [InlineData("10.0.0.0/8", "11.0.0.1", false)]
     [InlineData("192.0.2.10", "192.0.2.10", true)]
     [InlineData("192.0.2.10", "::ffff:192.0.2.10", true)]
@@ -101,7 +123,21 @@ public class IpRangeTests
     [InlineData("")]
     [InlineData("not-an-ip")]
     [InlineData("10.0.0.0/99")]
+    [InlineData("10.0.0.0/+8")]
+    [InlineData("10.0.0.0/ 8")]
+    [InlineData("010.0.0.0/8")]
+    [InlineData("0x0a.0.0.0/8")]
+    [InlineData("010.0.0.1")]
+    [InlineData("fe80::1%eth0")]
+    [InlineData("fe80::%eth0/64")]
     [InlineData("12345")]
     [InlineData("10/8")]
     public void TryParse_rejects_garbage(string value) => Assert.False(IpRange.TryParse(value, out _));
+
+    [Fact]
+    public void Contains_throws_on_null()
+    {
+        Assert.True(IpRange.TryParse("10.0.0.0/8", out var r));
+        Assert.Throws<ArgumentNullException>(() => r!.Contains(null!));
+    }
 }

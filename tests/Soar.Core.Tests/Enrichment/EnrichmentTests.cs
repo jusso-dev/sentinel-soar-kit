@@ -283,12 +283,40 @@ public class EmailEnrichmentTests
     [Theory]
     [InlineData("pass", "pass", "pass", "pass", true)]
     [InlineData("pass", "none", "pass", null, true)]
+    [InlineData("none", "none", "none", "pass", true)]
+    [InlineData("none", "none", "none", null, false)]
+    [InlineData("neutral", "none", "none", null, false)]
+    [InlineData("bestguesspass", "none", "none", null, false)]
+    [InlineData("pass", "pass", "pass", "none", false)]
+    [InlineData("pass", "pass", "pass", "softpass", false)]
     [InlineData("pass", "pass", "fail", "pass", false)]
     [InlineData("softfail", "pass", "pass", "pass", false)]
     [InlineData("pass", "pass", "pass", "fail", false)]
     [InlineData(null, null, null, null, false)]
     public void Authentication_passed(string? spf, string? dkim, string? dmarc, string? comp, bool expected) =>
         Assert.Equal(expected, new EmailAuthResult(spf, dkim, dmarc, comp).Passed);
+
+    [Theory]
+    [InlineData("ClickAllowed", true)]
+    [InlineData("ClickedThrough", true)]
+    [InlineData("UrlScanInProgress", true)]
+    [InlineData("ClickBlocked", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void Url_click_reached(string? actionType, bool expected) =>
+        Assert.Equal(expected, new UrlClick("alice@contoso.com", "https://evil.example", actionType!, [], DateTimeOffset.UtcNow, null).Reached);
+
+    [Fact]
+    public async Task Email_enrichment_clamps_non_positive_max_copies()
+    {
+        _kit.Config.Phishing.MaxCopies = 0;
+        Script();
+
+        var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
+
+        Assert.True(incident.Enrichment!.Email!.CopiesTruncated);
+        Assert.Single(incident.Enrichment.Email.Copies);
+    }
 }
 
 public class InboxRuleAssessmentTests
@@ -331,19 +359,101 @@ public class InboxRuleAssessmentTests
     [Fact]
     public void Ordinary_filing_rule_is_fine() =>
         Assert.False(Assess(FakeMailboxRules.Rule("1", "Newsletters", moveTo: "f1", subjectContains: ["newsletter"]), "Newsletters").Suspicious);
+
+    [Fact]
+    public void Blank_forward_address_and_null_keywords_are_ignored_safely()
+    {
+        var rule = new InboxRule("1", "Weird", true, ["", "   "], [], ["external@evil.example"], false, false, false, null, [null!, ""], [], [], [], []);
+        var finding = Assess(rule);
+        Assert.True(finding.Suspicious);
+        Assert.Single(finding.Reasons);
+        Assert.Contains("forwards as attachment", finding.Reasons[0], StringComparison.Ordinal);
+
+        // Non-email raw address without '@' is still treated cautiously as external.
+        Assert.True(Assess(FakeMailboxRules.Rule("2", "X500", forwardTo: ["raw-target"])).Suspicious);
+    }
+
+    [Fact]
+    public async Task Inbox_rule_enrichment_resolves_and_caches_folder_names_and_notes_over_50_accounts()
+    {
+        var kit = new Kit();
+        kit.MailboxRules.Folders["f-rss"] = "RSS Feeds";
+        kit.MailboxRules.Rules[Kit.AliceId] =
+        [
+            FakeMailboxRules.Rule("r1", "Hide1", moveTo: "f-rss", subjectContains: ["invoice"]),
+            FakeMailboxRules.Rule("r2", "Hide2", moveTo: "f-rss", subjectContains: ["payroll"]),
+        ];
+        var accounts = new List<AccountEntity> { new(Kit.AliceUpn, Kit.AliceId) };
+        for (var i = 1; i <= 62; i++)
+        {
+            accounts.Add(new($"u{i}@contoso.com", null));
+        }
+
+        var incident = Fixtures.Incident("identity-high") with { Accounts = accounts };
+        var enriched = await kit.Enrichment.EnrichAsync(incident, PlaybookTypes.RespondInboxRule, default);
+
+        Assert.Equal(2, enriched.Enrichment!.InboxRules.Count);
+        Assert.All(enriched.Enrichment.InboxRules, r => Assert.True(r.Suspicious));
+        Assert.Contains(enriched.Enrichment.Notes, n => n.Contains("Only the first 50 of 63 accounts", StringComparison.Ordinal) && n.Contains("and 3 more", StringComparison.Ordinal));
+    }
 }
 
 public class OAuthScopeTests
 {
     [Theory]
     [InlineData("Mail.Read", true)]
-    [InlineData("Mail.ReadWrite", true)]
+    [InlineData(" Mail.ReadWrite ", true)]
     [InlineData("Files.ReadWrite.All", true)]
     [InlineData("offline_access", true)]
     [InlineData("full_access_as_user", true)]
     [InlineData("User.Read", false)]
     [InlineData("openid", false)]
     [InlineData("profile", false)]
+    [InlineData("", false)]
+    [InlineData("   ", false)]
+    [InlineData(null, false)]
     [InlineData("MailboxSettings.ReadWrite", true)]
-    public void High_risk_scopes(string scope, bool expected) => Assert.Equal(expected, OAuthGrantEnrichmentSource.IsHighRisk(scope));
+    public void High_risk_scopes(string? scope, bool expected) => Assert.Equal(expected, OAuthGrantEnrichmentSource.IsHighRisk(scope));
+
+    [Fact]
+    public async Task OAuth_enrichment_covers_app_cap_missing_sp_unverified_publisher_and_tenant_wide_consent()
+    {
+        var kit = new Kit();
+        var spId = "sp-1";
+        var app1 = "11111111-1111-1111-1111-111111111111";
+        kit.OAuthGrants.ServicePrincipals[app1] = new ServicePrincipalInfo(spId, app1, "SketchyApp", null, VerifiedPublisher: false);
+        kit.OAuthGrants.Grants.Add(new OAuthGrant("grant-all-123456", spId, "AllPrincipals", null, "res-1", "Mail.Read User.Read"));
+        kit.OAuthGrants.Grants.Add(new OAuthGrant("grant-other-1234", spId, "Principal", Kit.BobId, "res-1", "Mail.Read"));
+
+        var apps = Enumerable.Range(1, 6).Select(i => new ApplicationEntity($"{i}{i}{i}{i}{i}{i}{i}{i}-1111-1111-1111-111111111111", $"App{i}")).ToList();
+        var incident = Fixtures.Incident("identity-high") with { Applications = apps };
+
+        var enriched = await kit.Enrichment.EnrichAsync(incident, PlaybookTypes.RespondOAuthConsent, default);
+
+        Assert.Single(enriched.Enrichment!.OAuthGrants);
+        Assert.Contains(enriched.Enrichment.Notes, n => n.Contains("Only the first 5 of 6 apps", StringComparison.Ordinal));
+        Assert.Contains(enriched.Enrichment.Notes, n => n.Contains("no service principal", StringComparison.Ordinal));
+        Assert.Contains(enriched.Enrichment.Notes, n => n.Contains("tenant-wide admin consent", StringComparison.Ordinal));
+        Assert.Contains(enriched.Enrichment.Notes, n => n.Contains("no verified publisher", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Enrichment_sources_clamp_max_entities_and_handle_missing_users_and_blank_senders()
+    {
+        var kit = new Kit();
+        kit.Config.Enrichment.MaxEntities = 0;
+        var incident = Fixtures.Incident("identity-high") with
+        {
+            Accounts = [new("ghost@contoso.com", null), new(Kit.AliceUpn, Kit.AliceId)],
+            Hosts = [new(Kit.Workstation, "ws-0042.corp.contoso.com"), new(Kit.DomainController, "dc01.corp.contoso.com")],
+            Indicators = [],
+            MailMessages = [new("73ca4154-58d8-43d0-a890-08dc18c52e6d", "alice@contoso.com", "   ", "Subj", [], "Delivered")],
+        };
+
+        var enriched = await kit.Enrichment.EnrichAsync(incident, PlaybookTypes.Notify, default);
+
+        Assert.Contains(enriched.Enrichment!.Notes, n => n.Contains("not found in Entra ID", StringComparison.Ordinal));
+        Assert.Contains(enriched.Enrichment.ProtectedAccounts, a => a.Contains("not checked: over 1 accounts", StringComparison.Ordinal));
+        Assert.Single(enriched.Enrichment.Devices);
+    }
 }

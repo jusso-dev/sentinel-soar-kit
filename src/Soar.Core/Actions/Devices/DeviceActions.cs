@@ -43,10 +43,15 @@ public abstract class DeviceActionBase(ActionServices services, ProtectedDeviceG
 
     protected static string Comment(ActionRequest request) =>
         $"SOAR {request.Playbook}: {request.Reason} (incident {IncidentName(request.IncidentArmId)}, correlation {request.CorrelationId})"
-        + (request.ApprovedBy is null ? "" : $", approved by {request.ApprovedBy}");
+        + (string.IsNullOrWhiteSpace(request.ApprovedBy) ? "" : $", approved by {request.ApprovedBy}");
 
-    private static string IncidentName(string armId)
+    private static string IncidentName(string? armId)
     {
+        if (string.IsNullOrEmpty(armId))
+        {
+            return "";
+        }
+
         var trimmed = armId.TrimEnd('/');
         return trimmed[(trimmed.LastIndexOf('/') + 1)..];
     }
@@ -77,6 +82,11 @@ public sealed class IsolateDeviceAction(ActionServices services, ProtectedDevice
 
     protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
     {
+        if (!EntityValidator.IsMachineId(record.TargetId))
+        {
+            return ActionResult.Skipped("Recorded target is not a valid Defender machine ID.", GuardCodes.InvalidTarget);
+        }
+
         var action = await Defender.UnisolateAsync(record.TargetId, $"SOAR release (correlation {record.CorrelationId})", ct).ConfigureAwait(false);
         return ActionResult.Succeeded($"Release from isolation submitted (status {action.Status}).", action.Id);
     }
@@ -126,6 +136,11 @@ public sealed class RestrictAppExecutionAction(ActionServices services, Protecte
 
     protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
     {
+        if (!EntityValidator.IsMachineId(record.TargetId))
+        {
+            return ActionResult.Skipped("Recorded target is not a valid Defender machine ID.", GuardCodes.InvalidTarget);
+        }
+
         var action = await Defender.UnrestrictCodeExecutionAsync(record.TargetId, $"SOAR lift app restriction (correlation {record.CorrelationId})", ct).ConfigureAwait(false);
         return ActionResult.Succeeded($"Removal of the app restriction submitted (status {action.Status}).", action.Id);
     }

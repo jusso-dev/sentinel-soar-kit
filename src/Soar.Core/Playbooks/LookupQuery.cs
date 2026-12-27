@@ -142,7 +142,7 @@ public static partial class LookupQuery
             {
                 var quote = query[i + 1];
                 var j = i + 2;
-                while (j < query.Length)
+                while (j < query.Length && query[j] != '\r' && query[j] != '\n')
                 {
                     if (query[j] == quote)
                     {
@@ -158,7 +158,7 @@ public static partial class LookupQuery
                     j++;
                 }
 
-                if (j < query.Length)
+                if (j < query.Length && query[j] == quote)
                 {
                     sb.Append("\"\"");
                     i = j + 1;
@@ -172,7 +172,7 @@ public static partial class LookupQuery
                 var j = i + 1;
                 while (j < query.Length && query[j] != '\r' && query[j] != '\n')
                 {
-                    if (query[j] == '\\' && j + 1 < query.Length)
+                    if (query[j] == '\\' && j + 1 < query.Length && query[j + 1] != '\r' && query[j + 1] != '\n')
                     {
                         j += 2;
                         continue;
@@ -237,12 +237,16 @@ public static partial class LookupQuery
         return statements;
     }
 
-    public static IReadOnlyList<string> VariablesIn(string query) =>
-        [.. Variables.Select(v => v.Name).Where(n => Regex.IsMatch(query, $@"\b{n}\b", RegexOptions.CultureInvariant))];
+    public static IReadOnlyList<string> VariablesIn(string query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        return [.. Variables.Select(v => v.Name).Where(n => Regex.IsMatch(query, $@"\b{n}\b", RegexOptions.CultureInvariant))];
+    }
 
     /// <summary>The query to run: a let for each variable it mentions, the author's text, and a row cap.</summary>
     public static string Build(string query, IncidentContext incident)
     {
+        ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(incident);
         var used = VariablesIn(query);
         var lets = Variables.Where(v => used.Contains(v.Name))

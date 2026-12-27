@@ -23,7 +23,7 @@ public sealed class AllowlistGuard(IOptionsMonitor<SoarOptions> options)
             IndicatorType.DomainName => IsAllowedDomain(value, allow.Domains),
             IndicatorType.Url => IsAllowedHost(new Uri(value).Host, allow),
             IndicatorType.FileSha1 or IndicatorType.FileSha256 or IndicatorType.FileMd5 =>
-                allow.FileHashes.Contains(value, StringComparer.OrdinalIgnoreCase),
+                (allow.FileHashes ?? []).Any(h => !string.IsNullOrWhiteSpace(h) && string.Equals(h.Trim(), value, StringComparison.OrdinalIgnoreCase)),
             _ => false,
         };
 
@@ -37,18 +37,33 @@ public sealed class AllowlistGuard(IOptionsMonitor<SoarOptions> options)
             ? IsAllowedIp(ip, allow.IpRanges)
             : IsAllowedDomain(host, allow.Domains);
 
-    internal static bool IsAllowedDomain(string domain, IEnumerable<string> allowed)
+    internal static bool IsAllowedDomain(string domain, IEnumerable<string>? allowed)
     {
-        var d = domain.TrimEnd('.');
+        if (string.IsNullOrWhiteSpace(domain) || allowed is null)
+        {
+            return false;
+        }
+
+        var d = domain.Trim().Trim('.');
+        if (d.Length == 0)
+        {
+            return false;
+        }
+
         return allowed.Any(a =>
         {
-            var entry = a.Trim().TrimEnd('.');
+            if (string.IsNullOrWhiteSpace(a))
+            {
+                return false;
+            }
+
+            var entry = a.Trim().Trim('.');
             return entry.Length > 0
                 && (d.Equals(entry, StringComparison.OrdinalIgnoreCase)
                     || d.EndsWith("." + entry, StringComparison.OrdinalIgnoreCase));
         });
     }
 
-    private static bool IsAllowedIp(IPAddress ip, IEnumerable<string> ranges) =>
-        ranges.Any(r => IpRange.TryParse(r, out var range) && range!.Contains(ip));
+    private static bool IsAllowedIp(IPAddress ip, IEnumerable<string>? ranges) =>
+        ranges is not null && ranges.Any(r => IpRange.TryParse(r, out var range) && range!.Contains(ip));
 }

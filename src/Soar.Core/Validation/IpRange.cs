@@ -23,8 +23,11 @@ public sealed class IpRange
         if (slash >= 0)
         {
             var host = value[..slash];
-            if (!IPNetwork.TryParse(value, out var network)
-                || (network.BaseAddress.AddressFamily == AddressFamily.InterNetwork && host.Count(c => c == '.') != 3))
+            var prefixText = value[(slash + 1)..];
+            if (!EntityValidator.IsIpAddress(host)
+                || prefixText.Length == 0
+                || !prefixText.All(char.IsAsciiDigit)
+                || !IPNetwork.TryParse(value, out var network))
             {
                 return false;
             }
@@ -38,8 +41,7 @@ public sealed class IpRange
             return true;
         }
 
-        if (IPAddress.TryParse(value, out var ip)
-            && (ip.AddressFamily != AddressFamily.InterNetwork || value.Count(c => c == '.') == 3))
+        if (EntityValidator.IsIpAddress(value) && IPAddress.TryParse(value, out var ip))
         {
             if (ip.IsIPv4MappedToIPv6)
             {

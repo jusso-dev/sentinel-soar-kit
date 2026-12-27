@@ -72,4 +72,44 @@ public class CallerAuthorizerTests
         _kit.Config.Callers.AllowedAppIds.Clear();
         Assert.False(Authorizer.Check(ValidPrincipal()).Allowed);
     }
+
+    [Fact]
+    public void Whitespace_only_allowed_apps_refuses_everyone_and_padded_app_id_is_trimmed()
+    {
+        _kit.Config.Callers.AllowedAppIds = ["  ", null!];
+        Assert.False(Authorizer.Check(ValidPrincipal()).Allowed);
+
+        _kit.Config.Callers.AllowedAppIds = [$"  {Kit.LogicAppId}  "];
+        Assert.True(Authorizer.Check(ValidPrincipal()).Allowed);
+    }
+
+    [Fact]
+    public void Conflicting_tenant_or_app_claims_fail_closed_while_agreeing_duplicates_succeed()
+    {
+        var conflictingTenant = Principal(
+            ("tid", Kit.TenantId),
+            ("http://schemas.microsoft.com/identity/claims/tenantid", Guid.NewGuid().ToString()),
+            ("azp", Kit.LogicAppId),
+            ("roles", "Responder.Invoke"));
+        Assert.False(Authorizer.Check(conflictingTenant).Allowed);
+
+        var conflictingApp = Principal(
+            ("tid", Kit.TenantId),
+            ("azp", Kit.LogicAppId),
+            ("appid", Guid.NewGuid().ToString()),
+            ("roles", "Responder.Invoke"));
+        Assert.False(Authorizer.Check(conflictingApp).Allowed);
+
+        var agreeing = Principal(
+            ("tid", Kit.TenantId),
+            ("http://schemas.microsoft.com/identity/claims/tenantid", Kit.TenantId.ToUpperInvariant()),
+            ("azp", Kit.LogicAppId),
+            ("appid", Kit.LogicAppId.ToUpperInvariant()),
+            ("http://schemas.microsoft.com/ws/2008/06/identity/claims/role", "Responder.Invoke"));
+        Assert.True(Authorizer.Check(agreeing).Allowed);
+    }
+
+    [Fact]
+    public void Oversized_principal_header_is_refused() =>
+        Assert.False(Authorizer.Check(new string('A', 32_769)).Allowed);
 }

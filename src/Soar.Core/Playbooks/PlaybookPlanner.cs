@@ -10,6 +10,7 @@ using Soar.Core.Cards;
 using Soar.Core.Decisions;
 using Soar.Core.Model;
 using Soar.Core.Options;
+using Soar.Core.Validation;
 
 namespace Soar.Core.Playbooks;
 
@@ -203,7 +204,8 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
             return [];
         }
 
-        return [.. email.Clicks.Where(c => c.Reached).Select(c => c.UserPrincipalName).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)
+        return [.. email.Clicks.Where(c => c.Reached && EntityValidator.IsUpn(c.UserPrincipalName))
+            .Select(c => c.UserPrincipalName).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)
             .Select(upn => new Target(TargetKind.User, upn, upn, context with { Account = new AccountEntity(upn, null) }))];
     }
 
@@ -261,21 +263,25 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
         var incident = context.Incident;
         var email = incident.Enrichment?.Email;
         var reported = incident.MailMessages.Select(m => m.NetworkMessageId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var validCopies = (email?.Copies ?? [])
+            .Where(c => EntityValidator.IsNetworkMessageId(c.NetworkMessageId) && EntityValidator.IsEmailAddress(c.Recipient))
+            .ToList();
         var messages = incident.MailMessages
-            .Concat((email?.Copies ?? []).Select(c => new MailMessageEntity(c.NetworkMessageId, c.Recipient, c.Sender, c.Subject, c.Threats, null))).ToList();
+            .Concat(validCopies.Select(c => new MailMessageEntity(c.NetworkMessageId, c.Recipient, c.Sender, c.Subject, c.Threats, null))).ToList();
         var malicious = messages.Any(m => reported.Contains(m.NetworkMessageId) && m.Threats.Any(DecisionEngine.MaliciousThreats.Contains));
-        var loose = (email?.Copies ?? []).GroupBy(c => c.NetworkMessageId, StringComparer.OrdinalIgnoreCase)
+        var loose = validCopies.GroupBy(c => c.NetworkMessageId, StringComparer.OrdinalIgnoreCase)
             .Where(g => !reported.Contains(g.Key) && !g.Any(c => c.SharesVerdict)).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var mailboxes = messages.GroupBy(m => m.NetworkMessageId, StringComparer.OrdinalIgnoreCase)
             .Sum(g => g.Select(m => m.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Count());
-        var overCap = email is { CopiesTruncated: true } || mailboxes > context.Config.Phishing.MaxCopies;
+        var maxCopies = Math.Max(1, context.Config.Phishing.MaxCopies);
+        var overCap = email is { CopiesTruncated: true } || mailboxes > maxCopies;
         if (messages.Count > 0 && email is null)
         {
             notes.Add("The search for other copies didn't run, so only the reported emails are covered.");
         }
 
         var ask = !malicious ? "Defender hasn't judged it malicious"
-            : overCap ? string.Create(CultureInfo.InvariantCulture, $"more than {context.Config.Phishing.MaxCopies} mailboxes") : null;
+            : overCap ? string.Create(CultureInfo.InvariantCulture, $"more than {maxCopies} mailboxes") : null;
         return [.. messages.GroupBy(m => m.NetworkMessageId, StringComparer.OrdinalIgnoreCase).Select(g => new Target(
             TargetKind.Email, g.Key.ToLowerInvariant(), g.First().Subject, context with { Mail = g.First() },
             new Dictionary<string, string>
@@ -293,7 +299,10 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
         }
 
         return [.. context.Each(FactScope.User).SelectMany(c => context.Enrichment!.InboxRules
-            .Where(r => r.Suspicious && string.Equals(r.UserTarget, c.Account!.TargetId, StringComparison.OrdinalIgnoreCase))
+            .Where(r => r.Suspicious
+                && !string.IsNullOrWhiteSpace(r.RuleId)
+                && !string.IsNullOrWhiteSpace(r.UserTarget)
+                && string.Equals(r.UserTarget, c.Account!.TargetId, StringComparison.OrdinalIgnoreCase))
             .Select(r => new Target(TargetKind.User, r.UserTarget, $"{c.Upn ?? r.UserTarget}: \"{r.DisplayName}\", {r.Summary}", c,
                 new Dictionary<string, string> { [DeleteInboxRuleAction.RuleIdParameter] = r.RuleId })))];
     }
@@ -306,7 +315,9 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
             return [];
         }
 
-        return [.. context.Enrichment!.OAuthGrants.Where(g => g.PrincipalId is not null && g.HighRiskScopes.Count > 0).Select(g => new Target(
+        return [.. context.Enrichment!.OAuthGrants
+            .Where(g => !string.IsNullOrWhiteSpace(g.GrantId) && EntityValidator.IsGuid(g.PrincipalId) && g.HighRiskScopes.Count > 0)
+            .Select(g => new Target(
             TargetKind.Grant, g.GrantId, $"{g.PrincipalUpn ?? g.PrincipalId}: {g.AppName ?? g.AppId} ({string.Join(' ', g.HighRiskScopes)})",
             context with { Account = new AccountEntity(g.PrincipalUpn, g.PrincipalId) },
             new Dictionary<string, string>

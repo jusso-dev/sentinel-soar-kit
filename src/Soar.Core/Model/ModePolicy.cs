@@ -34,5 +34,5 @@ public static class ModePolicy
 
     /// <summary>Whether an action with this mode needs a named approver before it can run under <paramref name="mode"/>.</summary>
     public static bool RequiresApprover(SoarMode mode, ActionMode actionMode) =>
-        actionMode != ActionMode.Notify && (mode == SoarMode.ApprovalOnly || actionMode == ActionMode.RequiresApproval);
+        actionMode != ActionMode.Notify && (mode == SoarMode.ApprovalOnly || actionMode != ActionMode.Auto);
 }

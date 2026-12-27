@@ -1,3 +1,4 @@
+using System.Globalization;
 using Soar.Core.Decisions;
 using Soar.Core.Model;
 using Soar.Core.Options;
@@ -54,15 +55,15 @@ public static class PlanRules
         // gains one user at a time would never reach them.
         foreach (var (kind, name, count, cap) in new[]
         {
-            (TargetKind.User, "users", whole.Accounts.Count, caps.MaxUsers),
-            (TargetKind.Device, "devices", whole.Hosts.Count, caps.MaxDevices),
-            (TargetKind.Indicator, "indicators", whole.Indicators.Count, caps.MaxIndicators),
+            (TargetKind.User, "users", whole.Accounts.Count, Math.Max(0, caps.MaxUsers)),
+            (TargetKind.Device, "devices", whole.Hosts.Count, Math.Max(0, caps.MaxDevices)),
+            (TargetKind.Indicator, "indicators", whole.Indicators.Count, Math.Max(0, caps.MaxIndicators)),
         })
         {
             if (count > cap && steps.Any(s => s.TargetKind == kind && s.Mode == ActionMode.Auto))
             {
                 steps = [.. steps.Select(s => s.TargetKind == kind && s.Mode == ActionMode.Auto ? s with { Mode = ActionMode.RequiresApproval } : s)];
-                notes.Add($"The incident has {count} {name} in all, over the cap of {cap}, so every action on one needs approval.");
+                notes.Add(string.Create(CultureInfo.InvariantCulture, $"The incident has {count} {name} in all, over the cap of {cap}, so every action on one needs approval."));
             }
         }
 

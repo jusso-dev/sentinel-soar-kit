@@ -35,8 +35,8 @@ public sealed class WeeklyReportService(
         }
 
         var report = await BuildAsync(ct).ConfigureAwait(false);
-        var to = config.Report.EmailTo.Where(EntityValidator.IsEmailAddress).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var email = to.Count == 0 ? null : new CardEmail(to, $"SOAR weekly report {report.To:yyyy-MM-dd}", SoarCards.ReportHtml(report));
+        var to = (config.Report.EmailTo ?? []).Where(EntityValidator.IsEmailAddress).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var email = to.Count == 0 ? null : new CardEmail(to, $"SOAR weekly report {report.To.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}", SoarCards.ReportHtml(report));
         await notifications.PostCardAsync(SoarCards.Report(report), priority: false, email, ct).ConfigureAwait(false);
         return report;
     }
@@ -51,6 +51,7 @@ public sealed class WeeklyReportService(
         double? mttc = incidents?["MeanMinutesToContain"] is JsonValue v
             && double.TryParse(v.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
             && double.IsFinite(d)
+            && d >= 0
                 ? d
                 : null;
         return new WeeklyReport(
@@ -82,7 +83,7 @@ public sealed class WeeklyReportService(
         row?[name] is JsonValue v
         && double.TryParse(v.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
         && double.IsFinite(d)
-        && d is >= int.MinValue and <= int.MaxValue
+        && d is >= 0 and <= int.MaxValue
             ? (int)d
             : 0;
 
@@ -93,7 +94,7 @@ public sealed class WeeklyReportService(
         {
             try
             {
-                node = JsonNode.Parse(text);
+                node = JsonNode.Parse(text, documentOptions: new System.Text.Json.JsonDocumentOptions { MaxDepth = 16 });
             }
             catch (System.Text.Json.JsonException)
             {

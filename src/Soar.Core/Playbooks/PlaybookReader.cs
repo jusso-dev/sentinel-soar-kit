@@ -34,6 +34,11 @@ public static partial class PlaybookReader
 
     public static PlaybookReadResult Read(string json)
     {
+        if (json is null)
+        {
+            return new(null, [new("", "This isn't valid JSON: the file is empty.")]);
+        }
+
         try
         {
             using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
@@ -272,7 +277,13 @@ public static partial class PlaybookReader
         {
             if (e.TryGetProperty("query", out var q) && q.ValueKind == JsonValueKind.Array)
             {
-                return string.Join('\n', Strings(e, "query", where));
+                var joined = string.Join('\n', Strings(e, "query", where));
+                if (string.IsNullOrWhiteSpace(joined))
+                {
+                    Error(where, "\"query\" is empty.");
+                }
+
+                return joined;
             }
 
             return Text(e, "query", where, required: true, max: LookupQuery.MaxLength);
@@ -633,7 +644,7 @@ public static partial class PlaybookReader
             }
             else if (i.ValueKind == JsonValueKind.String)
             {
-                sample = i.GetString();
+                sample = Text(e, "incident", where, required: true, max: 200);
             }
             else
             {
@@ -656,9 +667,14 @@ public static partial class PlaybookReader
                 }
             }
 
-            if (!e.TryGetProperty("expect", out var x) || !Object(x, $"{where}, expect", "\"expect\"", ["runs", "automatic", "approval"]))
+            if (!e.TryGetProperty("expect", out var x))
             {
                 Error(where, "\"expect\" is missing. Say what should happen.");
+                return null;
+            }
+
+            if (!Object(x, $"{where}, expect", "\"expect\"", ["runs", "automatic", "approval"]))
+            {
                 return null;
             }
 
@@ -705,7 +721,8 @@ public static partial class PlaybookReader
                 Tactics = Strings(e, "tactics", where),
                 Tags = Strings(e, "tags", where),
                 Accounts = Valid("accounts", EntityValidator.IsUpn, "a sign-in name like alice@contoso.com"),
-                Devices = Valid("devices", v => EntityValidator.IsDomain(v) || (v is { Length: > 0 and <= 15 } && v.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')), "a device name"),
+                Devices = Valid("devices", v => EntityValidator.IsDomain(v)
+                    || (v is { Length: > 0 and <= 15 } && char.IsAsciiLetterOrDigit(v[0]) && char.IsAsciiLetterOrDigit(v[^1]) && v.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')), "a device name"),
                 Ips = Valid("ips", EntityValidator.IsIpAddress, "an IP address"),
                 Domains = Valid("domains", EntityValidator.IsDomain, "a domain"),
                 Urls = Valid("urls", EntityValidator.IsUrl, "a URL"),
@@ -885,7 +902,8 @@ public static partial class PlaybookReader
                 JsonValueKind.String => v.GetString(),
                 JsonValueKind.True => "true",
                 JsonValueKind.False => "false",
-                JsonValueKind.Number => v.TryGetDouble(out var d) && double.IsFinite(d) ? d.ToString(CultureInfo.InvariantCulture) : null,
+                JsonValueKind.Number => v.TryGetDecimal(out var dec) ? dec.ToString(CultureInfo.InvariantCulture)
+                    : v.TryGetDouble(out var d) && double.IsFinite(d) ? d.ToString(CultureInfo.InvariantCulture) : null,
                 _ => null,
             };
 

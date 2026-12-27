@@ -110,7 +110,7 @@ public sealed class UserEnrichmentSource(IUserProfileClient profiles, IUserDirec
         var config = options.CurrentValue;
         var users = new List<UserEnrichment>();
         var notes = new List<string>();
-        foreach (var account in incident.Accounts.Take(config.Enrichment.MaxEntities))
+        foreach (var account in incident.Accounts.Take(Math.Max(1, config.Enrichment.MaxEntities)))
         {
             var profile = await profiles.GetProfileAsync(account.TargetId, ct).ConfigureAwait(false);
             if (profile is null)
@@ -184,7 +184,7 @@ public sealed class DeviceEnrichmentSource(IDefenderClient defender, Microsoft.E
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
         var devices = new List<DeviceEnrichment>();
-        foreach (var host in incident.Hosts.Where(h => h.MachineId is not null).Take(options.CurrentValue.Enrichment.MaxEntities))
+        foreach (var host in incident.Hosts.Where(h => h.MachineId is not null).Take(Math.Max(1, options.CurrentValue.Enrichment.MaxEntities)))
         {
             var m = await defender.GetMachineAsync(host.MachineId!, ct).ConfigureAwait(false);
             if (m is not null)
@@ -212,9 +212,24 @@ public sealed class ThreatIntelEnrichmentSource(IThreatIntelLookup threatIntel) 
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
         var senders = incident.MailMessages.Select(m => m.Sender?.Trim()).Where(s => !string.IsNullOrEmpty(s))
-            .SelectMany(s => s!.LastIndexOf('@') is > 0 and var at && at + 1 < s.Length ? new[] { s, s[(at + 1)..] } : [s])
+            .SelectMany(s =>
+            {
+                var at = s!.LastIndexOf('@');
+                if (at > 0 && at + 1 < s.Length)
+                {
+                    var domain = s[(at + 1)..].TrimEnd('.');
+                    return domain.Length > 0 ? new[] { s, domain } : [s];
+                }
+
+                return [s];
+            })
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var values = incident.Indicators.Select(i => i.Value).Concat(senders).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (values.Count == 0)
+        {
+            return incident;
+        }
+
         var matches = await threatIntel.FindMatchesAsync(values, ct).ConfigureAwait(false);
 
         return incident.With(e => e with { ThreatIntelMatches = [.. senders.Where(matches.Contains)] }) with

@@ -17,16 +17,21 @@ public sealed class UndoPlanner(IActionHistory history, IActionCatalog actions, 
     private async Task<IEnumerable<ActionRecord>> RecordsAsync(IncidentContext incident, CancellationToken ct)
     {
         var records = (await history.ListAsync(incident.IncidentArmId, ct).ConfigureAwait(false)).ToList();
-        var handled = await ledger.FindAsync([.. incident.Alerts.Select(a => a.Id)], ct).ConfigureAwait(false);
-        foreach (var other in handled.Where(h => !string.Equals(h.IncidentArmId, incident.IncidentArmId, StringComparison.OrdinalIgnoreCase))
-            .GroupBy(h => h.IncidentArmId, StringComparer.OrdinalIgnoreCase))
+        var alertIds = incident.Alerts.Select(a => a.Id).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (alertIds.Count > 0)
         {
-            // Only the runs these alerts were in. If someone moved one alert here, the rest of the old incident stays as it is.
-            var runs = other.Select(h => h.CorrelationId).ToHashSet(StringComparer.Ordinal);
-            records.AddRange((await history.ListAsync(other.Key, ct).ConfigureAwait(false)).Where(r => runs.Contains(r.CorrelationId)));
+            var handled = await ledger.FindAsync(alertIds, ct).ConfigureAwait(false);
+            foreach (var other in handled.Where(h => !string.Equals(h.IncidentArmId, incident.IncidentArmId, StringComparison.OrdinalIgnoreCase))
+                .GroupBy(h => h.IncidentArmId, StringComparer.OrdinalIgnoreCase))
+            {
+                // Only the runs these alerts were in. If someone moved one alert here, the rest of the old incident stays as it is.
+                var runs = other.Select(h => h.CorrelationId).ToHashSet(StringComparer.Ordinal);
+                records.AddRange((await history.ListAsync(other.Key, ct).ConfigureAwait(false)).Where(r => runs.Contains(r.CorrelationId)));
+            }
         }
 
-        return records.OrderBy(r => r.At).Reverse();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        return records.OrderBy(r => r.At).Reverse().Where(r => seen.Add(InMemoryActionHistory.KeyOf(r)));
     }
 
     public async Task<ResponsePlan> PlanAsync(IncidentContext incident, CancellationToken ct)

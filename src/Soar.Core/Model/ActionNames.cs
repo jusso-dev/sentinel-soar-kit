@@ -79,8 +79,8 @@ public static class PlaybookTypes
     public static bool IsKnown(string? playbookType) => playbookType is not null && All.Contains(playbookType);
 
     /// <summary>Names a JSON playbook can't use as its ID.</summary>
-    public static bool IsReserved(string id) =>
-        IsKnown(id) || id.StartsWith("respond-", StringComparison.Ordinal) || id is "rollback" or "catalog";
+    public static bool IsReserved(string? id) =>
+        id is not null && (IsKnown(id) || id.StartsWith("respond-", StringComparison.Ordinal) || id is "rollback" or "catalog");
 }
 
 /// <summary>Quick-win keys (DESIGN.md 7), as used in <c>quickWins</c> in soar.config.json.</summary>
@@ -155,6 +155,6 @@ public static class KitAuditRules
     public static bool Raised(IncidentAlert alert)
     {
         ArgumentNullException.ThrowIfNull(alert);
-        return Names.Any(n => alert.Kind.EndsWith(": " + n, StringComparison.OrdinalIgnoreCase));
+        return !string.IsNullOrEmpty(alert.Kind) && Names.Any(n => alert.Kind.EndsWith(": " + n, StringComparison.OrdinalIgnoreCase));
     }
 }

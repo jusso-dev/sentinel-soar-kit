@@ -131,8 +131,8 @@ public sealed record EmailAuthResult(string? Spf, string? Dkim, string? Dmarc, s
     private static readonly string[] FailValues = ["fail", "softfail", "temperror", "permerror"];
 
     /// <summary>
-    /// True only when there's evidence and nothing failed: at least one result is known, none is a failure,
-    /// and composite authentication (when present) is pass. Unknown is not "passed".
+    /// True only when there's positive evidence and nothing failed: at least one result explicitly passed,
+    /// none is a failure, and composite authentication (when present) is pass. Unknown or all-none is not "passed".
     /// </summary>
     public bool Passed
     {
@@ -140,7 +140,7 @@ public sealed record EmailAuthResult(string? Spf, string? Dkim, string? Dmarc, s
         {
             string?[] values = [Spf, Dkim, Dmarc, CompAuth];
             var known = values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!.Trim()).ToList();
-            return known.Count > 0
+            return known.Any(v => v.Equals("pass", StringComparison.OrdinalIgnoreCase))
                 && !known.Any(v => FailValues.Contains(v, StringComparer.OrdinalIgnoreCase))
                 && (string.IsNullOrWhiteSpace(CompAuth) || CompAuth.Trim().Equals("pass", StringComparison.OrdinalIgnoreCase));
         }
@@ -156,9 +156,9 @@ public sealed record UrlClick(
     string? NetworkMessageId)
 {
     /// <summary>The user reached the URL (allowed, or clicked through a warning).</summary>
-    public bool Reached => ActionType.Equals("ClickAllowed", StringComparison.OrdinalIgnoreCase)
-        || ActionType.Equals("ClickedThrough", StringComparison.OrdinalIgnoreCase)
-        || ActionType.Equals("UrlScanInProgress", StringComparison.OrdinalIgnoreCase);
+    public bool Reached => string.Equals(ActionType, "ClickAllowed", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(ActionType, "ClickedThrough", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(ActionType, "UrlScanInProgress", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed record InboxRuleFinding(

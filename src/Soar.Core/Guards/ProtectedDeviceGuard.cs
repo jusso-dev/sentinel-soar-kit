@@ -24,7 +24,8 @@ public sealed class ProtectedDeviceGuard(
         }
 
         var config = options.CurrentValue.ProtectedDevices;
-        if (config.Devices.Any(d => string.Equals(d.Trim(), targetId, StringComparison.OrdinalIgnoreCase)))
+        var configuredDevices = (config.Devices ?? []).Where(d => !string.IsNullOrWhiteSpace(d)).ToList();
+        if (configuredDevices.Any(d => string.Equals(d.Trim(), targetId, StringComparison.OrdinalIgnoreCase)))
         {
             return GuardResult.Deny(GuardCodes.Protected, "Device is on the protected device list.");
         }
@@ -37,7 +38,7 @@ public sealed class ProtectedDeviceGuard(
                 return GuardResult.Deny(GuardCodes.NotFound, "Device not found in Defender for Endpoint.");
             }
 
-            var names = config.Devices.Select(NormalizeName).Where(d => d.Length > 0 && !EntityValidator.IsMachineId(d)).ToList();
+            var names = configuredDevices.Select(NormalizeName).Where(d => d.Length > 0 && !EntityValidator.IsMachineId(d)).ToList();
             if (names.Count > 0 && string.IsNullOrWhiteSpace(machine.ComputerDnsName))
             {
                 return GuardResult.Deny(GuardCodes.GuardError, "Defender has no name for this device, so it can't be checked against the protected device list.");
@@ -48,12 +49,14 @@ public sealed class ProtectedDeviceGuard(
                 return GuardResult.Deny(GuardCodes.Protected, "Device is on the protected device list.");
             }
 
-            if (machine.MachineTags.Intersect(config.Tags, StringComparer.OrdinalIgnoreCase).Any())
+            var protectedTags = (config.Tags ?? []).Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if ((machine.MachineTags ?? []).Any(t => !string.IsNullOrWhiteSpace(t) && protectedTags.Contains(t.Trim())))
             {
                 return GuardResult.Deny(GuardCodes.Protected, "Device has a protected tag.");
             }
 
-            if (machine.RbacGroupName is { } group && config.DeviceGroups.Contains(group, StringComparer.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(machine.RbacGroupName)
+                && (config.DeviceGroups ?? []).Any(g => !string.IsNullOrWhiteSpace(g) && string.Equals(g.Trim(), machine.RbacGroupName.Trim(), StringComparison.OrdinalIgnoreCase)))
             {
                 return GuardResult.Deny(GuardCodes.Protected, "Device is in a protected device group.");
             }

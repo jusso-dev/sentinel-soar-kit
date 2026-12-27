@@ -52,6 +52,11 @@ public sealed class DisableUserAction(ActionServices services, ProtectedIdentity
 
     protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
     {
+        if (!EntityValidator.IsUserTarget(record.TargetId))
+        {
+            return ActionResult.Skipped("Recorded target is not a valid user target.", GuardCodes.InvalidTarget);
+        }
+
         await identity.SetAccountEnabledAsync(record.TargetId, enabled: true, ct).ConfigureAwait(false);
         return ActionResult.Succeeded("Account re-enabled.");
     }
@@ -86,7 +91,20 @@ public sealed class ConfirmCompromisedAction(
 
     protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
     {
-        var userId = record.ExternalId ?? await ResolveObjectIdAsync(record.TargetId, ct).ConfigureAwait(false);
+        string? userId;
+        if (EntityValidator.IsGuid(record.ExternalId))
+        {
+            userId = record.ExternalId;
+        }
+        else if (!EntityValidator.IsUserTarget(record.TargetId))
+        {
+            return ActionResult.Skipped("Recorded target is not a valid user target.", GuardCodes.InvalidTarget);
+        }
+        else
+        {
+            userId = await ResolveObjectIdAsync(record.TargetId, ct).ConfigureAwait(false);
+        }
+
         if (userId is null)
         {
             return ActionResult.Skipped("User not found.", GuardCodes.NotFound);
@@ -122,6 +140,11 @@ public sealed class ForcePasswordChangeAction(ActionServices services, Protected
 
     protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
     {
+        if (!EntityValidator.IsUserTarget(record.TargetId))
+        {
+            return ActionResult.Skipped("Recorded target is not a valid user target.", GuardCodes.InvalidTarget);
+        }
+
         await identity.SetForceChangePasswordAsync(record.TargetId, force: false, ct).ConfigureAwait(false);
         return ActionResult.Succeeded("Password change requirement cleared.");
     }

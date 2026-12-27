@@ -44,7 +44,13 @@ public sealed class ProtectedIdentityGuard(
                 return GuardResult.Deny(GuardCodes.NotFound, "User not found in the directory.");
             }
 
-            if (MatchesPattern(user.UserPrincipalName, config.UpnPatterns))
+            var patterns = (config.UpnPatterns ?? []).Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList();
+            if (patterns.Count > 0 && string.IsNullOrWhiteSpace(user.UserPrincipalName))
+            {
+                return GuardResult.Deny(GuardCodes.GuardError, "Directory returned no UPN for this user, so protected UPN patterns can't be checked.");
+            }
+
+            if (MatchesPattern(user.UserPrincipalName, patterns))
             {
                 return GuardResult.Deny(GuardCodes.Protected, "UPN matches a protected pattern.");
             }
@@ -55,8 +61,20 @@ public sealed class ProtectedIdentityGuard(
             }
 
             var roles = await directory.GetDirectoryRoleTemplateIdsAsync(user.Id, ct).ConfigureAwait(false);
-            var protectedRoles = new HashSet<string>(config.RoleTemplateIds, StringComparer.OrdinalIgnoreCase);
-            if (roles.Any(protectedRoles.Contains))
+            // Configured IDs are added to the built-in protected roles, never replace them.
+            var protectedRoles = new HashSet<string>(DefaultProtectedRoles.All, StringComparer.OrdinalIgnoreCase);
+            if (config.RoleTemplateIds is not null)
+            {
+                foreach (var roleId in config.RoleTemplateIds)
+                {
+                    if (!string.IsNullOrWhiteSpace(roleId))
+                    {
+                        protectedRoles.Add(roleId.Trim());
+                    }
+                }
+            }
+
+            if (roles.Any(r => !string.IsNullOrWhiteSpace(r) && protectedRoles.Contains(r.Trim())))
             {
                 return GuardResult.Deny(GuardCodes.Protected, "User holds a protected directory role.");
             }
@@ -70,6 +88,8 @@ public sealed class ProtectedIdentityGuard(
         }
     }
 
-    internal static bool MatchesPattern(string upn, IEnumerable<string> patterns) =>
-        patterns.Any(p => Glob.IsMatch(upn, p));
+    internal static bool MatchesPattern(string? upn, IEnumerable<string>? patterns) =>
+        !string.IsNullOrWhiteSpace(upn)
+        && patterns is not null
+        && patterns.Any(p => !string.IsNullOrWhiteSpace(p) && Glob.IsMatch(upn, p.Trim()));
 }

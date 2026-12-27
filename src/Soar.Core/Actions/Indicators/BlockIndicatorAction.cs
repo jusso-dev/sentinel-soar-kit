@@ -53,7 +53,7 @@ public sealed class BlockIndicatorAction(ActionServices services, AllowlistGuard
             Value: request.TargetId,
             Title: $"{TitlePrefix}{type}",
             Description: $"{request.Reason}. Incident {request.IncidentArmId}. Correlation {request.CorrelationId}."
-                + (request.ApprovedBy is null ? "" : $" Approved by {request.ApprovedBy}."),
+                + (string.IsNullOrWhiteSpace(request.ApprovedBy) ? "" : $" Approved by {request.ApprovedBy}."),
             ExpiresAt: Time.GetUtcNow().AddDays(expiryDays),
             Remediate: isFile);
 
@@ -63,7 +63,7 @@ public sealed class BlockIndicatorAction(ActionServices services, AllowlistGuard
 
     protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
     {
-        if (string.IsNullOrEmpty(record.ExternalId))
+        if (string.IsNullOrWhiteSpace(record.ExternalId))
         {
             return ActionResult.Skipped("No indicator ID recorded, so there's nothing to delete.", GuardCodes.NotFound);
         }

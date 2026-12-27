@@ -29,7 +29,11 @@ public sealed class CallerAuthorizer(IOptionsMonitor<SoarOptions> options)
             return new(false, "Soar:TenantId is not configured.");
         }
 
-        if (config.Callers.AllowedAppIds.Count == 0)
+        var allowedApps = (config.Callers.AllowedAppIds ?? [])
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (allowedApps.Count == 0)
         {
             return new(false, "Soar:Callers:AllowedAppIds is empty.");
         }
@@ -67,19 +71,28 @@ public sealed class CallerAuthorizer(IOptionsMonitor<SoarOptions> options)
             return new(false, "Principal header is malformed.");
         }
 
-        string? Claim(params string[] types) =>
-            claims.FirstOrDefault(c => types.Contains(c.Type, StringComparer.OrdinalIgnoreCase)).Value;
-
-        var tenant = Claim("tid", TenantClaim);
-        if (!string.Equals(tenant, config.TenantId, StringComparison.OrdinalIgnoreCase))
+        // Fail closed if conflicting tenant or app ID claims appear in the principal.
+        var tenants = claims
+            .Where(c => c.Type.Equals("tid", StringComparison.OrdinalIgnoreCase)
+                || c.Type.Equals(TenantClaim, StringComparison.OrdinalIgnoreCase))
+            .Select(c => c.Value)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (tenants.Count != 1 || !string.Equals(tenants[0], config.TenantId, StringComparison.OrdinalIgnoreCase))
         {
             return new(false, "Caller is from another tenant.");
         }
 
-        var appId = Claim("azp", "appid");
-        if (appId is null || !config.Callers.AllowedAppIds.Contains(appId, StringComparer.OrdinalIgnoreCase))
+        var appIds = claims
+            .Where(c => c.Type.Equals("azp", StringComparison.OrdinalIgnoreCase)
+                || c.Type.Equals("appid", StringComparison.OrdinalIgnoreCase))
+            .Select(c => c.Value)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var appId = appIds.Count == 1 ? appIds[0] : null;
+        if (appId is null || !allowedApps.Contains(appId))
         {
-            return new(false, "Calling application is not allowed.", appId);
+            return new(false, "Calling application is not allowed.", appIds.FirstOrDefault());
         }
 
         var hasRole = claims.Any(c =>

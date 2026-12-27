@@ -67,7 +67,7 @@ public sealed class PilotScope(IUserDirectory directory, IDefenderClient defende
         {
             foreach (var person in people)
             {
-                if (!await InAsync(person, known, () => IsPilotUserAsync(person, pilot, ct)).ConfigureAwait(false))
+                if (!await InAsync("user:" + person, person, known, () => IsPilotUserAsync(person, pilot, ct)).ConfigureAwait(false))
                 {
                     return false;
                 }
@@ -76,12 +76,13 @@ public sealed class PilotScope(IUserDirectory directory, IDefenderClient defende
             return true;
         }
 
-        return step.TargetKind == TargetKind.Device && await InAsync(step.TargetId, known, () => IsPilotDeviceAsync(step.TargetId, pilot, ct)).ConfigureAwait(false);
+        return step.TargetKind == TargetKind.Device
+            && await InAsync("device:" + step.TargetId, step.TargetId, known, () => IsPilotDeviceAsync(step.TargetId, pilot, ct)).ConfigureAwait(false);
     }
 
-    private async Task<bool> InAsync(string target, Dictionary<string, bool> known, Func<Task<bool>> check)
+    private async Task<bool> InAsync(string cacheKey, string target, Dictionary<string, bool> known, Func<Task<bool>> check)
     {
-        if (known.TryGetValue(target, out var answer))
+        if (known.TryGetValue(cacheKey, out var answer))
         {
             return answer;
         }
@@ -96,16 +97,24 @@ public sealed class PilotScope(IUserDirectory directory, IDefenderClient defende
             answer = false;
         }
 
-        return known[target] = answer;
+        return known[cacheKey] = answer;
     }
 
-    private async Task<bool> IsPilotUserAsync(string person, PilotOptions pilot, CancellationToken ct) =>
-        EntityValidator.IsGuid(pilot.UserGroupId) && person.Length > 0
-        && await directory.GetUserAsync(person, ct).ConfigureAwait(false) is { } user
-        && await directory.IsMemberOfGroupAsync(user.Id, pilot.UserGroupId, ct).ConfigureAwait(false);
+    private async Task<bool> IsPilotUserAsync(string person, PilotOptions pilot, CancellationToken ct)
+    {
+        var groupId = pilot.UserGroupId?.Trim();
+        return EntityValidator.IsGuid(groupId)
+            && EntityValidator.IsUserTarget(person)
+            && await directory.GetUserAsync(person, ct).ConfigureAwait(false) is { } user
+            && await directory.IsMemberOfGroupAsync(user.Id, groupId!, ct).ConfigureAwait(false);
+    }
 
-    private async Task<bool> IsPilotDeviceAsync(string machineId, PilotOptions pilot, CancellationToken ct) =>
-        !string.IsNullOrWhiteSpace(pilot.DeviceTag)
-        && await defender.GetMachineAsync(machineId, ct).ConfigureAwait(false) is { } machine
-        && machine.MachineTags.Contains(pilot.DeviceTag, StringComparer.OrdinalIgnoreCase);
+    private async Task<bool> IsPilotDeviceAsync(string machineId, PilotOptions pilot, CancellationToken ct)
+    {
+        var tag = pilot.DeviceTag?.Trim();
+        return !string.IsNullOrEmpty(tag)
+            && EntityValidator.IsMachineId(machineId)
+            && await defender.GetMachineAsync(machineId, ct).ConfigureAwait(false) is { } machine
+            && (machine.MachineTags ?? []).Any(t => !string.IsNullOrWhiteSpace(t) && string.Equals(t.Trim(), tag, StringComparison.OrdinalIgnoreCase));
+    }
 }

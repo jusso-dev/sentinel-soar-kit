@@ -50,9 +50,14 @@ public sealed class CloseIncidentAction(ActionServices services, IIncidentWriter
     private static bool TryClassification(ActionRequest request, out IncidentClassification value)
     {
         var raw = request.GetParameter(ClassificationParameter);
-        return Enum.TryParse(raw, ignoreCase: false, out value)
-            && Enum.IsDefined(value)
-            && !int.TryParse(raw, out _);
+        if (!string.IsNullOrEmpty(raw) && char.IsAsciiLetter(raw[0])
+            && Enum.TryParse(raw, ignoreCase: false, out value) && Enum.IsDefined(value))
+        {
+            return true;
+        }
+
+        value = default;
+        return false;
     }
 }
 
@@ -111,9 +116,14 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
     private static bool TryKind(ActionRequest request, out NotifyKind value)
     {
         var raw = request.GetParameter(KindParameter);
-        return Enum.TryParse(raw, ignoreCase: false, out value)
-            && Enum.IsDefined(value)
-            && !int.TryParse(raw, out _);
+        if (!string.IsNullOrEmpty(raw) && char.IsAsciiLetter(raw[0])
+            && Enum.TryParse(raw, ignoreCase: false, out value) && Enum.IsDefined(value))
+        {
+            return true;
+        }
+
+        value = default;
+        return false;
     }
 
     public static string EncodeNotes(IEnumerable<string> notes) => JsonSerializer.Serialize(notes.Take(10).ToArray());
@@ -127,7 +137,7 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
 
         try
         {
-            return JsonNode.Parse(value) is JsonArray a
+            return JsonNode.Parse(value, documentOptions: new JsonDocumentOptions { MaxDepth = 16 }) is JsonArray a
                 ? [.. a.Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null).OfType<string>()]
                 : [];
         }

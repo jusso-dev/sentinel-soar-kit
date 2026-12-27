@@ -59,7 +59,20 @@ public sealed class AddIncidentTaskAction(ActionServices services, IIncidentWrit
     internal static Guid TaskId(string incidentArmId, string title) =>
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"{incidentArmId.ToUpperInvariant()}\n{title}")).AsSpan(0, 16));
 
-    private static string Limit(string value, int max) => value.Length <= max ? value : value[..max];
+    private static string Limit(string value, int max)
+    {
+        if (value.Length <= max)
+        {
+            return value;
+        }
+
+        if (max > 0 && char.IsHighSurrogate(value[max - 1]))
+        {
+            max--;
+        }
+
+        return value[..max];
+    }
 }
 
 /// <summary>Adds tags to the incident. Parameter <c>tags</c>, comma-separated. The <c>soar-</c> prefix is the kit's own.</summary>
@@ -137,7 +150,16 @@ public sealed class SetIncidentSeverityAction(ActionServices services, IIncident
         return ActionResult.Succeeded($"Severity set to {severity}.");
     }
 
-    private static bool TrySeverity(ActionRequest request, out IncidentSeverity severity) =>
-        Enum.TryParse(request.GetParameter(SeverityParameter), ignoreCase: true, out severity) && Enum.IsDefined(severity)
-        && !int.TryParse(request.GetParameter(SeverityParameter), out _);
+    private static bool TrySeverity(ActionRequest request, out IncidentSeverity severity)
+    {
+        var raw = request.GetParameter(SeverityParameter);
+        if (!string.IsNullOrEmpty(raw) && char.IsAsciiLetter(raw[0])
+            && Enum.TryParse(raw, ignoreCase: true, out severity) && Enum.IsDefined(severity))
+        {
+            return true;
+        }
+
+        severity = default;
+        return false;
+    }
 }

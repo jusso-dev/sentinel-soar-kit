@@ -1,3 +1,4 @@
+using System.Globalization;
 using Soar.Core.Model;
 
 namespace Soar.Core.Queries;
@@ -15,6 +16,8 @@ public static class HuntingQueries
         {
             throw new ArgumentException($"'{table}' is not a valid table name.", nameof(table));
         }
+
+        ArgumentNullException.ThrowIfNull(upns);
 
         return $"""
             {Kql.Let("upns", upns.Select(u => u.ToLowerInvariant()).ToArray())}
@@ -41,10 +44,10 @@ public static class HuntingQueries
         TimeSpan window,
         int maxRows) =>
         $"""
-        {Kql.Let("ids", networkMessageIds.Select(i => i.ToLowerInvariant()).ToArray())}
-        {Kql.Let("pairs", senderSubjects.Select(p => p.Sender.ToLowerInvariant() + "\n" + p.Subject).ToArray())}
-        {Kql.Let("domains", urlDomains.Select(d => d.ToLowerInvariant()).ToArray())}
-        {Kql.Let("hashes", fileHashes.Select(h => h.ToLowerInvariant()).ToArray())}
+        {Kql.Let("ids", (networkMessageIds ?? []).Select(i => i.ToLowerInvariant()).ToArray())}
+        {Kql.Let("pairs", (senderSubjects ?? []).Select(p => (p.Sender ?? "").ToLowerInvariant() + "\n" + (p.Subject ?? "")).ToArray())}
+        {Kql.Let("domains", (urlDomains ?? []).Select(d => d.ToLowerInvariant()).ToArray())}
+        {Kql.Let("hashes", (fileHashes ?? []).Select(h => h.ToLowerInvariant()).ToArray())}
         let since = ago({Kql.Minutes(window)});
         let byUrl = EmailUrlInfo | where Timestamp > since | where tolower(UrlDomain) in (domains) | project _msgId = tolower(NetworkMessageId) | distinct _msgId;
         let byFile = EmailAttachmentInfo | where Timestamp > since | where tolower(SHA256) in (hashes) | project _msgId = tolower(NetworkMessageId) | distinct _msgId;
@@ -64,7 +67,7 @@ public static class HuntingQueries
             LatestDeliveryLocation, Spf = tostring(auth.SPF), Dkim = tostring(auth.DKIM),
             Dmarc = tostring(auth.DMARC), CompAuth = tostring(auth.CompAuth),
             IsNearCopy = _msgId !in (ids), SameSenderAndSubject = pair in (pairs)
-        | take {Math.Max(1, maxRows)}
+        | take {Math.Max(1, maxRows).ToString(CultureInfo.InvariantCulture)}
         """;
 
     /// <summary>URL domains and attachment hashes of the reported messages, used to find near copies.</summary>

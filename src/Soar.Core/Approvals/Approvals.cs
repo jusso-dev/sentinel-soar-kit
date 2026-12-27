@@ -78,10 +78,11 @@ public sealed class ApprovalValidator(
                 return ApprovalCheck.Reject(GuardCodes.NotApprover, "Approver not found or disabled.");
             }
 
-            foreach (var person in steps.Select(Subject).OfType<string>())
+            foreach (var person in steps.Select(Subject).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!))
             {
                 if (string.Equals(person, approver.Id, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(person, approver.UserPrincipalName, StringComparison.OrdinalIgnoreCase)
+                    || (!string.IsNullOrWhiteSpace(approver.UserPrincipalName)
+                        && string.Equals(person, approver.UserPrincipalName, StringComparison.OrdinalIgnoreCase))
                     || string.Equals(person, decision.ResponderUpn, StringComparison.OrdinalIgnoreCase))
                 {
                     return ApprovalCheck.Reject(GuardCodes.SelfApproval, "An approver can't approve an action against their own account.");

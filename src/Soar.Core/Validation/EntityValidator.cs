@@ -38,11 +38,77 @@ public static partial class EntityValidator
     /// <summary>Defender for Endpoint machine IDs are 40 hex characters.</summary>
     public static bool IsMachineId(string? value) => value is { Length: 40 } && IsHex(value);
 
-    public static bool IsIpAddress(string? value) =>
-        value is { Length: > 0 and <= 45 }
-        && IPAddress.TryParse(value, out var ip)
-        && ip.AddressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6
-        && (ip.AddressFamily != AddressFamily.InterNetwork || value.Count(c => c == '.') == 3);
+    public static bool IsIpAddress(string? value)
+    {
+        if (value is not { Length: > 0 and <= 45 }
+            || value.Contains('%', StringComparison.Ordinal)
+            || value.Any(char.IsWhiteSpace))
+        {
+            return false;
+        }
+
+        if (!value.Contains(':', StringComparison.Ordinal))
+        {
+            return IsStrictIpv4(value.AsSpan());
+        }
+
+        // Mixed IPv4-in-IPv6 literals (e.g. ::ffff:10.0.0.1) must also have a strict decimal dotted-quad.
+        var lastColon = value.LastIndexOf(':');
+        if (value.Contains('.', StringComparison.Ordinal) && !IsStrictIpv4(value.AsSpan(lastColon + 1)))
+        {
+            return false;
+        }
+
+        return IPAddress.TryParse(value, out var ip)
+            && ip.AddressFamily == AddressFamily.InterNetworkV6
+            && ip.ScopeId == 0;
+    }
+
+    /// <summary>Strict decimal dotted-quad IPv4: rejects shorthand (10.1), octal (010.0.0.1) and hex (0x0a.0.0.1).</summary>
+    internal static bool IsStrictIpv4(ReadOnlySpan<char> value)
+    {
+        var octets = 0;
+        var pos = 0;
+        while (pos < value.Length)
+        {
+            var dot = value[pos..].IndexOf('.');
+            var part = dot < 0 ? value[pos..] : value.Slice(pos, dot);
+            if (part.Length is 0 or > 3 || (part.Length > 1 && part[0] == '0'))
+            {
+                return false;
+            }
+
+            var number = 0;
+            foreach (var c in part)
+            {
+                if (!char.IsAsciiDigit(c))
+                {
+                    return false;
+                }
+
+                number = (number * 10) + (c - '0');
+            }
+
+            if (number > 255)
+            {
+                return false;
+            }
+
+            octets++;
+            if (dot < 0)
+            {
+                break;
+            }
+
+            pos += dot + 1;
+            if (pos == value.Length)
+            {
+                return false;
+            }
+        }
+
+        return octets == 4;
+    }
 
     public static bool IsDomain(string? value) =>
         value is { Length: > 0 and <= 253 } && Domain().IsMatch(value);

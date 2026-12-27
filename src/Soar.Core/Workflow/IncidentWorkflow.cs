@@ -221,7 +221,7 @@ public static class IncidentWorkflow
     /// <summary>One orchestration per incident, playbook and set of alerts, so the same trigger sent twice starts one run.</summary>
     public static string InstanceIdFor(string incidentArmId, string playbook, IReadOnlyCollection<string> alertIds)
     {
-        var alerts = string.Join(',', alertIds.Select(a => a.ToUpperInvariant()).Order(StringComparer.Ordinal));
+        var alerts = string.Join(',', alertIds.Select(a => a.ToUpperInvariant()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
         var hash = State.IdempotencyKey.Compute(incidentArmId, playbook, alerts.Length == 0 ? "orchestration" : $"orchestration:{alerts}");
         return $"{playbook}-{hash[..32]}";
     }

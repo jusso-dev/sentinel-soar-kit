@@ -72,7 +72,10 @@ public sealed class AlertEntityScope(ISentinelLogsClient logs, ILogger<AlertEnti
             foreach (var row in rows)
             {
                 // The column is text in the workspace, but a client library that parses it gives an array.
-                if (row.Str("SystemAlertId") is { } id && row.TryGetPropertyValue("Entities", out var entities) && values.TryAdd(row.Str("Entities") ?? entities?.ToJsonString()))
+                if (row.Str("SystemAlertId") is { } id
+                    && alertIds.Contains(id)
+                    && row.TryGetPropertyValue("Entities", out var entities)
+                    && values.TryAdd(row.Str("Entities") ?? entities?.ToJsonString()))
                 {
                     read.Add(id);
                 }
@@ -83,7 +86,7 @@ public sealed class AlertEntityScope(ISentinelLogsClient logs, ILogger<AlertEnti
                 return values;
             }
 
-            logger.LogWarning("{Missing} of {Count} alerts aren't in SecurityAlert yet for {Incident}", alertIds.Count - read.Count, alertIds.Count, incident.IncidentArmId);
+            logger.LogWarning("{Missing} of {Count} alerts aren't in SecurityAlert yet for {Incident}", alertIds.Count(id => !read.Contains(id)), alertIds.Count, incident.IncidentArmId);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -95,7 +98,7 @@ public sealed class AlertEntityScope(ISentinelLogsClient logs, ILogger<AlertEnti
 
     private static IEnumerable<string> Names(IncidentContext i) =>
         i.Accounts.Select(a => a.Upn ?? a.TargetId)
-            .Concat(i.Hosts.Select(h => h.HostName ?? h.MachineId!))
+            .Concat(i.Hosts.Select(h => h.HostName ?? h.MachineId).OfType<string>())
             .Concat(i.Indicators.Select(x => x.Value))
             .Concat(i.MailMessages.Select(m => $"email to {m.Recipient}"))
             .Concat(i.Applications.Select(a => a.Name ?? a.AppId));

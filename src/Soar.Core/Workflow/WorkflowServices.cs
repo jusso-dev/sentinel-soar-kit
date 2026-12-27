@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Soar.Core.Abstractions;
@@ -119,7 +120,7 @@ public sealed class WorkflowServices(
 
             return askFor is { } period
                 && await ledger.TryAskAsync(key, new Lease(input.InstanceId ?? input.CorrelationId, now + period), now, ct).ConfigureAwait(false) is { } asked
-                ? $"approvers were already asked, so not asked again until {asked.Until.UtcDateTime:yyyy-MM-dd HH:mm} UTC."
+                ? $"approvers were already asked, so not asked again until {asked.Until.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC."
                 : null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

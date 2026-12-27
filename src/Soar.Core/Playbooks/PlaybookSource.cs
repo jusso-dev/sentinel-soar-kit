@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Soar.Core.Model;
 using Soar.Core.Validation;
@@ -63,6 +64,24 @@ public static class PlaybookBundle
     public static PlaybookSet? Read(string json, string tenantId, out string? error)
     {
         error = null;
+        if (json is null)
+        {
+            error = "The playbook bundle is empty.";
+            return null;
+        }
+
+        if (json.Length > MaxBytes || Encoding.UTF8.GetByteCount(json) > MaxBytes)
+        {
+            error = $"The playbook bundle is larger than {MaxBytes} bytes.";
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            error = "The playbook bundle is empty.";
+            return null;
+        }
+
         try
         {
             using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 40, AllowDuplicateProperties = false });
@@ -114,7 +133,8 @@ public static class PlaybookBundle
                 }
             }
 
-            return new PlaybookSet(String(root, "commit") ?? "unknown", playbooks, rejected);
+            var commit = String(root, "commit")?.Trim();
+            return new PlaybookSet(string.IsNullOrEmpty(commit) ? "unknown" : commit, playbooks, rejected);
         }
         catch (JsonException ex)
         {

@@ -44,8 +44,9 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
             .Select(m => (m.Sender!, m.Subject!)).Distinct().ToList();
 
         // 2. Copies (same message) and near copies (same sender and subject, URL domain or attachment hash).
+        var maxCopies = Math.Max(1, config.Phishing.MaxCopies);
         var rows = await hunting.QueryAsync(
-            HuntingQueries.EmailCopies(ids, pairs, domains, hashes, window, config.Phishing.MaxCopies + 1), window, ct).ConfigureAwait(false);
+            HuntingQueries.EmailCopies(ids, pairs, domains, hashes, window, maxCopies + 1), window, ct).ConfigureAwait(false);
         var copies = rows.Select(r => new EmailCopy(
                 (r.Str("NetworkMessageId") ?? "").ToLowerInvariant(),
                 r.Str("RecipientEmailAddress") ?? "",
@@ -62,11 +63,11 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
             .Where(c => EntityValidator.IsNetworkMessageId(c.NetworkMessageId) && EntityValidator.IsEmailAddress(c.Recipient))
             .ToList();
         // Detect truncation from raw rows before filtering invalid entries so a dropped row can't hide a capped query.
-        var truncated = rows.Count > config.Phishing.MaxCopies;
+        var truncated = rows.Count > maxCopies;
         if (truncated)
         {
-            notes.Add($"More than {config.Phishing.MaxCopies} copies found; only the first {config.Phishing.MaxCopies} are listed.");
-            copies = copies.Take(config.Phishing.MaxCopies).ToList();
+            notes.Add($"More than {maxCopies} copies found; only the first {maxCopies} are listed.");
+            copies = copies.Take(maxCopies).ToList();
         }
 
         // 3. Threat intel on the message's URL domains and attachment hashes (DESIGN.md 7.1), which the incident
@@ -185,7 +186,7 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
         reasons.AddRange(external.Select(x => $"{x.Item1} to external address {x.a}"));
 
         var keywords = rule.SubjectContains.Concat(rule.BodyContains).Concat(rule.BodyOrSubjectContains)
-            .Where(k => BecKeywords.Any(b => k.Contains(b, StringComparison.OrdinalIgnoreCase)))
+            .Where(k => !string.IsNullOrEmpty(k) && BecKeywords.Any(b => k.Contains(b, StringComparison.OrdinalIgnoreCase)))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var hides = rule.Delete || rule.PermanentDelete
             || (folderName is not null && HidingFolders.Contains(folderName.Trim(), StringComparer.OrdinalIgnoreCase));
@@ -214,8 +215,13 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
         return new InboxRuleFinding(user, rule.Id, rule.DisplayName, rule.IsEnabled, reasons.Count > 0, reasons, summary);
     }
 
-    private static bool IsExternal(string address, string? ownDomain, IReadOnlyCollection<string> allowed)
+    private static bool IsExternal(string? address, string? ownDomain, IReadOnlyCollection<string> allowed)
     {
+        if (string.IsNullOrWhiteSpace(address))
+        {
+            return false;
+        }
+
         var at = address.LastIndexOf('@');
         if (at < 0)
         {
@@ -305,13 +311,13 @@ public sealed class OAuthGrantEnrichmentSource(IOAuthGrantClient grants, IUserDi
             foreach (var grant in await grants.ListGrantsForClientAsync(sp.Id, ct).ConfigureAwait(false))
             {
                 var principal = grant.PrincipalId;
-                var allPrincipals = grant.ConsentType.Equals("AllPrincipals", StringComparison.OrdinalIgnoreCase);
+                var allPrincipals = string.Equals(grant.ConsentType, "AllPrincipals", StringComparison.OrdinalIgnoreCase);
                 if (!allPrincipals && (principal is null || !users.ContainsKey(principal)))
                 {
                     continue;
                 }
 
-                var scopes = grant.Scope.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
+                var scopes = (grant.Scope ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
                 var risky = scopes.Where(IsHighRisk).ToList();
                 findings.Add(new OAuthGrantFinding(grant.Id, sp.AppId, sp.DisplayName, sp.Publisher, sp.Id, grant.ResourceId,
                     grant.ConsentType, principal, principal is null ? null : users.GetValueOrDefault(principal), scopes, risky));
@@ -330,10 +336,18 @@ public sealed class OAuthGrantEnrichmentSource(IOAuthGrantClient grants, IUserDi
         return incident.With(e => e with { OAuthGrants = findings, Notes = [.. e.Notes, .. notes] });
     }
 
-    public static bool IsHighRisk(string scope) =>
-        HighRiskScopes.Any(h => h.EndsWith('.')
-            ? scope.StartsWith(h, StringComparison.OrdinalIgnoreCase)
-            : scope.Equals(h, StringComparison.OrdinalIgnoreCase) || scope.StartsWith(h + ".", StringComparison.OrdinalIgnoreCase));
+    public static bool IsHighRisk(string? scope)
+    {
+        if (string.IsNullOrWhiteSpace(scope))
+        {
+            return false;
+        }
+
+        var trimmed = scope.Trim();
+        return HighRiskScopes.Any(h => h.EndsWith('.')
+            ? trimmed.StartsWith(h, StringComparison.OrdinalIgnoreCase)
+            : trimmed.Equals(h, StringComparison.OrdinalIgnoreCase) || trimmed.StartsWith(h + ".", StringComparison.OrdinalIgnoreCase));
+    }
 }
 
 /// <summary>
@@ -353,7 +367,7 @@ public sealed class ProtectedAccountSource(ProtectedIdentityGuard guard, IOption
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
         var protectedAccounts = new List<string>();
-        var max = options.CurrentValue.Enrichment.MaxEntities;
+        var max = Math.Max(1, options.CurrentValue.Enrichment.MaxEntities);
         // Every account past the cap counts as protected (unchecked), so noise reduction won't close the incident.
         protectedAccounts.AddRange(incident.Accounts.Skip(max).Select(a => $"{a.Upn ?? a.TargetId} (not checked: over {max} accounts)"));
         foreach (var account in incident.Accounts.Take(max))

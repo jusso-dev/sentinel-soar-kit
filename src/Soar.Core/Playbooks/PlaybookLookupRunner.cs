@@ -47,9 +47,25 @@ public sealed class PlaybookLookupRunner(IHuntingClient hunting, ISentinelLogsCl
             var text = row.Date(name) is { } date && row[name] is JsonValue v && v.TryGetValue<DateTimeOffset>(out _)
                 ? date.UtcDateTime.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)
                 : row.Str(name) ?? (row[name] is { } node ? node.ToJsonString() : "");
-            columns[name] = text.Length <= MaxCell ? text : string.Concat(text.AsSpan(0, MaxCell - 1), "…");
+            columns[name] = Truncate(text, MaxCell);
         }
 
         return columns;
+    }
+
+    private static string Truncate(string text, int max)
+    {
+        if (text.Length <= max)
+        {
+            return text;
+        }
+
+        var cut = max - 1;
+        if (cut > 0 && char.IsHighSurrogate(text[cut - 1]))
+        {
+            cut--;
+        }
+
+        return string.Concat(text.AsSpan(0, cut), "…");
     }
 }
