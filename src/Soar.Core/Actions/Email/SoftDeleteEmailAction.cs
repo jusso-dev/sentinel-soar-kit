@@ -50,10 +50,15 @@ public sealed class SoftDeleteEmailAction(ActionServices services, IEmailRemedia
 
     protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
     {
-        var recipients = ParseRecipients(record.Parameters?.GetValueOrDefault(RecipientsParameter));
-        if (recipients.Count == 0)
+        if (!EntityValidator.IsNetworkMessageId(record.TargetId))
         {
-            return ActionResult.Skipped("No recipients recorded, so there's nothing to restore.", GuardCodes.InvalidTarget);
+            return ActionResult.Skipped("Recorded target is not a valid network message ID.", GuardCodes.InvalidTarget);
+        }
+
+        var recipients = ParseRecipients(record.Parameters?.GetValueOrDefault(RecipientsParameter));
+        if (recipients.Count == 0 || !recipients.All(EntityValidator.IsEmailAddress))
+        {
+            return ActionResult.Skipped("No valid recipients recorded, so there's nothing to restore.", GuardCodes.InvalidTarget);
         }
 
         var tracking = await email.RemediateAsync(

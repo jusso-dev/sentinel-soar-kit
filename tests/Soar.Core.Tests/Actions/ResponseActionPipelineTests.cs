@@ -196,6 +196,29 @@ public class ResponseActionPipelineTests
     }
 
     [Fact]
+    public async Task Claim_is_released_when_post_claim_lookup_fails_or_execution_is_cancelled()
+    {
+        var store = Substitute.For<IIdempotencyStore>();
+        var calls = 0;
+        store.GetAsync(default!, default).ReturnsForAnyArgs(_ =>
+            ++calls == 1 ? Task.FromResult<DoneAction?>(null) : Task.FromException<DoneAction?>(new InvalidOperationException("table blip")));
+        store.TryClaimAsync(default!, default!, default, default, default).ReturnsForAnyArgs(true);
+        var action = new RevokeSessionsAction(_kit.Services with { Idempotency = store }, _kit.IdentityGuard, _kit.Identity);
+
+        var failed = await action.ExecuteAsync(Kit.Request(Kit.AliceId), default);
+        Assert.Equal((ActionStatus.Failed, "idempotency-error"), (failed.Status, failed.ErrorCode));
+        await store.Received(1).ReleaseAsync(Arg.Any<string>(), "corr-1", CancellationToken.None);
+
+        var store2 = Substitute.For<IIdempotencyStore>();
+        store2.TryClaimAsync(default!, default!, default, default, default).ReturnsForAnyArgs(true);
+        _kit.Identity.ThrowOnCall = new OperationCanceledException();
+        var action2 = new RevokeSessionsAction(_kit.Services with { Idempotency = store2 }, _kit.IdentityGuard, _kit.Identity);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => action2.ExecuteAsync(Kit.Request(Kit.AliceId), default));
+        await store2.Received(1).ReleaseAsync(Arg.Any<string>(), "corr-1", CancellationToken.None);
+    }
+
+    [Fact]
     public async Task Mode_is_read_per_call_so_the_kill_switch_takes_effect_immediately()
     {
         await Revoke.ExecuteAsync(Kit.Request(Kit.AliceId), default);

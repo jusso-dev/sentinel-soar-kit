@@ -176,22 +176,34 @@ public abstract class ResponseActionBase : IResponseAction
             {
                 return ($"skip:{GuardCodes.AlreadyPending}", ActionResult.Skipped("Another run is doing this right now.", GuardCodes.AlreadyPending));
             }
-
-            // The run that had it may have finished between the first look and the claim.
-            if (await PreviousAsync(key, ct).ConfigureAwait(false) is { } previous)
-            {
-                await ReleaseAsync(key, request, ct).ConfigureAwait(false);
-                return ("duplicate", previous);
-            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return CantCheck(ex, request);
         }
 
-        var result = await RunClaimedAsync(request, key, ct).ConfigureAwait(false);
-        await ReleaseAsync(key, request, ct).ConfigureAwait(false);
-        return ("execute", result);
+        try
+        {
+            try
+            {
+                // The run that had it may have finished between the first look and the claim.
+                if (await PreviousAsync(key, ct).ConfigureAwait(false) is { } previous)
+                {
+                    return ("duplicate", previous);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return CantCheck(ex, request);
+            }
+
+            var result = await RunClaimedAsync(request, key, ct).ConfigureAwait(false);
+            return ("execute", result);
+        }
+        finally
+        {
+            await ReleaseAsync(key, request, CancellationToken.None).ConfigureAwait(false);
+        }
     }
 
     /// <summary>What an earlier run did, while that still counts.</summary>

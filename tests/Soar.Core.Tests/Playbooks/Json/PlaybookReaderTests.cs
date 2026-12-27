@@ -212,4 +212,14 @@ public class PlaybookReaderTests
         var nonFinite = Errors(Playbook(step: """{ "do": "revoke-sessions", "when": { "fact": "signIns.count", "atLeast": 1e309 } }"""));
         Assert.Contains("Use text, a number", nonFinite, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Playbook_text_truncation_never_splits_a_surrogate_pair()
+    {
+        var context = new FactContext(new IncidentContext { IncidentArmId = "x", Title = "Alert 🔥🔥" }, new Soar.Core.Options.SoarOptions());
+        var rendered = PlaybookText.Render("{{incident.title}}", context, max: 8);
+        Assert.DoesNotContain(rendered, char.IsHighSurrogate);
+        Assert.EndsWith("…", rendered, StringComparison.Ordinal);
+        Assert.Equal("…", PlaybookText.Render("hello", context, max: 1));
+    }
 }

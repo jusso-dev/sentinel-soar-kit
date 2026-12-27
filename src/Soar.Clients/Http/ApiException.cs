@@ -17,5 +17,14 @@ public sealed class ApiException : Exception
 
     public HttpStatusCode StatusCode { get; }
 
-    private static string Truncate(string body) => body.Length <= 500 ? body : body[..500] + "…";
+    private static string Truncate(string? body)
+    {
+        if (string.IsNullOrEmpty(body) || body.Length <= 500)
+        {
+            return body ?? "";
+        }
+
+        var cut = char.IsHighSurrogate(body[499]) ? 499 : 500;
+        return body[..cut] + "…";
+    }
 }

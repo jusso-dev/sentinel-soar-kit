@@ -124,10 +124,22 @@ public abstract class JsonApiClient(HttpClient http, string apiName)
         }
     }
 
-    private static async Task<JsonNode?> ReadJsonAsync(HttpResponseMessage response, CancellationToken ct)
+    private async Task<JsonNode?> ReadJsonAsync(HttpResponseMessage response, CancellationToken ct)
     {
         var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        return string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonNode.Parse(text);
+        }
+        catch (JsonException ex)
+        {
+            throw new ApiException($"Invalid JSON from {apiName}: {ex.Message}", ex);
+        }
     }
 
     /// <summary>Escapes a value for an OData string literal (single quotes doubled).</summary>

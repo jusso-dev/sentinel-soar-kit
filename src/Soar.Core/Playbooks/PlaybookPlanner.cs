@@ -215,7 +215,7 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
             return [];
         }
 
-        var files = context.Incident.Indicators.Where(i => i.Type == IndicatorType.FileSha1).Select(i => i.Value).ToList();
+        var files = context.Incident.Indicators.Where(i => i.Type == IndicatorType.FileSha1).Select(i => i.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (step.To == PlaybookActions.Files && files.Count == 0)
         {
             notes.Add("No file SHA-1 on the incident, so there's nothing to quarantine.");

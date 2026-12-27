@@ -16,6 +16,6 @@ public sealed class GraphHuntingClient(HttpClient http) : JsonApiClient(http, "G
             Query = query,
             Timespan = XmlConvert.ToString(timespan),
         }, ct).ConfigureAwait(false);
-        return [.. (node?["results"]?.AsArray() ?? []).OfType<JsonObject>()];
+        return [.. (node?["results"] is JsonArray results ? results : []).OfType<JsonObject>()];
     }
 }

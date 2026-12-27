@@ -281,4 +281,15 @@ public class SoftDeleteEmailActionTests
         Assert.Equal(GuardCodes.InvalidTarget, result.ErrorCode);
         Assert.Empty(_kit.Email.Calls);
     }
+
+    [Theory]
+    [InlineData("not-a-guid", "a@contoso.com")]
+    [InlineData(MessageId, "a@contoso.com,not an address")]
+    public async Task Rollback_refuses_invalid_message_or_recipients(string messageId, string recipients)
+    {
+        var action = _kit.Actions.Find(ActionNames.SoftDeleteEmail);
+        var result = await action.RollbackAsync(new ActionRecord(Kit.IncidentArmId, action.Name, messageId, null, "c", Recipients(recipients)), default);
+        Assert.Equal((ActionStatus.Skipped, GuardCodes.InvalidTarget), (result.Status, result.ErrorCode));
+        Assert.Empty(_kit.Email.Calls);
+    }
 }

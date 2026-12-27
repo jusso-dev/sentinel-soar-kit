@@ -44,6 +44,17 @@ public partial class AzureAdapterTests
         Assert.Null(await new TableIdempotencyStore(table).GetAsync(Key, default));
     }
 
+    [Fact]
+    public async Task Numeric_status_in_idempotency_table_falls_back_to_succeeded()
+    {
+        var table = Substitute.For<TableClient>();
+        var entity = new TableEntity("ab", Key) { ["Status"] = "999", ["Message"] = "ok" };
+        table.GetEntityIfExistsAsync<TableEntity>("ab", Key, cancellationToken: Arg.Any<CancellationToken>()).Returns(new Found(entity));
+
+        var read = await new TableIdempotencyStore(table).GetAsync(Key, default);
+        Assert.Equal(ActionStatus.Succeeded, read!.Result.Status);
+    }
+
     /// <summary>The DCR drops columns it doesn't declare without an error, so the record and the Bicep must agree.</summary>
     [Fact]
     public void Audit_record_matches_the_audit_table_columns()

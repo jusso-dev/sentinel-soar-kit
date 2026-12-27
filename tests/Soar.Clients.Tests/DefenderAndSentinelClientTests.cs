@@ -84,6 +84,24 @@ public class DefenderClientTests
         await Client.DeleteIndicatorAsync("995", default);
         Assert.Equal((HttpMethod.Delete, $"{Base}indicators/995"), (_stub.Requests[0].Method, _stub.Requests[0].Url));
     }
+
+    [Fact]
+    public async Task Malformed_responses_do_not_throw_unhandled_json_or_cast_errors()
+    {
+        _stub.Respond(HttpStatusCode.OK, """{"id":"m1","machineTags":"not-an-array"}""");
+        var machine = await Client.GetMachineAsync("m1", default);
+        Assert.Empty(machine!.MachineTags);
+
+        _stub.Respond(HttpStatusCode.OK, """{"value":"not-an-array"}""");
+        Assert.False(await Client.HasPendingMachineActionAsync("m1", MachineActionTypes.Isolate, default));
+
+        _stub.Respond(HttpStatusCode.Created, """{"id":"   ","status":"Pending"}""");
+        await Assert.ThrowsAsync<Soar.Clients.Http.ApiException>(() => Client.IsolateAsync("m1", IsolationType.Full, "why", default));
+
+        _stub.Respond(HttpStatusCode.OK, "<html>gateway error</html>");
+        var ex = await Assert.ThrowsAsync<Soar.Clients.Http.ApiException>(() => Client.GetMachineAsync("m1", default));
+        Assert.Contains("Invalid JSON from Defender", ex.Message, StringComparison.Ordinal);
+    }
 }
 
 public class SentinelIncidentWriterTests

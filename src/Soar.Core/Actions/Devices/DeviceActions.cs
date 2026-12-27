@@ -45,7 +45,11 @@ public abstract class DeviceActionBase(ActionServices services, ProtectedDeviceG
         $"SOAR {request.Playbook}: {request.Reason} (incident {IncidentName(request.IncidentArmId)}, correlation {request.CorrelationId})"
         + (request.ApprovedBy is null ? "" : $", approved by {request.ApprovedBy}");
 
-    private static string IncidentName(string armId) => armId[(armId.LastIndexOf('/') + 1)..];
+    private static string IncidentName(string armId)
+    {
+        var trimmed = armId.TrimEnd('/');
+        return trimmed[(trimmed.LastIndexOf('/') + 1)..];
+    }
 }
 
 /// <summary>

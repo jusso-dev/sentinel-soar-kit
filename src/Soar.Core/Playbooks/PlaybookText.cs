@@ -20,7 +20,23 @@ public static partial class PlaybookText
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(context);
         var result = Placeholder().Replace(text, m => Value(m.Groups[1].Value, context));
-        return result.Length <= max ? result : string.Concat(result.AsSpan(0, max - 1), "…");
+        if (result.Length <= max)
+        {
+            return result;
+        }
+
+        if (max <= 1)
+        {
+            return max == 1 ? "…" : "";
+        }
+
+        var cut = max - 1;
+        if (cut > 0 && char.IsHighSurrogate(result[cut - 1]))
+        {
+            cut--;
+        }
+
+        return string.Concat(result.AsSpan(0, cut), "…");
     }
 
     /// <summary>A fact about something other than the step's target lists every one of them, for example all the user names.</summary>

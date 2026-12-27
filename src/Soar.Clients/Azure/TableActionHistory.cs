@@ -71,7 +71,7 @@ public sealed class TableActionHistory(TableClient table) : IActionHistory, IRun
                 await table.UpdateEntityAsync(entity, entity.ETag, TableUpdateMode.Replace, ct).ConfigureAwait(false);
                 return count;
             }
-            catch (RequestFailedException ex) when (ex.Status is 409 or 412 && attempt < MaxAttempts)
+            catch (RequestFailedException ex) when (ex.Status is 404 or 409 or 412 && attempt < MaxAttempts)
             {
                 // Another run counted at the same moment. Read it again.
             }

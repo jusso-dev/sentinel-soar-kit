@@ -19,7 +19,7 @@ public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defen
         return new DefenderMachine(
             (string?)node["id"] ?? machineId,
             (string?)node["computerDnsName"],
-            [.. (node["machineTags"]?.AsArray() ?? []).Select(t => (string?)t).OfType<string>()],
+            [.. (node["machineTags"] is JsonArray tags ? tags : []).Select(t => (string?)t).OfType<string>()],
             (string?)node["rbacGroupName"],
             (string?)node["healthStatus"],
             (string?)node["riskScore"],
@@ -34,7 +34,7 @@ public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defen
         // Filter on status server side: a device with a long action history could push the pending one out of a top-N page.
         var filter = $"machineId eq {ODataString(machineId)} and type eq {ODataString(actionType)} and (status eq 'Pending' or status eq 'InProgress')";
         var node = await GetAsync($"machineactions?$filter={Uri.EscapeDataString(filter)}&$top=20", ct).ConfigureAwait(false);
-        return (node?["value"]?.AsArray() ?? []).Any(a => (string?)a?["status"] is "Pending" or "InProgress");
+        return (node?["value"] is JsonArray actions ? actions : []).Any(a => (string?)a?["status"] is "Pending" or "InProgress");
     }
 
     public Task<MachineActionResult> IsolateAsync(string machineId, IsolationType type, string comment, CancellationToken ct) =>
@@ -62,7 +62,7 @@ public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defen
     {
         var filter = $"indicatorValue eq {ODataString(value)} and indicatorType eq {ODataString(type.ToString())}";
         var node = await GetAsync($"indicators?$filter={Uri.EscapeDataString(filter)}&$top=1", ct).ConfigureAwait(false);
-        return (node?["value"]?.AsArray() ?? []).FirstOrDefault() is { } found
+        return (node?["value"] is JsonArray indicators ? indicators : []).FirstOrDefault() is { } found
             ? new ExistingIndicator(Id(found, "indicator"), (string?)found["action"] ?? "unknown", (string?)found["title"])
             : null;
     }
@@ -98,5 +98,7 @@ public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defen
     }
 
     private static string Id(JsonNode? node, string what) =>
-        node?["id"]?.ToString() ?? throw new ApiException($"Defender {what} response has no id.");
+        node?["id"]?.ToString() is { Length: > 0 } id && !string.IsNullOrWhiteSpace(id)
+            ? id
+            : throw new ApiException($"Defender {what} response has no id.");
 }

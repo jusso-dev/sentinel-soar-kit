@@ -20,8 +20,12 @@ public sealed class TableIdempotencyStore(TableClient table) : IIdempotencyStore
         }
 
         var e = response.Value;
+        var rawStatus = e.GetString("Status");
+        var status = rawStatus is not null && !int.TryParse(rawStatus, out _) && Enum.TryParse<ActionStatus>(rawStatus, out var parsed) && Enum.IsDefined(parsed)
+            ? parsed
+            : ActionStatus.Succeeded;
         var result = new ActionResult(
-            Enum.TryParse<ActionStatus>(e.GetString("Status"), out var status) ? status : ActionStatus.Succeeded,
+            status,
             e.GetString("Message") ?? "",
             e.GetString("ExternalId"),
             e.GetString("ErrorCode"));
