@@ -166,6 +166,25 @@ public class EnrichmentServiceTests
         var finding = Assert.Single(enriched.Enrichment!.InboxRules);
         Assert.False(finding.Suspicious);
     }
+
+    [Fact]
+    public async Task Threat_intel_sender_extraction_skips_empty_domains_and_uses_last_at()
+    {
+        _kit.ThreatIntel.Known.Add("evil.example");
+        var incident = Fixtures.Incident("phish-malicious") with
+        {
+            Indicators = [],
+            MailMessages =
+            [
+                new("73ca4154-58d8-43d0-a890-08dc18c52e6d", "alice@contoso.com", "\"a@b\"@evil.example", "Subj", [], "Delivered"),
+                new("11112222-58d8-43d0-a890-08dc18c52e6d", "bob@contoso.com", "dangling@", "Subj", [], "Delivered"),
+            ],
+        };
+
+        var enriched = await _kit.Enrichment.EnrichAsync(incident, PlaybookTypes.Notify, default);
+        Assert.Contains("evil.example", enriched.Enrichment!.ThreatIntelMatches);
+        Assert.DoesNotContain("", enriched.Enrichment.ThreatIntelMatches);
+    }
 }
 
 public class EmailEnrichmentTests
@@ -236,6 +255,19 @@ public class EmailEnrichmentTests
     }
 
     [Fact]
+    public async Task Malformed_url_indicator_does_not_crash_email_enrichment()
+    {
+        Script();
+        var incident = Fixtures.Incident("phish-malicious") with
+        {
+            Indicators = [new(IndicatorType.Url, "not a valid url")],
+        };
+
+        var enriched = await _kit.Enrichment.EnrichAsync(incident, PlaybookTypes.RespondEmail, default);
+        Assert.NotNull(enriched.Enrichment!.Email);
+    }
+
+    [Fact]
     public async Task Click_follow_up_is_skipped_without_mdo_plan_2()
     {
         Script();
@@ -270,6 +302,7 @@ public class InboxRuleAssessmentTests
 
     [Theory]
     [InlineData("colleague@contoso.com")]
+    [InlineData("colleague@contoso.com.")]
     [InlineData("ops@partner.example")]
     [InlineData("ops@eu.partner.example")]
     public void Internal_or_allowlisted_forward_is_fine(string address) =>

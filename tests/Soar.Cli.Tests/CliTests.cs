@@ -83,6 +83,39 @@ public sealed class CliTests : IDisposable
         }
     }
 
+    /// <summary>Every built-in Hunting, Sentinel, and wrapped lookup KQL query must parse cleanly.</summary>
+    [Fact]
+    public void Built_in_kql_queries_parse()
+    {
+        var incident = new IncidentContext
+        {
+            IncidentArmId = "/subscriptions/0/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/ws/providers/Microsoft.SecurityInsights/incidents/inc-1",
+            Accounts = [new("alice@contoso.com", "11111111-1111-1111-1111-111111111111")],
+            Hosts = [new("device-1", "ws-01.contoso.com")],
+            Indicators = [new(IndicatorType.IpAddress, "203.0.113.50")],
+            MailMessages = [new("73ca4154-58d8-43d0-a890-08dc18c52e6d", "alice@contoso.com", "phish@evil.example", "Subject", ["Phish"], "Delivered")],
+        };
+
+        var queries = new[]
+        {
+            Soar.Core.Queries.HuntingQueries.SignIns("EntraIdSignInEvents", ["alice@contoso.com"], TimeSpan.FromDays(7)),
+            Soar.Core.Queries.HuntingQueries.EmailCopies(["73ca4154-58d8-43d0-a890-08dc18c52e6d"], [("phish@evil.example", "Subject")], ["evil.example"], ["275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"], TimeSpan.FromHours(48), 500),
+            Soar.Core.Queries.HuntingQueries.MessageArtefacts(["73ca4154-58d8-43d0-a890-08dc18c52e6d"], TimeSpan.FromHours(48)),
+            Soar.Core.Queries.HuntingQueries.UrlClicks(["73ca4154-58d8-43d0-a890-08dc18c52e6d"], TimeSpan.FromHours(48)),
+            Soar.Core.Queries.SentinelQueries.RelatedIncidents("inc-1", ["Impossible travel"], ["alice@contoso.com"], TimeSpan.FromDays(7)),
+            Soar.Core.Queries.SentinelQueries.AlertEntities(["d0d0d0d0-1161-4000-8000-000000001161"], TimeSpan.FromDays(14)),
+            Soar.Core.Queries.SentinelQueries.AuditSummary(TimeSpan.FromDays(7)),
+            Soar.Core.Queries.SentinelQueries.IncidentSummary(TimeSpan.FromDays(7)),
+            LookupQuery.Build("SigninLogs | where tolower(UserPrincipalName) in (accounts) | count", incident),
+        };
+
+        foreach (var query in queries)
+        {
+            var errors = Kusto.Language.KustoCode.Parse(query).GetDiagnostics().Where(d => d.Severity == "Error").ToList();
+            Assert.True(errors.Count == 0, $"{string.Join("; ", errors.Select(e => e.Message))}\n{query}");
+        }
+    }
+
     // ----- Checking -----
 
     [Fact]

@@ -46,24 +46,25 @@ public static class HuntingQueries
         {Kql.Let("domains", urlDomains.Select(d => d.ToLowerInvariant()).ToArray())}
         {Kql.Let("hashes", fileHashes.Select(h => h.ToLowerInvariant()).ToArray())}
         let since = ago({Kql.Minutes(window)});
-        let byUrl = EmailUrlInfo | where Timestamp > since | where tolower(UrlDomain) in (domains) | distinct NetworkMessageId;
-        let byFile = EmailAttachmentInfo | where Timestamp > since | where tolower(SHA256) in (hashes) | distinct NetworkMessageId;
+        let byUrl = EmailUrlInfo | where Timestamp > since | where tolower(UrlDomain) in (domains) | project _msgId = tolower(NetworkMessageId) | distinct _msgId;
+        let byFile = EmailAttachmentInfo | where Timestamp > since | where tolower(SHA256) in (hashes) | project _msgId = tolower(NetworkMessageId) | distinct _msgId;
         let removed = EmailPostDeliveryEvents | where Timestamp > since
             | where ActionResult == "Success" and ActionType in ("Phish ZAP", "Malware ZAP", "Manual Remediation", "Moved to deleted items", "Soft delete", "Hard delete")
-            | distinct NetworkMessageId, RecipientEmailAddress;
+            | project _msgId = tolower(NetworkMessageId), _rcpt = tolower(RecipientEmailAddress)
+            | distinct _msgId, _rcpt;
         EmailEvents
         | where Timestamp > since
-        | extend pair = strcat(tolower(SenderFromAddress), "\n", Subject)
-        | where tolower(NetworkMessageId) in (ids) or pair in (pairs)
-            or NetworkMessageId in (byUrl) or NetworkMessageId in (byFile)
+        | extend _msgId = tolower(NetworkMessageId), _rcpt = tolower(RecipientEmailAddress), pair = strcat(tolower(SenderFromAddress), "\n", Subject)
+        | where _msgId in (ids) or pair in (pairs)
+            or _msgId in (byUrl) or _msgId in (byFile)
         | where DeliveryAction == "Delivered"
-        | join kind=leftanti removed on NetworkMessageId, RecipientEmailAddress
+        | join kind=leftanti removed on _msgId, _rcpt
         | extend auth = parse_json(AuthenticationDetails)
         | project Timestamp, NetworkMessageId, RecipientEmailAddress, SenderFromAddress, Subject, ThreatTypes,
             LatestDeliveryLocation, Spf = tostring(auth.SPF), Dkim = tostring(auth.DKIM),
             Dmarc = tostring(auth.DMARC), CompAuth = tostring(auth.CompAuth),
-            IsNearCopy = tolower(NetworkMessageId) !in (ids), SameSenderAndSubject = pair in (pairs)
-        | take {maxRows}
+            IsNearCopy = _msgId !in (ids), SameSenderAndSubject = pair in (pairs)
+        | take {Math.Max(1, maxRows)}
         """;
 
     /// <summary>URL domains and attachment hashes of the reported messages, used to find near copies.</summary>
@@ -109,21 +110,22 @@ public static class SentinelQueries
         let since = ago({Kql.Minutes(lookback)});
         let recent = materialize(SecurityAlert | where TimeGenerated > since
             | summarize arg_max(TimeGenerated, DisplayName, Entities, ExtendedProperties) by SystemAlertId
-            | extend alertKind = tolower(coalesce(tostring(parse_json(ExtendedProperties)["Analytic Rule Name"]), DisplayName)));
+            | extend _alertId = tolower(SystemAlertId), alertKind = tolower(coalesce(tostring(parse_json(ExtendedProperties)["Analytic Rule Name"]), DisplayName)));
         let sharing = recent
             | mv-expand entity = parse_json(Entities)
             | extend v = tolower(coalesce(tostring(entity.AadUserId), tostring(entity.Upn), tostring(entity.MdatpDeviceId),
                 tostring(entity.Address), tostring(entity.Url), tostring(entity.Value), tostring(entity.DomainName)))
             | where isnotempty(v) and v in (entities)
-            | summarize shared = make_set(v, 20) by SystemAlertId;
-        let sameKind = recent | where alertKind in (selfKinds) | project SystemAlertId, alertKind;
+            | summarize shared = make_set(v, 20) by _alertId;
+        let sameKind = recent | where alertKind in (selfKinds) | project _alertId, alertKind;
         SecurityIncident
         | where TimeGenerated > since
         | summarize arg_max(TimeGenerated, *) by IncidentName
-        | where IncidentName != tostring(self) and not(tostring(Labels) has "{IncidentLabels.MergedAway}")
+        | where tolower(IncidentName) != tolower(tostring(self)) and not(tostring(Labels) has "{IncidentLabels.MergedAway}")
         | mv-expand AlertId = AlertIds to typeof(string)
-        | join kind=leftouter sharing on $left.AlertId == $right.SystemAlertId
-        | join kind=leftouter sameKind on $left.AlertId == $right.SystemAlertId
+        | extend _alertId = tolower(AlertId)
+        | join kind=leftouter sharing on _alertId
+        | join kind=leftouter sameKind on _alertId
         | summarize SharedEntities = make_set(shared, 20), AlertKinds = make_set(alertKind, 50), Title = any(Title), Severity = any(Severity), Status = any(Status),
             IncidentNumber = any(IncidentNumber), CreatedTime = any(CreatedTime), IncidentUrl = any(IncidentUrl) by IncidentName
         | extend SameAlerts = array_length(selfKinds) > 0 and array_length(set_difference(selfKinds, AlertKinds)) == 0

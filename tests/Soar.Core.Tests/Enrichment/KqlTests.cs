@@ -91,6 +91,21 @@ public partial class KqlTests
     private static partial Regex LetName();
 
     [Fact]
+    public void Email_copies_and_related_incidents_normalize_join_keys_case_insensitively()
+    {
+        var emailQuery = HuntingQueries.EmailCopies(["73CA4154-58D8-43D0-A890-08DC18C52E6D"], [], ["evil.example"], [], TimeSpan.FromHours(24), 0);
+        Assert.Contains("project _msgId = tolower(NetworkMessageId) | distinct _msgId", emailQuery, StringComparison.Ordinal);
+        Assert.Contains("project _msgId = tolower(NetworkMessageId), _rcpt = tolower(RecipientEmailAddress)", emailQuery, StringComparison.Ordinal);
+        Assert.Contains("join kind=leftanti removed on _msgId, _rcpt", emailQuery, StringComparison.Ordinal);
+        Assert.Contains("| take 1", emailQuery, StringComparison.Ordinal);
+
+        var relatedQuery = SentinelQueries.RelatedIncidents("INC-1", ["Alert"], ["alice@contoso.com"], TimeSpan.FromDays(7));
+        Assert.Contains("tolower(IncidentName) != tolower(tostring(self))", relatedQuery, StringComparison.Ordinal);
+        Assert.Contains("join kind=leftouter sharing on _alertId", relatedQuery, StringComparison.Ordinal);
+        Assert.Contains("join kind=leftouter sameKind on _alertId", relatedQuery, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Minutes_literal() => Assert.Equal("10080m", Kql.Minutes(TimeSpan.FromDays(7)));
 
     [GeneratedRegex("\"([A-Za-z0-9+/=]+)\"")]

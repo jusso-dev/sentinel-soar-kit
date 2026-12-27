@@ -106,11 +106,12 @@ public sealed class AlertEntityScope(ISentinelLogsClient logs, ILogger<AlertEnti
     /// </summary>
     private sealed class EntityValues
     {
+        internal const int MaxValues = 10_000;
         private readonly HashSet<string> _values = new(StringComparer.OrdinalIgnoreCase);
 
         public bool Has(string? value) => value is not null && _values.Contains(Normal(value));
 
-        /// <summary>False when the alert's entities can't be read, which isn't the same as having none.</summary>
+        /// <summary>False when the alert's entities can't be read or exceed the safe cap, which isn't the same as having none.</summary>
         public bool TryAdd(string? entitiesJson)
         {
             if (string.IsNullOrWhiteSpace(entitiesJson))
@@ -121,8 +122,7 @@ public sealed class AlertEntityScope(ISentinelLogsClient logs, ILogger<AlertEnti
             try
             {
                 using var doc = JsonDocument.Parse(entitiesJson, new JsonDocumentOptions { MaxDepth = 64 });
-                Add(doc.RootElement);
-                return true;
+                return Add(doc.RootElement);
             }
             catch (JsonException)
             {
@@ -130,39 +130,68 @@ public sealed class AlertEntityScope(ISentinelLogsClient logs, ILogger<AlertEnti
             }
         }
 
-        private void Add(JsonElement e)
+        private bool Add(JsonElement e)
         {
             switch (e.ValueKind)
             {
                 case JsonValueKind.String:
-                    _values.Add(Normal(e.GetString()!));
-                    break;
+                    return AddValue(e.GetString()!);
                 case JsonValueKind.Array:
                     foreach (var item in e.EnumerateArray())
                     {
-                        Add(item);
+                        if (!Add(item))
+                        {
+                            return false;
+                        }
                     }
 
                     break;
                 case JsonValueKind.Object:
                     foreach (var p in e.EnumerateObject())
                     {
-                        Add(p.Value);
+                        if (!Add(p.Value))
+                        {
+                            return false;
+                        }
                     }
 
                     // The payload parser joins these the same way.
-                    Join(e, "Name", "UPNSuffix", "@");
-                    Join(e, "HostName", "DnsDomain", ".");
+                    if (!Join(e, "Name", "UPNSuffix", "@") || !Join(e, "HostName", "DnsDomain", "."))
+                    {
+                        return false;
+                    }
+
                     break;
             }
+
+            return true;
         }
 
-        private void Join(JsonElement e, string first, string second, string separator)
+        private bool Join(JsonElement e, string first, string second, string separator)
         {
             if (e.TryGetProperty(first, out var a) && a.ValueKind == JsonValueKind.String && e.TryGetProperty(second, out var b) && b.ValueKind == JsonValueKind.String)
             {
-                _values.Add(Normal($"{a.GetString()}{separator}{b.GetString()}"));
+                return AddValue($"{a.GetString()}{separator}{b.GetString()}");
             }
+
+            return true;
+        }
+
+        private bool AddValue(string value)
+        {
+            var normal = Normal(value);
+            if (_values.Contains(normal))
+            {
+                return true;
+            }
+
+            if (_values.Count >= MaxValues)
+            {
+                return false;
+            }
+
+            _values.Add(normal);
+            return true;
         }
 
         // The same URL is written with and without its last slash.

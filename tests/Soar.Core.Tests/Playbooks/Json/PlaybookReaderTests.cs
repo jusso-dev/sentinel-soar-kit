@@ -202,4 +202,14 @@ public class PlaybookReaderTests
         Assert.True(Soar.Core.Parsing.SentinelIncidentParser.TryParse(json, out var incident, out _));
         Assert.True(PlaybookReader.Read(Playbook("""{ "tactics": ["InitialAccess"] }""")).Playbook!.Trigger.Matches(incident!));
     }
+
+    [Fact]
+    public void Test_incident_rejects_invalid_device_names_and_non_finite_condition_numbers()
+    {
+        var badDevice = Errors(Playbook(extra: """, "tests": [ { "name": "t", "incident": { "alertName": "a", "devices": ["bad host!"] }, "expect": {} } ]"""));
+        Assert.Contains("isn't a device name", badDevice, StringComparison.Ordinal);
+
+        var nonFinite = Errors(Playbook(step: """{ "do": "revoke-sessions", "when": { "fact": "signIns.count", "atLeast": 1e309 } }"""));
+        Assert.Contains("Use text, a number", nonFinite, StringComparison.Ordinal);
+    }
 }

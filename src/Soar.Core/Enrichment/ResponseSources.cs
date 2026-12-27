@@ -32,7 +32,8 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
         // 1. URL domains and attachment hashes of the reported messages, plus URL entities on the incident.
         var artefacts = await hunting.QueryAsync(HuntingQueries.MessageArtefacts(ids, window), window, ct).ConfigureAwait(false);
         var domains = artefacts.Where(r => r.Str("Kind") == "domain").Select(r => r.Str("Value")).OfType<string>()
-            .Concat(incident.Indicators.Where(i => i.Type == IndicatorType.Url).Select(i => new Uri(i.Value).Host))
+            .Concat(incident.Indicators.Where(i => i.Type == IndicatorType.Url)
+                .Select(i => Uri.TryCreate(i.Value, UriKind.Absolute, out var uri) ? uri.Host : null).OfType<string>())
             .Where(EntityValidator.IsDomain)
             // Allowlisted domains (SharePoint, the client's own) would pull unrelated mail in as near copies.
             .Where(d => !AllowlistGuard.IsAllowedDomain(d, config.Allowlist.Domains))
@@ -221,8 +222,8 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
             return true;
         }
 
-        var domain = address[(at + 1)..];
-        if (ownDomain is not null && (domain.Equals(ownDomain, StringComparison.OrdinalIgnoreCase)))
+        var domain = address[(at + 1)..].Trim().TrimEnd('.');
+        if (ownDomain is not null && domain.Equals(ownDomain, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -239,8 +240,9 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
             return null;
         }
 
-        var at = upn.IndexOf('@', StringComparison.Ordinal);
-        return at >= 0 && at < upn.Length - 1 ? upn[(at + 1)..] : null;
+        var at = upn.LastIndexOf('@');
+        var domain = at >= 0 && at < upn.Length - 1 ? upn[(at + 1)..].Trim().TrimEnd('.') : null;
+        return string.IsNullOrEmpty(domain) ? null : domain;
     }
 }
 

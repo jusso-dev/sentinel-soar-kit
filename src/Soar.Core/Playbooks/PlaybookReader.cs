@@ -705,7 +705,7 @@ public static partial class PlaybookReader
                 Tactics = Strings(e, "tactics", where),
                 Tags = Strings(e, "tags", where),
                 Accounts = Valid("accounts", EntityValidator.IsUpn, "a sign-in name like alice@contoso.com"),
-                Devices = Valid("devices", v => EntityValidator.IsDomain(v) || v is { Length: > 0 and <= 15 }, "a device name"),
+                Devices = Valid("devices", v => EntityValidator.IsDomain(v) || (v is { Length: > 0 and <= 15 } && v.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')), "a device name"),
                 Ips = Valid("ips", EntityValidator.IsIpAddress, "an IP address"),
                 Domains = Valid("domains", EntityValidator.IsDomain, "a domain"),
                 Urls = Valid("urls", EntityValidator.IsUrl, "a URL"),
@@ -885,7 +885,7 @@ public static partial class PlaybookReader
                 JsonValueKind.String => v.GetString(),
                 JsonValueKind.True => "true",
                 JsonValueKind.False => "false",
-                JsonValueKind.Number => v.GetDouble().ToString(CultureInfo.InvariantCulture),
+                JsonValueKind.Number => v.TryGetDouble(out var d) && double.IsFinite(d) ? d.ToString(CultureInfo.InvariantCulture) : null,
                 _ => null,
             };
 

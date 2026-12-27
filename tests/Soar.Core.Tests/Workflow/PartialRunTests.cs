@@ -125,6 +125,19 @@ public class PartialRunTests
     }
 
     [Fact]
+    public async Task Oversized_alert_entities_fail_closed_and_ask_for_approval()
+    {
+        var values = string.Join(",", Enumerable.Range(0, 10_005).Select(i => $"\"v{i}\""));
+        _entities[Token] = $"[{values}]";
+
+        var plan = await Plan(PlaybookTypes.RespondUser, [Token]);
+        Assert.False(plan.EnrichedIncident!.Focus!.EntitiesKnown);
+        Assert.Equal("", Targets(plan, ActionMode.Auto));
+        Assert.Contains("revoke-sessions:alice", Targets(plan, ActionMode.RequiresApproval), StringComparison.Ordinal);
+        Assert.Contains(plan.Plan.Notes, n => n.Contains("couldn't be checked", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Never_closes_an_incident_it_only_saw_part_of()
     {
         _kit.Use("""

@@ -22,8 +22,13 @@ param(
     [ValidateSet('user', 'device', 'ioc', 'email', 'inbox-rule', 'oauth-consent', 'breakglass', 'privileged-role', 'notify-high', 'benign')]
     [string] $Scenario,
 
-    [Parameter(Mandatory)] [string] $IngestionEndpoint,
-    [Parameter(Mandatory)] [string] $DcrImmutableId,
+    [Parameter(Mandatory)]
+    [ValidatePattern('^https://[a-z0-9.-]+\.ingest\.monitor\.azure\.(com|us|cn)/?$')]
+    [string] $IngestionEndpoint,
+
+    [Parameter(Mandatory)]
+    [ValidatePattern('^dcr-[0-9a-fA-F]{32}$')]
+    [string] $DcrImmutableId,
 
     [string] $UserUpn,
     [string] $UserObjectId,

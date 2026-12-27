@@ -58,7 +58,7 @@ internal static class Enrich
         {
             try
             {
-                node = JsonNode.Parse(text);
+                node = JsonNode.Parse(text, documentOptions: new System.Text.Json.JsonDocumentOptions { MaxDepth = 16 });
             }
             catch (System.Text.Json.JsonException)
             {
@@ -211,8 +211,8 @@ public sealed class ThreatIntelEnrichmentSource(IThreatIntelLookup threatIntel) 
 
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
-        var senders = incident.MailMessages.Select(m => m.Sender).OfType<string>()
-            .SelectMany(s => new[] { s, s[(s.IndexOf('@', StringComparison.Ordinal) + 1)..] })
+        var senders = incident.MailMessages.Select(m => m.Sender?.Trim()).Where(s => !string.IsNullOrEmpty(s))
+            .SelectMany(s => s!.LastIndexOf('@') is > 0 and var at && at + 1 < s.Length ? new[] { s, s[(at + 1)..] } : [s])
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var values = incident.Indicators.Select(i => i.Value).Concat(senders).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var matches = await threatIntel.FindMatchesAsync(values, ct).ConfigureAwait(false);
@@ -238,7 +238,8 @@ public sealed class RelatedIncidentSource(ISentinelLogsClient logs, Microsoft.Ex
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
         var lookback = options.CurrentValue.Enrichment.RelatedIncidentLookback;
-        var name = incident.IncidentArmId[(incident.IncidentArmId.LastIndexOf('/') + 1)..];
+        var trimmedId = incident.IncidentArmId.TrimEnd('/');
+        var name = trimmedId[(trimmedId.LastIndexOf('/') + 1)..];
         var values = incident.Accounts.SelectMany(a => new[] { a.ObjectId, a.Upn })
             .Concat(incident.Hosts.Select(h => h.MachineId))
             .Concat(incident.Indicators.Select(i => i.Value))
