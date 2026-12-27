@@ -51,6 +51,11 @@ public static class IncidentCommentBuilder
             }
 
             sb.Append("</ul>");
+            // Defender lists what it was asked to do on a device or to an email, and how that went.
+            if (outcomes.Any(o => o.Step.TargetKind is TargetKind.Device or TargetKind.Email && o.Result.Status is ActionStatus.Succeeded or ActionStatus.Failed))
+            {
+                sb.Append("<p>Follow device and email actions in the <a href=\"").Append(Cards.SoarCards.ActionCentreUrl).Append("\">Defender action centre</a>.</p>");
+            }
         }
         else
         {

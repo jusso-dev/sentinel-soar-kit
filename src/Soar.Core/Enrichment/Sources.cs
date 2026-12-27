@@ -189,12 +189,19 @@ public sealed class DeviceEnrichmentSource(IDefenderClient defender, Microsoft.E
             var m = await defender.GetMachineAsync(host.MachineId!, ct).ConfigureAwait(false);
             if (m is not null)
             {
-                devices.Add(new DeviceEnrichment(m.Id, m.ComputerDnsName, m.OsPlatform, m.RiskScore, m.ExposureLevel, m.HealthStatus, m.RbacGroupName, m.MachineTags));
+                devices.Add(new DeviceEnrichment(m.Id, m.ComputerDnsName, m.OsPlatform, m.RiskScore, m.ExposureLevel, m.HealthStatus, m.RbacGroupName, m.MachineTags)
+                {
+                    VpnAddress = m.IpAddresses.Append(m.LastIpAddress).FirstOrDefault(ip => OnVpn(ip, options.CurrentValue.Enrichment.VpnRanges)),
+                });
             }
         }
 
         return incident.With(e => e with { Devices = devices });
     }
+
+    private static bool OnVpn(string? address, List<string>? ranges) =>
+        EntityValidator.IsIpAddress(address) && System.Net.IPAddress.TryParse(address, out var ip)
+        && (ranges ?? []).Any(r => IpRange.TryParse(r, out var range) && range!.Contains(ip));
 }
 
 /// <summary>

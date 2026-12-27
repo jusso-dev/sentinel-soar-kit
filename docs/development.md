@@ -225,6 +225,7 @@ All settings are app settings with `__` as the separator. Client values come fro
 | `Soar__NoiseReduction__DuplicateWindow` / `DefaultDryRunPeriod` | 1 day / 14 days | 7.10 |
 | `Soar__Phishing__CopySearchWindow`, `MaxCopies`, `ForcePasswordChangeWithoutRiskPolicy`, `CloseClean` | `7 days`, `200`, `false`, `true` | 7.1. The password change is off by default; it needs `User-PasswordProfile.ReadWrite.All`. |
 | `Soar__Enrichment__SignInTable`, `SignInLookback`, `RelatedIncidentLookback`, `MaxEntities` | `EntraIdSignInEvents`, `7 days`, `7 days`, `10` | 7.2 |
+| `Soar__Enrichment__VpnRanges__n` | none | Full-tunnel VPN ranges: isolation cards warn when the device is on one (6.3) |
 | `Soar__Licences__*` | see schema | `EntraIdP2` gates confirm compromised and user risk; `DefenderForOffice365Plan` 2 gates click follow-up; `DefenderForEndpointPlan` 0 skips device actions and enrichment. `DefenderForCloudApps` and `WorkloadIdPremium` are reserved. |
 | `Soar__Report__Schedule` | `0 0 22 * * 0` | Weekly report NCRONTAB, **UTC** (Flex Consumption has no `WEBSITE_TIME_ZONE`). Must exist or the host won't start; Bicep always sets it. |
 | `Soar__Report__EmailTo__n` | none | Also email the weekly report |

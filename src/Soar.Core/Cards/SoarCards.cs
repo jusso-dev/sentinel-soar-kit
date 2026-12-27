@@ -67,6 +67,7 @@ public enum NotifyKind
 /// <summary>Builds the kit's Teams cards (DESIGN.md 5.5, 6.6, 7.3, 7.7, 7.8, 7.11).</summary>
 public static class SoarCards
 {
+    public const string ActionCentreUrl = "https://security.microsoft.com/action-center/history";
     public const string TenantAllowBlockListUrl = "https://security.microsoft.com/tenantAllowBlockList";
 
     /// <summary>
@@ -140,6 +141,12 @@ public static class SoarCards
             .Text("Approve runs every action listed here, and nothing else.", subtle: true)
             // Never shortened: an approver can't agree to what isn't on the card. SplitForApproval keeps it short enough.
             .List(request.Steps.Select(DescribeStep), int.MaxValue, MaxStepText);
+
+        var toIsolate = request.Steps.Where(s => s.ActionName == ActionNames.IsolateDevice && s.Undo is null).Select(s => s.TargetId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var device in (incident?.Enrichment?.Devices ?? []).Where(d => d.VpnAddress is not null && toIsolate.Contains(d.MachineId)))
+        {
+            card.Text($"{device.ComputerDnsName ?? device.MachineId} is on the VPN ({device.VpnAddress}). Isolating it cuts the VPN, so it loses contact with Defender and can't be released from here until it's on another network.", color: "Attention");
+        }
 
         if (incident?.Enrichment is { } enrichment)
         {
@@ -218,6 +225,10 @@ public static class SoarCards
         {
             var actions = kind is NotifyKind.Undecided or NotifyKind.ProtectedTarget or NotifyKind.NotDone;
             card.Heading(actions ? "Not done" : "Notes", size: "Default").List(notes, actions ? 10 : 6, actions ? MaxStepText : 300);
+            if (actions)
+            {
+                card.OpenUrl("Defender action centre", ActionCentreUrl);
+            }
         }
 
         return card.OpenUrl("Open incident", incident.IncidentUrl).Build();

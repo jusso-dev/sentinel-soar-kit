@@ -266,6 +266,29 @@ public class IncidentWorkflowTests
         Assert.Empty(_kit.Notifications.Posted);
     }
 
+    [Theory]
+    [InlineData("10.8.0.12", true)]
+    [InlineData("10.9.0.12", false)]
+    public async Task The_approval_card_warns_when_a_device_to_isolate_is_on_the_vpn(string address, bool warns)
+    {
+        _kit.Config.Enrichment.VpnRanges = ["not a range", "10.8.0.0/16"];
+        var id = Fixtures.Incident("device-malware").Hosts[0].MachineId!;
+        _kit.Defender.Machines[id] = _kit.Defender.Machines[id] with { IpAddresses = ["192.0.2.4", address] };
+        var ops = new InProcessOperations(_kit, Approved);
+        await IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("device-malware"), PlaybookTypes.RespondDevice, "c"), "i", ops);
+
+        var card = Soar.Core.Cards.SoarCards.Approval(Assert.Single(ops.ApprovalRequests)).ToJsonString();
+        Assert.Equal(warns, card.Contains($"is on the VPN ({address})", StringComparison.Ordinal));
+        Assert.Contains("https://security.microsoft.com/action-center/history", _kit.Incidents.Comments[0].Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_run_that_touched_no_device_or_email_does_not_mention_the_action_centre()
+    {
+        await Run("identity-high", PlaybookTypes.RespondUser, Approved);
+        Assert.DoesNotContain("action-center", Assert.Single(_kit.Incidents.Comments).Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task An_isolation_still_pending_after_15_minutes_posts_a_card_and_can_still_be_undone()
     {

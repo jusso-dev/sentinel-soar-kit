@@ -72,7 +72,11 @@ public sealed record DeviceEnrichment(
     string? ExposureLevel,
     string? HealthStatus,
     string? DeviceGroup,
-    IReadOnlyList<string> Tags);
+    IReadOnlyList<string> Tags)
+{
+    /// <summary>The device's address inside one of the client's VPN ranges (<c>enrichment.vpnRanges</c>), or null.</summary>
+    public string? VpnAddress { get; init; }
+}
 
 public sealed record RelatedIncident(
     string IncidentName,

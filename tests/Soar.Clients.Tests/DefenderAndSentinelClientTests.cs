@@ -85,6 +85,19 @@ public class DefenderClientTests
         Assert.Equal((HttpMethod.Delete, $"{Base}indicators/995"), (_stub.Requests[0].Method, _stub.Requests[0].Url));
     }
 
+    [Theory]
+    [InlineData("""[{"ipAddress":"10.8.0.12","operationalStatus":"Up"},{"ipAddress":"10.1.1.1","operationalStatus":"Down"},{"ipAddress":"fe80::1"}]""", "10.8.0.12,fe80::1")]
+    [InlineData("null", "")]
+    [InlineData("\"odd\"", "")]
+    [InlineData("""[7,null,{},{"ipAddress":{}}]""", "")]
+    public async Task Reads_the_addresses_of_adapters_that_are_up_and_ignores_odd_ones(string addresses, string expected)
+    {
+        _stub.Respond(HttpStatusCode.OK, $$"""{"id":"m1","machineTags":["t"],"ipAddresses":{{addresses}}}""");
+        var machine = await Client.GetMachineAsync("m1", default);
+        Assert.Equal(expected, string.Join(',', machine!.IpAddresses));
+        Assert.Equal(["t"], machine.MachineTags);
+    }
+
     [Fact]
     public async Task Reads_what_became_of_an_action()
     {

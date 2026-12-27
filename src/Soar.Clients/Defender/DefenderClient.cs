@@ -30,8 +30,18 @@ public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defen
             Str(node, "riskScore"),
             Str(node, "lastIpAddress"),
             Str(node, "osPlatform"),
-            Str(node, "exposureLevel"));
+            Str(node, "exposureLevel"))
+        {
+            IpAddresses = UpAddresses(node),
+        };
     }
+
+    // Lenient, unlike the rest: this only feeds a warning, and the protected device guard reads the machine too. An odd entry
+    // here mustn't stop every device action.
+    private static List<string> UpAddresses(JsonNode node) =>
+        [.. (node["ipAddresses"] as JsonArray ?? []).OfType<JsonObject>()
+            .Where(a => a["operationalStatus"] is not JsonValue status || string.Equals(status.ToString(), "Up", StringComparison.OrdinalIgnoreCase))
+            .Select(a => a["ipAddress"] is JsonValue ip ? ip.ToString() : "").Where(ip => ip.Length > 0)];
 
     /// <summary>Pending or in-progress action of the same type, so we don't stack on AIR or attack disruption.</summary>
     public async Task<bool> HasPendingMachineActionAsync(string machineId, string actionType, CancellationToken ct)

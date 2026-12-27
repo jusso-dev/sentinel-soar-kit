@@ -81,6 +81,22 @@ Describe 'Test-ClientConfig' {
         $LASTEXITCODE | Should -Be 1
     }
 
+    It 'address range <Range> in <Section>: exit <Exit>' -ForEach @(
+        @{ Section = 'allowlist'; Key = 'ipRanges'; Range = '10.0.0'; Exit = 1 }
+        @{ Section = 'allowlist'; Key = 'ipRanges'; Range = '10.0.0.0/33'; Exit = 1 }
+        @{ Section = 'allowlist'; Key = 'ipRanges'; Range = '10.300.0.1'; Exit = 1 }
+        @{ Section = 'allowlist'; Key = 'ipRanges'; Range = '010.0.0.1'; Exit = 1 }
+        @{ Section = 'enrichment'; Key = 'vpnRanges'; Range = '2001:db8::/129'; Exit = 1 }
+        @{ Section = 'allowlist'; Key = 'ipRanges'; Range = '203.0.113.10'; Exit = 0 }
+        @{ Section = 'enrichment'; Key = 'vpnRanges'; Range = '10.8.0.1/16'; Exit = 0 }
+        @{ Section = 'enrichment'; Key = 'vpnRanges'; Range = '2001:db8::/32'; Exit = 0 }
+    ) {
+        $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c; $c[$Section][$Key] = @('192.0.2.0/24', $Range) }
+        $out = & $script:Script -Root $root -Client acme 6>&1 | Out-String
+        $LASTEXITCODE | Should -Be $Exit
+        if ($Exit) { $out | Should -Match ([regex]::Escape("$Section.$Key`: '$Range' isn't an address")) }
+    }
+
     It 'known-benign rule with <What>: exit <Exit>' -ForEach @(
         @{ What = 'the old titlePattern'; Exit = 0; Change = { param($r) $r.titlePattern = $r.alertNamePattern; $r.Remove('alertNamePattern') }; Say = '' }
         @{ What = 'both names'; Exit = 1; Change = { param($r) $r.titlePattern = 'Nessus*' }; Say = 'Remove titlePattern' }

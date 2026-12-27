@@ -55,7 +55,11 @@ public sealed record DefenderMachine(
     string? RiskScore = null,
     string? LastIpAddress = null,
     string? OsPlatform = null,
-    string? ExposureLevel = null);
+    string? ExposureLevel = null)
+{
+    /// <summary>The addresses of the network adapters that are up, VPN ones included.</summary>
+    public IReadOnlyList<string> IpAddresses { get; init; } = [];
+}
 
 public sealed record MachineActionResult(string Id, string Status);
 

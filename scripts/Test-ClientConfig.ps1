@@ -8,7 +8,9 @@
       - a client folder whose name doesn't match its "client" value;
       - a template value left in a client config: the all-zero GUID, the word REPLACE, or a contoso or
         example.com address. Each one is listed by its JSON path, so a new client sees everything left to fill
-        in at once. clients/_template is exempt (it is the placeholder file).
+        in at once. clients/_template is exempt (it is the placeholder file);
+      - an address range the responder can't read. It would skip the entry, so an address meant to be on the allowlist
+        could be blocked.
     Also checks clients/*/release.json against schemas/release.schema.json, and that a client with two environments says
     which one handles incidents.
 .PARAMETER Root
@@ -68,6 +70,18 @@ function Find-Placeholder {
     }
 }
 
+function Test-AddressRange {
+    # As Soar.Core's IpRange reads it: a whole address, and a prefix that fits it.
+    param([string] $Value)
+
+    $address, $bits = $Value -split '/', 2
+    $ip = $null
+    if (-not [System.Net.IPAddress]::TryParse($address, [ref]$ip)) { return $false }
+    $v4 = $ip.AddressFamily -eq 'InterNetwork'
+    if ($v4 -and $address -notmatch '^((0|[1-9]\d{0,2})\.){3}(0|[1-9]\d{0,2})$') { return $false }
+    return $null -eq $bits -or ($bits -match '^\d{1,3}$' -and [int]$bits -le ($v4 ? 32 : 128))
+}
+
 $schema = Join-Path $Root 'schemas/soar.config.schema.json'
 $clientsDir = Join-Path $Root 'clients'
 $searchRoot = $Client ? (Join-Path $clientsDir $Client) : $clientsDir
@@ -91,6 +105,16 @@ foreach ($file in $files) {
             if ($patterns.Count -ne 1) {
                 $valid = $false
                 $problems += "known-benign rule '$($rule['name'])' " + ($patterns.Count -eq 0 ? "needs an alertNamePattern: the name of the alert it's about" : 'has both alertNamePattern and titlePattern. Remove titlePattern, the old name')
+            }
+        }
+    }
+
+    if ($valid) {
+        $config = $json | ConvertFrom-Json -AsHashtable
+        foreach ($list in @('allowlist', 'ipRanges'), @('enrichment', 'vpnRanges')) {
+            foreach ($range in @(($config[$list[0]] ?? @{})[$list[1]] | Where-Object { $_ -and -not (Test-AddressRange $_) })) {
+                $valid = $false
+                $problems += "$($list -join '.'): '$range' isn't an address or range, so it would be ignored. Write it like 203.0.113.10 or 10.8.0.0/16"
             }
         }
     }

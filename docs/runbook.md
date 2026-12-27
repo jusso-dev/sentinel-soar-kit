@@ -151,7 +151,7 @@ The responder refuses the action, tags `soar-skipped:protected` and posts "an in
 - Plans with more than 20 approval steps split into sequential cards ("Card 1 of N") sharing one deadline. If posting a card fails, the responder releases its `asked-` lease so another run or retry can ask cleanly.
 - Time limits: 30 minutes for High incidents, 4 hours otherwise. On timeout nothing happens and the incident is tagged `soar-skipped:timed-out`.
 - If an approval card never appears: the approval workflow can't report a failed Teams post back to the responder (the card post and the wait for a response are one step), so the orchestration keeps waiting until the time limit and then skips with `soar-skipped:timed-out`. Check the Logic App's `approval` workflow run history and the Logic App run-failure alert; the usual cause is the `teams` connection needing re-authorisation. Notify and report cards don't have this gap: the post-card workflow returns an error when the Teams post fails, and the responder records the failure.
-- Before approving isolation: check the device isn't a server the business needs, and whether it's on a full-tunnel VPN (it will lose contact with Defender once isolated).
+- Before approving isolation: check the device isn't a server the business needs, and whether it's on a full-tunnel VPN (it will lose contact with Defender once isolated). The card says so when `enrichment.vpnRanges` in `soar.config.json` lists the VPN's ranges.
 
 ## Noise reduction rules (7.10)
 

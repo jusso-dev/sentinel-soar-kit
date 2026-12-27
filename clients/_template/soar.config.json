@@ -118,7 +118,8 @@
     "signInTable": "EntraIdSignInEvents",
     "signInLookback": "7.00:00:00",
     "relatedIncidentLookback": "7.00:00:00",
-    "maxEntities": 10
+    "maxEntities": 10,
+    "vpnRanges": []
   },
   "report": {
     "schedule": "0 0 22 * * 0",

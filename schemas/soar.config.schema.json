@@ -468,6 +468,14 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 50
+        },
+        "vpnRanges": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F:.]+(/\\d{1,3})?$"
+          },
+          "description": "Address ranges of a full-tunnel VPN, if the client has one. Isolating a device on it cuts the VPN and with it Defender, so the approval card warns about it."
         }
       }
     },

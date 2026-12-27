@@ -224,6 +224,12 @@ public sealed class EnrichmentOptions
     public TimeSpan SignInLookback { get; set; } = TimeSpan.FromDays(7);
     public TimeSpan RelatedIncidentLookback { get; set; } = TimeSpan.FromDays(7);
 
+    /// <summary>
+    /// Address ranges of the client's full-tunnel VPN. Isolating a device on one cuts the VPN and with it Defender, so the
+    /// approval card warns about it (DESIGN.md 6.3).
+    /// </summary>
+    public List<string> VpnRanges { get; set; } = [];
+
     private int _maxEntities = 10;
 
     /// <summary>Most users and devices enriched per incident.</summary>
