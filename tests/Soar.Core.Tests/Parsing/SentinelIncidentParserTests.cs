@@ -122,6 +122,27 @@ public class SentinelIncidentParserTests
     [Fact]
     public void Arm_id_check_is_case_insensitive_on_segment_names() =>
         Assert.True(SentinelIncidentParser.IsIncidentArmId(Kit.IncidentArmId.ToLowerInvariant()));
+
+    [Theory]
+    [InlineData("/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sec/providers/Microsoft.OperationalInsights/workspaces/law-sec", true)]
+    [InlineData("/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sec/providers/Microsoft.OperationalInsights/workspaces/law-sec/", true)]
+    [InlineData("/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sec/providers/Microsoft.OperationalInsights/workspaces/law-sec/providers/Microsoft.SecurityInsights/Incidents/1", false)]
+    [InlineData("/subscriptions/not-a-guid/resourceGroups/rg-sec/providers/Microsoft.OperationalInsights/workspaces/law-sec", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void Workspace_resource_id_is_validated(string? id, bool expected) =>
+        Assert.Equal(expected, SentinelIncidentParser.IsWorkspaceResourceId(id));
+
+    [Theory]
+    [InlineData("/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel", true)]
+    [InlineData("/SUBSCRIPTIONS/11111111-2222-3333-4444-555555555555/RESOURCEGROUPS/RG-SENTINEL/PROVIDERS/MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/LAW-SENTINEL/", true)]
+    [InlineData("/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel2", false)]
+    [InlineData("/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentine", false)]
+    [InlineData("/subscriptions/99999999-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel", false)]
+    [InlineData("not-a-workspace", false)]
+    [InlineData("", false)]
+    public void Incident_workspace_check_matches_exact_workspace_and_fails_closed(string workspace, bool expected) =>
+        Assert.Equal(expected, SentinelIncidentParser.IsInWorkspace(Kit.IncidentArmId, workspace));
 }
 
 public class NewEntityParsingTests

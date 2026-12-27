@@ -25,7 +25,7 @@ public abstract class JsonApiClient(HttpClient http, string apiName)
         return await ReadJsonAsync(response, ct).ConfigureAwait(false);
     }
 
-    /// <summary>The relative path of <c>@odata.nextLink</c>, or null. Refuses links to another host.</summary>
+    /// <summary>The relative path of <c>@odata.nextLink</c>, or null. Refuses links to another scheme, host or port.</summary>
     protected string? NextLink(JsonNode? page)
     {
         var link = (string?)page?["@odata.nextLink"];
@@ -34,8 +34,11 @@ public abstract class JsonApiClient(HttpClient http, string apiName)
             return null;
         }
 
-        var uri = new Uri(link);
-        if (Http.BaseAddress is null || !string.Equals(uri.Host, Http.BaseAddress.Host, StringComparison.OrdinalIgnoreCase))
+        if (!Uri.TryCreate(link, UriKind.Absolute, out var uri)
+            || Http.BaseAddress is null
+            || !string.Equals(uri.Scheme, Http.BaseAddress.Scheme, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(uri.Host, Http.BaseAddress.Host, StringComparison.OrdinalIgnoreCase)
+            || uri.Port != Http.BaseAddress.Port)
         {
             throw new ApiException($"{apiName} nextLink points at an unexpected host.");
         }

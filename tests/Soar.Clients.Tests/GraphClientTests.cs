@@ -88,10 +88,14 @@ public class GraphClientTests
         await Assert.ThrowsAsync<ApiException>(() => new GraphUserDirectory(_stub.Client(Base)).GetDirectoryRoleTemplateIdsAsync("u1", default));
     }
 
-    [Fact]
-    public async Task NextLink_to_another_host_is_refused()
+    [Theory]
+    [InlineData("https://evil.example/steal")]
+    [InlineData("http://graph.microsoft.com/v1.0/users?$skiptoken=x")]
+    [InlineData("https://graph.microsoft.com:8443/v1.0/users?$skiptoken=x")]
+    [InlineData("not a uri")]
+    public async Task NextLink_to_another_origin_or_bad_uri_is_refused(string nextLink)
     {
-        _stub.Respond(HttpStatusCode.OK, """{"value":[],"@odata.nextLink":"https://evil.example/steal"}""");
+        _stub.Respond(HttpStatusCode.OK, $$"""{"value":[],"@odata.nextLink":"{{nextLink}}"}""");
         await Assert.ThrowsAsync<ApiException>(() => new GraphUserDirectory(_stub.Client(Base)).GetDirectoryRoleTemplateIdsAsync("u1", default));
     }
 

@@ -86,6 +86,34 @@ public partial class AzureAdapterTests
         Assert.Matches(@"(?s)resource alertAdded .*for r in respondRules.*triggersWhen: 'Updated'.*arrayType: 'Alerts'", bicep);
     }
 
+    [Fact]
+    public void Main_bicep_scopes_the_responder_to_the_clients_workspace()
+    {
+        var main = File.ReadAllText(Path.Combine(RepoRoot(), "infra", "main.bicep"));
+        Assert.Contains("Soar__Callers__AllowedWorkspaceResourceId: sentinelWorkspaceResourceId", main, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("approval", "Post_adaptive_card_and_wait_for_a_response")]
+    [InlineData("approval", "Send_decision_to_responder")]
+    [InlineData("post-card", "Post_card_in_a_chat_or_channel")]
+    public void Workflow_actions_carrying_cards_or_decisions_hide_run_history_data(string workflow, string action)
+    {
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "infra", "workflows", workflow, "workflow.json")))!;
+        var props = json["definition"]!["actions"]![action]!["runtimeConfiguration"]!["secureData"]!["properties"]!.AsArray()
+            .Select(p => (string?)p).ToList();
+        Assert.Equal(["inputs", "outputs"], props);
+    }
+
+    [Fact]
+    public void Post_card_email_action_hides_run_history_data()
+    {
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "infra", "workflows", "post-card", "workflow.json")))!;
+        var props = json["definition"]!["actions"]!["Send_email_if_requested"]!["actions"]!["Send_an_email_(V2)"]!["runtimeConfiguration"]!["secureData"]!["properties"]!.AsArray()
+            .Select(p => (string?)p).ToList();
+        Assert.Equal(["inputs", "outputs"], props);
+    }
+
     private static string RepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

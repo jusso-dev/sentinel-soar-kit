@@ -312,6 +312,12 @@ public sealed class CallerOptions
     public string RequiredRole { get; set; } = "Responder.Invoke";
 
     /// <summary>
+    /// ARM resource ID of the Sentinel workspace this deployment serves (set by <c>infra/main.bicep</c>).
+    /// When set, incidents from any other workspace are refused (threat model R2). Empty accepts any valid workspace.
+    /// </summary>
+    public string AllowedWorkspaceResourceId { get; set; } = "";
+
+    /// <summary>
     /// Skip the caller check for local replay. Only honoured when the Functions host environment is
     /// Development; ignored everywhere else.
     /// </summary>

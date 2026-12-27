@@ -120,20 +120,49 @@ public static class SentinelIncidentParser
 
         var parts = value.Split('/');
         return parts.Length == 13
-            && parts[0].Length == 0
-            && parts[1].Equals("subscriptions", StringComparison.OrdinalIgnoreCase)
-            && EntityValidator.IsGuid(parts[2])
-            && parts[3].Equals("resourceGroups", StringComparison.OrdinalIgnoreCase)
-            && IsArmName(parts[4])
-            && parts[5].Equals("providers", StringComparison.OrdinalIgnoreCase)
-            && parts[6].Equals("Microsoft.OperationalInsights", StringComparison.OrdinalIgnoreCase)
-            && parts[7].Equals("workspaces", StringComparison.OrdinalIgnoreCase)
-            && IsArmName(parts[8])
+            && IsWorkspaceParts(parts)
             && parts[9].Equals("providers", StringComparison.OrdinalIgnoreCase)
             && parts[10].Equals("Microsoft.SecurityInsights", StringComparison.OrdinalIgnoreCase)
             && parts[11].Equals("Incidents", StringComparison.OrdinalIgnoreCase)
             && IsArmName(parts[12]);
     }
+
+    /// <summary>
+    /// <c>/subscriptions/{guid}/resourceGroups/{rg}/providers/Microsoft.OperationalInsights/workspaces/{ws}</c>
+    /// </summary>
+    public static bool IsWorkspaceResourceId(string? value)
+    {
+        if (value is null || value.Length > 400)
+        {
+            return false;
+        }
+
+        var parts = value.TrimEnd('/').Split('/');
+        return parts.Length == 9 && IsWorkspaceParts(parts);
+    }
+
+    /// <summary>Whether <paramref name="incidentArmId"/> belongs to <paramref name="workspaceResourceId"/>. Fails closed on invalid IDs.</summary>
+    public static bool IsInWorkspace(string? incidentArmId, string? workspaceResourceId)
+    {
+        if (!IsIncidentArmId(incidentArmId) || !IsWorkspaceResourceId(workspaceResourceId))
+        {
+            return false;
+        }
+
+        var prefix = workspaceResourceId!.TrimEnd('/') + "/providers/Microsoft.SecurityInsights/Incidents/";
+        return incidentArmId!.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsWorkspaceParts(string[] parts) =>
+        parts[0].Length == 0
+        && parts[1].Equals("subscriptions", StringComparison.OrdinalIgnoreCase)
+        && EntityValidator.IsGuid(parts[2])
+        && parts[3].Equals("resourceGroups", StringComparison.OrdinalIgnoreCase)
+        && IsArmName(parts[4])
+        && parts[5].Equals("providers", StringComparison.OrdinalIgnoreCase)
+        && parts[6].Equals("Microsoft.OperationalInsights", StringComparison.OrdinalIgnoreCase)
+        && parts[7].Equals("workspaces", StringComparison.OrdinalIgnoreCase)
+        && IsArmName(parts[8]);
 
     private static bool IsArmName(string part) =>
         part.Length is > 0 and <= 90 && part.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or '(' or ')');

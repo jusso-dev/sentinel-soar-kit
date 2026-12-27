@@ -75,6 +75,14 @@
             }
           },
           "path": "/v1.0/teams/conversation/adaptivecard/poster/Flow bot/location/@{encodeURIComponent('Channel')}"
+        },
+        "runtimeConfiguration": {
+          "secureData": {
+            "properties": [
+              "inputs",
+              "outputs"
+            ]
+          }
         }
       },
       "Posted": {
@@ -148,6 +156,14 @@
                 "Importance": "@{if(equals(triggerBody()?['priority'], true), 'High', 'Normal')}"
               },
               "path": "/v2/Mail"
+            },
+            "runtimeConfiguration": {
+              "secureData": {
+                "properties": [
+                  "inputs",
+                  "outputs"
+                ]
+              }
             }
           }
         },

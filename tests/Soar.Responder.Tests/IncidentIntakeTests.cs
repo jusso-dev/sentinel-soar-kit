@@ -1,12 +1,23 @@
+using System.Text;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.DurableTask.Client;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NSubstitute;
 using Soar.Core.Approvals;
 using Soar.Core.Model;
+using Soar.Core.Options;
+using Soar.Core.Playbooks;
 using Soar.Core.Security;
 using Soar.Core.State;
 using Soar.Core.Workflow;
 using Soar.Responder.Intake;
+using Soar.Responder.Triggers;
 using Soar.Testing;
 
 namespace Soar.Responder.Tests;
@@ -418,5 +429,90 @@ public class IncidentIntakeTests
         Assert.Equal(result.InstanceId, Assert.Single(_gateway.Again));
         await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondUser, Fixtures.Json("identity-high"), default);
         Assert.Single(_gateway.Again);
+    }
+
+    [Fact]
+    public async Task Workspace_restriction_accepts_only_the_configured_workspace()
+    {
+        _kit.Config.Callers.AllowedWorkspaceResourceId =
+            "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel";
+        Assert.Equal(202, (await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondUser, Fixtures.Json("identity-high"), default)).StatusCode);
+
+        var otherWorkspace = Fixtures.Json("identity-high").Replace("workspaces/law-sentinel", "workspaces/law-other", StringComparison.Ordinal);
+        Assert.Equal(403, (await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondUser, otherWorkspace, default)).StatusCode);
+        Assert.Equal(403, (await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondUndo, otherWorkspace, default)).StatusCode);
+        Assert.Single(_gateway.Started);
+    }
+
+    [Fact]
+    public async Task Malformed_configured_workspace_fails_closed()
+    {
+        _kit.Config.Callers.AllowedWorkspaceResourceId = "not-a-workspace";
+        Assert.Equal(403, (await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondUser, Fixtures.Json("identity-high"), default)).StatusCode);
+        Assert.Empty(_gateway.Started);
+    }
+
+    [Fact]
+    public async Task Multi_byte_utf8_payload_over_byte_limit_is_413()
+    {
+        // Each U+2603 snowman is 1 UTF-16 char but 3 UTF-8 bytes.
+        var body = new string('\u2603', (IncidentIntake.MaxBodyBytes / 3) + 1);
+        Assert.True(body.Length < IncidentIntake.MaxBodyBytes);
+        Assert.Equal(413, (await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondUser, body, default)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Request_body_reader_rejects_chunked_oversized_streams_without_content_length()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Body = new MemoryStream(new byte[1025]);
+        Assert.Null(context.Request.ContentLength);
+
+        var (tooLarge, bytes) = await RequestBody.ReadBytesAsync(context.Request, 1024, default);
+        Assert.True(tooLarge);
+        Assert.Empty(bytes);
+    }
+
+    [Fact]
+    public async Task Triggers_reject_unauthenticated_callers_before_reading_the_body_and_cap_chunked_bodies()
+    {
+        var services = new ServiceCollection()
+            .AddSingleton<IOptionsMonitor<SoarOptions>>(_kit.Options)
+            .AddSingleton<CallerAuthorizer>()
+            .AddSingleton(_kit.JsonPlaybooks)
+            .AddSingleton<IAlertLedger>(_kit.Ledger)
+            .AddSingleton<IHostEnvironment>(new Env(Environments.Production))
+            .AddSingleton<ILogger<IncidentIntake>>(NullLogger<IncidentIntake>.Instance)
+            .BuildServiceProvider();
+        var client = Substitute.For<DurableTaskClient>("test");
+
+        var unauth = new DefaultHttpContext();
+        unauth.Request.Body = new ThrowingStream();
+        var incidentUnauth = Assert.IsType<ObjectResult>(await new IncidentHttpTrigger(services).Run(unauth.Request, PlaybookTypes.Notify, client));
+        Assert.Equal(401, incidentUnauth.StatusCode);
+
+        var approvalUnauth = Assert.IsType<ObjectResult>(await new ApprovalCallbackTrigger(services).Run(unauth.Request, "inst", client));
+        Assert.Equal(401, approvalUnauth.StatusCode);
+
+        var oversizedApproval = new DefaultHttpContext();
+        oversizedApproval.Request.Headers[CallerAuthorizer.PrincipalHeader] = Valid;
+        oversizedApproval.Request.Body = new MemoryStream(new byte[RequestBody.MaxApprovalBytes + 1]);
+        var approval413 = Assert.IsType<StatusCodeResult>(await new ApprovalCallbackTrigger(services).Run(oversizedApproval.Request, "inst", client));
+        Assert.Equal(413, approval413.StatusCode);
+    }
+
+    private sealed class ThrowingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new InvalidOperationException("Body must not be read before auth.");
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => throw new InvalidOperationException("Body must not be read before auth.");
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

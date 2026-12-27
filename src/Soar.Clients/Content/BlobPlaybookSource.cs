@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Soar.Core.Playbooks;
 
@@ -82,8 +83,14 @@ public sealed class BlobPlaybookSource(Func<HttpClient> http, Uri bundleUrl, str
                     return Keep(PlaybookSet.Empty, null);
 
                 case HttpStatusCode.OK when response.Content.Headers.ContentLength is not > PlaybookBundle.MaxBytes:
-                    var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                    if (PlaybookBundle.Read(json, tenantId, out var error) is { } set)
+                    var (tooLarge, json) = await ReadBoundedUtf8Async(response.Content, PlaybookBundle.MaxBytes, ct).ConfigureAwait(false);
+                    if (tooLarge)
+                    {
+                        problem = $"The playbook bundle is over {PlaybookBundle.MaxBytes} bytes.";
+                        break;
+                    }
+
+                    if (PlaybookBundle.Read(json!, tenantId, out var error) is { } set)
                     {
                         Report(set);
                         return Keep(set, response.Headers.ETag?.ToString());
@@ -130,6 +137,30 @@ public sealed class BlobPlaybookSource(Func<HttpClient> http, Uri bundleUrl, str
         {
             // The monitoring alert on this text is in infra/modules/monitoringAlerts.bicep.
             logger.LogError("JSON playbook rejected: {Reason}", rejected);
+        }
+    }
+
+    private static async Task<(bool TooLarge, string? Text)> ReadBoundedUtf8Async(HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        var total = 0;
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return (false, Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length));
+            }
+
+            total += read;
+            if (total > maxBytes)
+            {
+                return (true, null);
+            }
+
+            buffer.Write(chunk, 0, read);
         }
     }
 

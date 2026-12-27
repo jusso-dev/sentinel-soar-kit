@@ -107,6 +107,32 @@ public sealed class BlobPlaybookSourceTests : IDisposable
         Assert.Empty((await _source.GetAsync(default)).Playbooks);
     }
 
+    [Fact]
+    public async Task Oversized_chunked_bundle_keeps_the_last_good_playbooks()
+    {
+        Ok(Bundle("c1"));
+        Assert.Equal("c1", (await _source.GetAsync(default)).Commit);
+
+        _time.Advance(TimeSpan.FromMinutes(2));
+        _stub.Respond(HttpStatusCode.OK, "", r => r.Content = new ChunkedStreamContent(PlaybookBundle.MaxBytes + 1024));
+        Assert.Equal("c1", (await _source.GetAsync(default)).Commit);
+    }
+
+    private sealed class ChunkedStreamContent(int totalBytes) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            throw new NotSupportedException();
+
+        protected override Task<Stream> CreateContentReadStreamAsync() =>
+            Task.FromResult<Stream>(new MemoryStream(new byte[totalBytes]));
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
     public void Dispose() => _source.Dispose();
 }
 

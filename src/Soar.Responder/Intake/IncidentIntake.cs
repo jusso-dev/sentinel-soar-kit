@@ -1,3 +1,4 @@
+using System.Text;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -58,7 +59,7 @@ public sealed class IncidentIntake(
             return new(404, "Unknown playbook type.");
         }
 
-        if (body.Length > MaxBodyBytes)
+        if (Encoding.UTF8.GetByteCount(body) > MaxBodyBytes)
         {
             return new(413, "Body too large.");
         }
@@ -67,6 +68,13 @@ public sealed class IncidentIntake(
         {
             logger.LogWarning("Rejected {Playbook} payload: {Error}", playbook, error);
             return new(400, error ?? "Invalid payload.");
+        }
+
+        var allowedWorkspace = options.CurrentValue.Callers.AllowedWorkspaceResourceId;
+        if (!string.IsNullOrWhiteSpace(allowedWorkspace) && !SentinelIncidentParser.IsInWorkspace(incident!.IncidentArmId, allowedWorkspace))
+        {
+            logger.LogWarning("Rejected {Playbook} incident {Incident}: workspace does not match configured workspace", playbook, incident.IncidentArmId);
+            return new(403, "Incident is not from this deployment's Sentinel workspace.");
         }
 
         // 202 whatever happens below, unless trying again would help: a Logic App retry or a re-trigger must not fail
@@ -204,7 +212,7 @@ public sealed class IncidentIntake(
         return new(202, "Decision received.", instanceId);
     }
 
-    private IntakeResult? Authorize(string? principalHeader)
+    internal IntakeResult? Authorize(string? principalHeader)
     {
         if (options.CurrentValue.Callers.AllowUnauthenticatedLocal && environment.IsDevelopment())
         {

@@ -13,7 +13,8 @@ namespace PhishStarter;
 public sealed class SoftDeletePhishFunction(PhishRemediator remediator)
 {
     public const string Route = "phish/soft-delete";
-    private const long MaxBodyBytes = 64 * 1024;
+    public const int MaxBodyBytes = 64 * 1024;
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     [Function("SoftDeletePhish")]
     public async Task<IActionResult> Run(
@@ -25,10 +26,35 @@ public sealed class SoftDeletePhishFunction(PhishRemediator remediator)
             return new StatusCodeResult(StatusCodes.Status413PayloadTooLarge);
         }
 
+        byte[] raw;
+        using (var buffer = new MemoryStream())
+        {
+            var chunk = new byte[8192];
+            var total = 0;
+            while (true)
+            {
+                var read = await req.Body.ReadAsync(chunk, req.HttpContext.RequestAborted).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
+                if (total > MaxBodyBytes)
+                {
+                    return new StatusCodeResult(StatusCodes.Status413PayloadTooLarge);
+                }
+
+                buffer.Write(chunk, 0, read);
+            }
+
+            raw = buffer.ToArray();
+        }
+
         SoftDeleteRequest? body;
         try
         {
-            body = await req.ReadFromJsonAsync<SoftDeleteRequest>(req.HttpContext.RequestAborted).ConfigureAwait(false);
+            body = JsonSerializer.Deserialize<SoftDeleteRequest>(raw, Json);
         }
         catch (JsonException)
         {

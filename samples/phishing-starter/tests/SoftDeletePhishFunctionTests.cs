@@ -26,6 +26,25 @@ public class SoftDeletePhishFunctionTests
         Assert.Equal("dryRun", Assert.IsType<SoftDeleteResult>(result.Value).Status);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Oversized_body_gets_413_with_or_without_content_length(bool includeContentLength)
+    {
+        var context = new DefaultHttpContext();
+        var bytes = new byte[SoftDeletePhishFunction.MaxBodyBytes + 1];
+        context.Request.Method = "POST";
+        context.Request.ContentType = "application/json";
+        if (includeContentLength)
+        {
+            context.Request.ContentLength = bytes.Length;
+        }
+
+        context.Request.Body = new MemoryStream(bytes);
+        var result = Assert.IsType<StatusCodeResult>(await Function().Run(context.Request));
+        Assert.Equal(StatusCodes.Status413PayloadTooLarge, result.StatusCode);
+    }
+
     private static SoftDeletePhishFunction Function() =>
         new(new PhishRemediator(new HttpClient(new NeverHandler()), new NoCredential(), new PhishSettings(DryRun: true), NullLogger<PhishRemediator>.Instance));
 

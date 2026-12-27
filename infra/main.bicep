@@ -391,6 +391,7 @@ var infraSettings = union(smokeTest ? { Soar__Callers__AllowedAppIds__101: smoke
   Soar__GitSha: gitSha
   Soar__Clients__ManagedIdentityClientId: identity.outputs.clientId
   Soar__Clients__SentinelWorkspaceId: sentinelWorkspace.properties.customerId
+  Soar__Callers__AllowedWorkspaceResourceId: sentinelWorkspaceResourceId
   Soar__Clients__AuditEndpoint: audit.outputs.dceEndpoint
   Soar__Clients__AuditRuleId: audit.outputs.dcrImmutableId
   Soar__Clients__StateTableEndpoint: storage.outputs.funcTableEndpoint
