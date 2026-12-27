@@ -120,6 +120,9 @@ public sealed record EmailEnrichment
     /// <summary>Attachments on the reported messages that Defender or threat intelligence flagged.</summary>
     public int FlaggedAttachments { get; init; }
 
+    /// <summary>False when somebody may have opened a flagged attachment and it couldn't be looked for. Then "nobody" means "unknown".</summary>
+    public bool OpensChecked { get; init; }
+
     /// <summary>Devices that have had a flagged attachment, and whose session it was in.</summary>
     public IReadOnlyList<AttachmentOpen> Opened { get; init; } = [];
 }

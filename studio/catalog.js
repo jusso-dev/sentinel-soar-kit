@@ -25,6 +25,14 @@ globalThis.SOAR_CATALOG = {
           "sources": [
             "email"
           ]
+        },
+        {
+          "name": "usersWhoOpened",
+          "scope": "User",
+          "phrase": "everyone who opened a flagged attachment",
+          "sources": [
+            "email"
+          ]
         }
       ],
       "parameters": []
@@ -49,6 +57,14 @@ globalThis.SOAR_CATALOG = {
           "name": "usersWhoClicked",
           "scope": "User",
           "phrase": "everyone who reached a link in the emails",
+          "sources": [
+            "email"
+          ]
+        },
+        {
+          "name": "usersWhoOpened",
+          "scope": "User",
+          "phrase": "everyone who opened a flagged attachment",
           "sources": [
             "email"
           ]
@@ -79,6 +95,14 @@ globalThis.SOAR_CATALOG = {
           "sources": [
             "email"
           ]
+        },
+        {
+          "name": "usersWhoOpened",
+          "scope": "User",
+          "phrase": "everyone who opened a flagged attachment",
+          "sources": [
+            "email"
+          ]
         }
       ],
       "parameters": []
@@ -103,6 +127,14 @@ globalThis.SOAR_CATALOG = {
           "name": "usersWhoClicked",
           "scope": "User",
           "phrase": "everyone who reached a link in the emails",
+          "sources": [
+            "email"
+          ]
+        },
+        {
+          "name": "usersWhoOpened",
+          "scope": "User",
+          "phrase": "everyone who opened a flagged attachment",
           "sources": [
             "email"
           ]
@@ -643,6 +675,24 @@ globalThis.SOAR_CATALOG = {
       "source": "email",
       "description": "How many people reached a link in the emails on this incident.",
       "example": "2",
+      "levels": []
+    },
+    {
+      "name": "incident.usersWhoOpenedCount",
+      "kind": "Number",
+      "scope": "Incident",
+      "source": "email",
+      "description": "How many people opened, saved or ran an attachment that Defender or threat intelligence flagged. Needs Defender for Endpoint Plan 2.",
+      "example": "1",
+      "levels": []
+    },
+    {
+      "name": "incident.fileDeviceCount",
+      "kind": "Number",
+      "scope": "Incident",
+      "source": "files",
+      "description": "On how many devices the most widespread file on this incident has been in the last 30 days. Needs Defender for Endpoint Plan 2.",
+      "example": "5",
       "levels": []
     },
     {

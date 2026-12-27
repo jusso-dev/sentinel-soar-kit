@@ -402,8 +402,8 @@
       }
       if (!checkFact(where, c.fact)) return;
       const info = factInfo(c.fact);
-      if (targetName === 'usersWhoClicked' && info.scope === 'User' && info.source) {
-        add(where, `${c.fact} is only looked up for accounts on the incident, not for usersWhoClicked.`);
+      if (['usersWhoClicked', 'usersWhoOpened'].includes(targetName) && info.scope === 'User' && info.source) {
+        add(where, `${c.fact} is only looked up for accounts on the incident, not for ${targetName}.`);
       }
       if (ops.length === 0) { add(where, `Say what ${c.fact} should be.`); return; }
       if (ops.length > 1) { add(where, `Use only one of ${or(ops)}. Add a second condition for the other.`); return; }
@@ -577,6 +577,7 @@
     for (const c of whens.flatMap(w => w.items)) if (operatorOf(c) && factInfo(c.fact) && !(c.fact in given)) given[c.fact] = exampleFor(c);
     if (targets.has('indicators') && !('indicator.threatIntelMatch' in given)) given['indicator.threatIntelMatch'] = true;
     if (targets.has('usersWhoClicked')) given['incident.usersWhoClickedCount'] ??= 1;
+    if (targets.has('usersWhoOpened')) given['incident.usersWhoOpenedCount'] ??= 1;
 
     const outcome = { automatic: new Set(), approval: new Set() };
     p.steps.forEach((s, i) => {

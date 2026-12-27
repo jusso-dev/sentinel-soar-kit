@@ -509,6 +509,8 @@
             "incident.threatIntelMatch",
             "incident.involvesProtectedIdentity",
             "incident.usersWhoClickedCount",
+            "incident.usersWhoOpenedCount",
+            "incident.fileDeviceCount",
             "time.businessHours",
             "user.name",
             "user.riskLevel",
@@ -552,6 +554,8 @@
             "Any indicator or email sender on the incident is in the client's threat intelligence.",
             "Any account on the incident is protected (break-glass, admin or in the protected group).",
             "How many people reached a link in the emails on this incident.",
+            "How many people opened, saved or ran an attachment that Defender or threat intelligence flagged. Needs Defender for Endpoint Plan 2.",
+            "On how many devices the most widespread file on this incident has been in the last 30 days. Needs Defender for Endpoint Plan 2.",
             "It's inside the client's business hours (soar.config.json, businessHours).",
             "The user's sign-in name.",
             "Entra ID Protection's risk level for the user. Needs Entra ID P2.",
@@ -724,6 +728,7 @@
           "enum": [
             "accounts",
             "usersWhoClicked",
+            "usersWhoOpened",
             "suspiciousInboxRules",
             "riskyAppConsents",
             "devices",
@@ -782,7 +787,8 @@
               "to": {
                 "enum": [
                   "accounts",
-                  "usersWhoClicked"
+                  "usersWhoClicked",
+                  "usersWhoOpened"
                 ]
               },
               "with": {
@@ -810,7 +816,8 @@
               "to": {
                 "enum": [
                   "accounts",
-                  "usersWhoClicked"
+                  "usersWhoClicked",
+                  "usersWhoOpened"
                 ]
               },
               "with": {
@@ -843,7 +850,8 @@
               "to": {
                 "enum": [
                   "accounts",
-                  "usersWhoClicked"
+                  "usersWhoClicked",
+                  "usersWhoOpened"
                 ]
               },
               "with": {
@@ -871,7 +879,8 @@
               "to": {
                 "enum": [
                   "accounts",
-                  "usersWhoClicked"
+                  "usersWhoClicked",
+                  "usersWhoOpened"
                 ]
               },
               "with": {

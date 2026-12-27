@@ -166,6 +166,11 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
             return UsersWhoClicked(context, notes);
         }
 
+        if (step.To == PlaybookActions.UsersWhoOpened)
+        {
+            return UsersWhoOpened(context, notes);
+        }
+
         if (step.To == PlaybookActions.Devices || step.To == PlaybookActions.Files)
         {
             return Devices(step, context, licences, notes);
@@ -206,6 +211,19 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
 
         return [.. email.Clicks.Where(c => c.Reached && EntityValidator.IsUpn(c.UserPrincipalName))
             .Select(c => c.UserPrincipalName).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)
+            .Select(upn => new Target(TargetKind.User, upn, upn, context with { Account = new AccountEntity(upn, null) }))];
+    }
+
+    private static List<Target> UsersWhoOpened(FactContext context, List<string> notes)
+    {
+        if (context.Enrichment?.Email is not { } email || (!email.OpensChecked && email.Opened.Count == 0))
+        {
+            notes.Add("Who opened a flagged attachment couldn't be checked, so there's nobody to act on.");
+            return [];
+        }
+
+        return [.. email.Opened.Select(o => o.UserPrincipalName).Where(EntityValidator.IsUpn).OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)
             .Select(upn => new Target(TargetKind.User, upn, upn, context with { Account = new AccountEntity(upn, null) }))];
     }
 

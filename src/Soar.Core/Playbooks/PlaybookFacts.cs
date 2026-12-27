@@ -112,6 +112,7 @@ public static class SourceNames
     public const string Users = "users";
     public const string SignIns = "sign-ins";
     public const string Devices = "devices";
+    public const string Files = "files";
     public const string ThreatIntel = "threat intel";
     public const string Related = "related incidents";
     public const string Email = "email";
@@ -168,6 +169,14 @@ public static class PlaybookFacts
                 && (people > 0 || e.UnattributedClicks == 0)
                 ? FactValue.Number(people)
                 : FactValue.Unknown),
+        Number("incident.usersWhoOpenedCount", FactScope.Incident, SourceNames.Email, "How many people opened, saved or ran an attachment that Defender or threat intelligence flagged. Needs Defender for Endpoint Plan 2.", "1",
+            c => c.Enrichment?.Email is { OpensChecked: true } e
+                && e.Opened.Select(o => o.UserPrincipalName).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Count() is var people
+                && (people > 0 || e.Opened.Count == 0)
+                ? FactValue.Number(people)
+                : FactValue.Unknown),
+        Number("incident.fileDeviceCount", FactScope.Incident, SourceNames.Files, "On how many devices the most widespread file on this incident has been in the last 30 days. Needs Defender for Endpoint Plan 2.", "5",
+            c => c.Ran(SourceNames.Files) ? FactValue.Number(c.Enrichment!.Files.Select(f => f.Devices).DefaultIfEmpty(0).Max()) : FactValue.Unknown),
         YesNo("time.businessHours", FactScope.Incident, null, "It's inside the client's business hours (soar.config.json, businessHours).",
             c => FactValue.YesNo(c.Config.BusinessHours.IsWithin(c.Enrichment?.EnrichedAt ?? DateTimeOffset.UtcNow))),
 

@@ -154,6 +154,24 @@ public class PlaybookPlannerTests
     }
 
     [Theory]
+    [InlineData(true, "bob", "bob@contoso.com", "1")]
+    [InlineData(true, "", "", "0")]
+    [InlineData(true, "nobody named", "", null)]
+    [InlineData(false, "", "", null)]
+    public void Users_who_opened_a_flagged_attachment_are_a_target_and_nobody_is_only_known_when_checked(bool isChecked, string opened, string targets, string? count)
+    {
+        var incident = With("phish-malicious", e => e with
+        {
+            Email = new EmailEnrichment { OpensChecked = isChecked, Opened = opened.Length == 0 ? [] : [new(opened == "bob" ? Kit.BobUpn : null, "ws-1", null), new(opened == "bob" ? Kit.BobUpn : null, "ws-2", null)] },
+        });
+        var plan = Plan("""{ "do": "revoke-sessions", "to": "usersWhoOpened" }""", incident);
+        Assert.Equal(targets, string.Join(',', plan.Steps.Select(s => s.TargetId)));
+        Assert.Equal(!isChecked, plan.Notes.Any(n => n.Contains("couldn't be checked", StringComparison.Ordinal)));
+        var value = PlaybookFacts.Read("incident.usersWhoOpenedCount", new FactContext(incident, new Soar.Core.Options.SoarOptions()));
+        Assert.Equal(count, value.Known ? Assert.Single(value.Items) : null);
+    }
+
+    [Theory]
     [InlineData(false, 0, "0")]
     [InlineData(false, 1, null)]
     [InlineData(true, 1, "1")]

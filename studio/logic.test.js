@@ -237,6 +237,9 @@ test('lookup column operators include doesNotContain and writeTest handles edge 
   assert.ok(ipBlock.expect.approval.includes('block-indicator'));
   const clickers = logic.writeTest(basePlaybook({ steps: [{ do: 'revoke-sessions', to: 'usersWhoClicked' }] }));
   assert.equal(clickers.given['incident.usersWhoClickedCount'], 1);
+  const openers = logic.writeTest(basePlaybook({ steps: [{ do: 'revoke-sessions', to: 'usersWhoOpened' }] }));
+  assert.equal(openers.given['incident.usersWhoOpenedCount'], 1);
+  assert.match(problemText({ steps: [{ do: 'revoke-sessions', to: 'usersWhoOpened', when: { fact: 'user.riskLevel', is: 'high' } }] }), /not for usersWhoOpened/);
   assert.ok(clickers.expect.automatic.includes('revoke-sessions'));
 });
 

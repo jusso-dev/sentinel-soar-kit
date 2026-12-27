@@ -65,7 +65,7 @@ To give one client its own version, put a file with the same name in `clients/<c
 | `data-exfiltration` | A large or unusual download or share. Could be an attacker, or someone leaving | `tag-incident`, `add-incident-task`, `notify-teams` | `revoke-sessions` |
 | `executive-watch` | Medium and high incidents that involve senior people. Edit the job titles to suit | `notify-teams`, `tag-incident` | Nothing |
 | `leaked-credentials` | The user's password was found in a leak | `revoke-sessions`, `add-incident-task` | `force-password-change` |
-| `malicious-file` | A bad file on a device. Removes it, and stops it running anywhere else | `block-indicator`, `run-av-scan` | `quarantine-file` |
+| `malicious-file` | A bad file on a device. Removes it, stops it running anywhere else, and pages someone when it's on five devices or more | `block-indicator`, `run-av-scan`, `notify-teams` | `quarantine-file` |
 | `mfa-fatigue` | Repeated MFA prompts. The attacker already has the password | `revoke-sessions`, `add-incident-task` | `force-password-change`, `confirm-compromised` |
 | `out-of-hours-high` | High incidents outside business hours go to the priority channel | `notify-teams` | Nothing |
 | `password-spray` | One password tried on many accounts. Acts only on the accounts Entra ID sees as risky | `revoke-sessions`, `add-incident-task`, `notify-teams` | `force-password-change` |
@@ -227,10 +227,10 @@ The JSON chooses actions. It can't switch off the kit's own rules, which are in 
 
 | `do` | What it does | `to` | By itself | Undo | `with` |
 |---|---|---|---|---|---|
-| `revoke-sessions` | Sign the user out everywhere | `accounts`, `usersWhoClicked` | Yes | No | None |
-| `disable-user` | Disable the account | `accounts`, `usersWhoClicked` | Never | Yes | None |
-| `confirm-compromised` | Mark the user as compromised | `accounts`, `usersWhoClicked` | Yes | Yes | None |
-| `force-password-change` | Force a password change | `accounts`, `usersWhoClicked` | Never | Yes | None |
+| `revoke-sessions` | Sign the user out everywhere | `accounts`, `usersWhoClicked`, `usersWhoOpened` | Yes | No | None |
+| `disable-user` | Disable the account | `accounts`, `usersWhoClicked`, `usersWhoOpened` | Never | Yes | None |
+| `confirm-compromised` | Mark the user as compromised | `accounts`, `usersWhoClicked`, `usersWhoOpened` | Yes | Yes | None |
+| `force-password-change` | Force a password change | `accounts`, `usersWhoClicked`, `usersWhoOpened` | Never | Yes | None |
 | `delete-inbox-rule` | Delete suspicious inbox rules | `suspiciousInboxRules` | Never | No | None |
 | `revoke-oauth-grant` | Revoke risky app consents | `riskyAppConsents` | Never | Yes | None |
 | `isolate-device` | Isolate the device | `devices` | Never | Yes | `isolationType` (optional) |
@@ -265,6 +265,8 @@ The JSON chooses actions. It can't switch off the kit's own rules, which are in 
 | `incident.threatIntelMatch` | yes or no | Any indicator or email sender on the incident is in the client's threat intelligence. |
 | `incident.involvesProtectedIdentity` | yes or no | Any account on the incident is protected (break-glass, admin or in the protected group). |
 | `incident.usersWhoClickedCount` | number | How many people reached a link in the emails on this incident. |
+| `incident.usersWhoOpenedCount` | number | How many people opened, saved or ran an attachment that Defender or threat intelligence flagged. Needs Defender for Endpoint Plan 2. |
+| `incident.fileDeviceCount` | number | On how many devices the most widespread file on this incident has been in the last 30 days. Needs Defender for Endpoint Plan 2. |
 | `time.businessHours` | yes or no | It's inside the client's business hours (soar.config.json, businessHours). |
 | `user.name` | text | The user's sign-in name. |
 | `user.riskLevel` | level: none, low, medium, high | Entra ID Protection's risk level for the user. Needs Entra ID P2. |

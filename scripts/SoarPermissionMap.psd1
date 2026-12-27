@@ -104,6 +104,7 @@
         'inbox rules'          = @{ Graph = @('MailboxSettings.Read') }
         'oauth grants'         = @{ Graph = @('Application.Read.All') }
         'sign-ins'             = @{}  # ThreatHunting.Read.All
+        'files'                = @{}  # ThreatHunting.Read.All
         'email'                = @{}  # ThreatHunting.Read.All
         'threat intel'         = @{}  # Log Analytics Reader (Azure role)
         'related incidents'    = @{}  # Log Analytics Reader (Azure role)

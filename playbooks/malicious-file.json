@@ -11,7 +11,12 @@
   "steps": [
     { "do": "quarantine-file", "because": "{{incident.title}} on {{device.name}}" },
     { "do": "block-indicator", "when": { "fact": "indicator.type", "is": "file" }, "because": "File from: {{incident.title}}" },
-    { "do": "run-av-scan", "because": "Check {{device.name}} for anything the file dropped" }
+    { "do": "run-av-scan", "because": "Check {{device.name}} for anything the file dropped" },
+    {
+      "do": "notify-teams",
+      "when": { "fact": "incident.fileDeviceCount", "atLeast": 5 },
+      "with": { "message": "The file is on {{incident.fileDeviceCount}} devices, not only the ones on this incident.", "priority": true }
+    }
   ],
   "tests": [
     {
@@ -25,6 +30,12 @@
       "incident": { "alertName": "Malware was detected on a device", "devices": ["ws-0042"], "files": ["87662bc3d60e4200ceaf7aae249d1c343f4b83c9"] },
       "given": { "indicator.threatIntelMatch": false },
       "expect": { "automatic": ["run-av-scan"], "approval": ["quarantine-file", "block-indicator"] }
+    },
+    {
+      "name": "A file on many devices pages someone",
+      "incident": { "alertName": "Malware was detected on a device", "devices": ["ws-0042"], "files": ["87662bc3d60e4200ceaf7aae249d1c343f4b83c9"] },
+      "given": { "indicator.threatIntelMatch": true, "incident.fileDeviceCount": 12 },
+      "expect": { "automatic": ["block-indicator", "run-av-scan", "notify-teams"], "approval": ["quarantine-file"] }
     },
     {
       "name": "Needs a file on the incident",

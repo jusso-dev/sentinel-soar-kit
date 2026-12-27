@@ -356,14 +356,14 @@ public static partial class PlaybookReader
 
         private void CheckScopes(PlaybookCondition? when, PlaybookTarget target, string where)
         {
-            if (target != PlaybookActions.UsersWhoClicked)
+            if (target != PlaybookActions.UsersWhoClicked && target != PlaybookActions.UsersWhoOpened)
             {
                 return;
             }
 
             foreach (var fact in when?.Facts.Where(f => PlaybookFacts.TryGet(f, out var d) && d.Scope == FactScope.User && d.Source is not null).Distinct() ?? [])
             {
-                Error(where, $"{fact} is only looked up for accounts on the incident, not for usersWhoClicked.");
+                Error(where, $"{fact} is only looked up for accounts on the incident, not for {target.Name}.");
             }
         }
 

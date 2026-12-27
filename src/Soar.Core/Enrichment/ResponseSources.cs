@@ -104,6 +104,7 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
             .Concat(hashes.Where(tiHits.Contains)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var flagged = allFlagged.Where(EntityValidator.IsSha256).ToList();
         var opened = new List<AttachmentOpen>();
+        var opensChecked = allFlagged.Count == 0;
         if (flagged.Count > 0 && config.Licences.DefenderForEndpointPlan >= 2)
         {
             try
@@ -111,6 +112,7 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
                 var opens = await hunting.QueryAsync(HuntingQueries.AttachmentOpens(flagged, window), window, ct).ConfigureAwait(false);
                 opened = [.. opens.Select(r => new AttachmentOpen(
                     EntityValidator.IsUpn(r.Str("Upn")) ? r.Str("Upn") : null, r.Str("DeviceName") ?? "an unnamed device", r.Date("Timestamp")))];
+                opensChecked = flagged.Count == allFlagged.Count;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -150,7 +152,7 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
 
         return incident.With(e => e with
         {
-            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked, UnattributedClicks = unattributed, CopiesTruncated = truncated, ArtefactsTruncated = artefactsTruncated, FlaggedAttachments = allFlagged.Count, Opened = opened },
+            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked, UnattributedClicks = unattributed, CopiesTruncated = truncated, ArtefactsTruncated = artefactsTruncated, FlaggedAttachments = allFlagged.Count, OpensChecked = opensChecked, Opened = opened },
             ThreatIntelMatches = [.. e.ThreatIntelMatches.Concat(toCheck.Where(tiHits.Contains)).Distinct(StringComparer.OrdinalIgnoreCase)],
             Notes = [.. e.Notes, .. notes],
         });

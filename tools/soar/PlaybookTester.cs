@@ -153,12 +153,14 @@ internal sealed class PlaybookTester(string root)
 
     /// <summary>
     /// Stand-ins for the things steps act on that aren't on the incident: every account has one suspicious inbox rule and
-    /// one risky app consent, no account is protected, and as many people clicked as the test says.
+    /// one risky app consent, no account is protected, and as many people clicked, or opened an attachment, as the test says.
     /// </summary>
     private static IncidentContext Pretend(IncidentContext incident, IReadOnlyDictionary<string, FactValue> given)
     {
-        var clicked = given.TryGetValue("incident.usersWhoClickedCount", out var c) && c.Items.Count == 1
+        int People(string fact) => given.TryGetValue(fact, out var c) && c.Items.Count == 1
             && int.TryParse(c.Items[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? Math.Clamp(n, 0, 1000) : 0;
+        bool Known(string fact) => !given.TryGetValue(fact, out var value) || value.Known;
+        var (clicked, opened) = (People("incident.usersWhoClickedCount"), People("incident.usersWhoOpenedCount"));
         return incident with
         {
             Enrichment = new IncidentEnrichment
@@ -169,9 +171,11 @@ internal sealed class PlaybookTester(string root)
                 // Graph names the principal by object ID, and the planner drops a grant that doesn't, so a UPN-only account gets a made-up one.
                 OAuthGrants = [.. incident.Accounts.Select((a, i) => new OAuthGrantFinding($"testGrant{i:D8}", "app", "Test app", null, "sp", "graph", "Principal",
                     EntityValidator.IsGuid(a.ObjectId) ? a.ObjectId : $"00000000-0000-4000-8000-{i + 1:D12}", a.Upn, ["Mail.Read"], ["Mail.Read"]))],
-                Email = incident.MailMessages.Count == 0 && clicked == 0 ? null : new EmailEnrichment
+                Email = incident.MailMessages.Count == 0 && clicked == 0 && opened == 0 ? null : new EmailEnrichment
                 {
-                    ClicksChecked = given.TryGetValue("incident.usersWhoClickedCount", out var known) ? known.Known : true,
+                    ClicksChecked = Known("incident.usersWhoClickedCount"),
+                    OpensChecked = Known("incident.usersWhoOpenedCount"),
+                    Opened = [.. Enumerable.Range(1, opened).Select(i => new AttachmentOpen($"opened{i}@contoso.com", $"ws-{i:D4}", Now))],
                     Clicks = [.. Enumerable.Range(1, clicked).Select(i => new UrlClick($"clicked{i}@contoso.com", "https://bad.example/", "ClickAllowed", ["Phish"], Now, null))],
                 },
             },

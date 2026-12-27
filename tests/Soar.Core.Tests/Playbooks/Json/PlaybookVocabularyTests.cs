@@ -49,7 +49,7 @@ public class PlaybookVocabularyTests
         [
             new ProtectedAccountSource(_kit.IdentityGuard, _kit.Options), new ThreatIntelEnrichmentSource(_kit.ThreatIntel),
             new UserEnrichmentSource(_kit.Profiles, _kit.Directory, _kit.Options), new SignInEnrichmentSource(_kit.Hunting, _kit.Options),
-            new DeviceEnrichmentSource(_kit.Defender, _kit.Options), new RelatedIncidentSource(_kit.SentinelLogs, _kit.Options),
+            new DeviceEnrichmentSource(_kit.Defender, _kit.Options), new FileEnrichmentSource(_kit.Hunting), new RelatedIncidentSource(_kit.SentinelLogs, _kit.Options),
             new EmailEnrichmentSource(_kit.Hunting, _kit.ThreatIntel, _kit.Options), new InboxRuleEnrichmentSource(_kit.MailboxRules, _kit.Options),
             new OAuthGrantEnrichmentSource(_kit.OAuthGrants, _kit.Directory, _kit.Options),
         ];
@@ -91,7 +91,8 @@ public class PlaybookVocabularyTests
             Enrichment = new IncidentEnrichment
             {
                 EnrichedAt = now,
-                Sources = [SourceNames.Users, SourceNames.SignIns, SourceNames.Devices, SourceNames.ThreatIntel, SourceNames.Related, SourceNames.Email, SourceNames.ProtectedIdentities],
+                Sources = [SourceNames.Users, SourceNames.SignIns, SourceNames.Devices, SourceNames.Files, SourceNames.ThreatIntel, SourceNames.Related, SourceNames.Email, SourceNames.ProtectedIdentities],
+                Files = [new("abc", 2, [], null), new("def", 7, [], null)],
                 Users = [new(Kit.AliceId, Kit.AliceUpn, "Alice", "Finance", "Chief Financial Officer", true, "High", ["Global Administrator"])],
                 SignIns = [new(Kit.AliceUpn, 40, 25, ["AU", "RU"], [], [], now)],
                 Devices = [new(Kit.Workstation, "ws-0042", "Windows11", "high", "Medium", "Active", "Laptops", ["kiosk"])],
@@ -99,6 +100,8 @@ public class PlaybookVocabularyTests
                 ProtectedAccounts = ["alice"],
                 Email = new EmailEnrichment
                 {
+                    OpensChecked = true,
+                    Opened = [new(Kit.AliceUpn, "ws-1", now), new(Kit.AliceUpn, "ws-2", now), new(Kit.BobUpn, "ws-3", now), new(null, "ws-4", now)],
                     ClicksChecked = true,
                     Clicks = [new(Kit.AliceUpn, "u", "ClickAllowed", [], now, null), new(Kit.AliceUpn, "u2", "ClickAllowed", [], now, null), new(Kit.BobUpn, "u", "ClickBlocked", [], now, null)],
                 },
@@ -111,7 +114,7 @@ public class PlaybookVocabularyTests
             ["incident.title"] = "Travel", ["incident.alertNames"] = "Impossible travel", ["incident.severity"] = "High", ["incident.products"] = "Microsoft Sentinel", ["incident.tags"] = "vip",
             ["incident.tactics"] = "InitialAccess", ["incident.number"] = "1042", ["incident.accountCount"] = "1", ["incident.deviceCount"] = "1",
             ["incident.relatedCount"] = "2", ["incident.repeatCount"] = "1", ["incident.threatIntelMatch"] = "true", ["incident.involvesProtectedIdentity"] = "true",
-            ["incident.usersWhoClickedCount"] = "1", ["time.businessHours"] = "true",
+            ["incident.usersWhoClickedCount"] = "1", ["incident.usersWhoOpenedCount"] = "2", ["incident.fileDeviceCount"] = "7", ["time.businessHours"] = "true",
             ["user.name"] = Kit.AliceUpn, ["user.riskLevel"] = "high", ["user.department"] = "Finance", ["user.jobTitle"] = "Chief Financial Officer",
             ["user.enabled"] = "true", ["user.isAdmin"] = "true", ["user.roles"] = "Global Administrator",
             ["signIns.count"] = "40", ["signIns.failures"] = "25", ["signIns.countryCount"] = "2", ["signIns.countries"] = "AU, RU",

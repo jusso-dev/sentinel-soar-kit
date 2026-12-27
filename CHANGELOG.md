@@ -27,6 +27,7 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - Approval cards say how many devices have had a file in the last 30 days, and warn when a device to be isolated is on the VPN.
 - People who opened a phishing attachment that was flagged are followed up like people who clicked a link, and the card names the devices.
 - The weekly report names data connectors and automation rules that are failing, counts cards that couldn't be posted, and lists known-benign rules that need a review.
+- JSON playbooks can act on `usersWhoOpened`, and check `incident.usersWhoOpenedCount` and `incident.fileDeviceCount`. The `malicious-file` playbook sends a priority card when the file is on five devices or more.
 - `soar check <file>` checks one playbook, and `soar check --json` prints the results for scripts.
 - The incident comment links to the Defender action centre.
 

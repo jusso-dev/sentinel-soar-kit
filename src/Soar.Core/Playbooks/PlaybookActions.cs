@@ -44,6 +44,7 @@ public static class PlaybookActions
 {
     public static PlaybookTarget Accounts { get; } = new("accounts", FactScope.User, "every account on the incident", []);
     public static PlaybookTarget UsersWhoClicked { get; } = new("usersWhoClicked", FactScope.User, "everyone who reached a link in the emails", [SourceNames.Email]);
+    public static PlaybookTarget UsersWhoOpened { get; } = new("usersWhoOpened", FactScope.User, "everyone who opened a flagged attachment", [SourceNames.Email]);
     public static PlaybookTarget Devices { get; } = new("devices", FactScope.Device, "every device on the incident", []);
     public static PlaybookTarget Files { get; } = new("filesOnDevices", FactScope.Device, "every file (SHA-1) on the incident, on every device on the incident", []);
     public static PlaybookTarget Indicators { get; } = new("indicators", FactScope.Indicator, "every IP, domain, URL and file hash on the incident", [SourceNames.ThreatIntel]);
@@ -55,13 +56,13 @@ public static class PlaybookActions
     public static IReadOnlyList<PlaybookAction> All { get; } =
     [
         new(ActionNames.RevokeSessions, "Sign the user out everywhere", "Sign out", "Revokes the user's sign-in sessions. They sign in again; nothing is lost.",
-            true, false, [Accounts, UsersWhoClicked], [], []),
+            true, false, [Accounts, UsersWhoClicked, UsersWhoOpened], [], []),
         new(ActionNames.DisableUser, "Disable the account", "Disable", "Blocks sign-in until someone enables the account again.",
-            false, true, [Accounts, UsersWhoClicked], [], []),
+            false, true, [Accounts, UsersWhoClicked, UsersWhoOpened], [], []),
         new(ActionNames.ConfirmCompromised, "Mark the user as compromised", "Mark as compromised", "Sets the user to high risk in Entra ID Protection, so risk-based Conditional Access applies. Needs Entra ID P2.",
-            true, true, [Accounts, UsersWhoClicked], [], []),
+            true, true, [Accounts, UsersWhoClicked, UsersWhoOpened], [], []),
         new(ActionNames.ForcePasswordChange, "Force a password change", "Force a password change for", "The user must set a new password at next sign-in.",
-            false, true, [Accounts, UsersWhoClicked], [], []),
+            false, true, [Accounts, UsersWhoClicked, UsersWhoOpened], [], []),
         new(ActionNames.DeleteInboxRule, "Delete suspicious inbox rules", "Delete", "Deletes inbox rules that forward mail outside or hide replies. The rule's definition is kept in the audit row.",
             false, false, [InboxRules], [], []),
         new(ActionNames.RevokeOAuthGrant, "Revoke risky app consents", "Revoke", "Removes a user's consent to an app that can read mail or files.",
