@@ -130,7 +130,7 @@ public class NewWorkflowTests
         [
             new JsonObject
             {
-                ["IncidentName"] = "orig", ["IncidentNumber"] = 50, ["Title"] = "Impossible travel activity", ["SameAlerts"] = true,
+                ["IncidentName"] = "orig", ["IncidentNumber"] = 50, ["Title"] = "Impossible travel activity", ["Severity"] = "High", ["SameAlerts"] = true,
                 ["SharedEntities"] = new JsonArray(Kit.AliceUpn), ["CreatedTime"] = _kit.Time.GetUtcNow().AddHours(-2).ToString("o", System.Globalization.CultureInfo.InvariantCulture),
             },
         ];

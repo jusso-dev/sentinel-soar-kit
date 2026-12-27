@@ -128,7 +128,7 @@ An undone action is audited as `<action>:rollback`, with who approved it.
 | `soar-skipped:allowlisted` | Indicator on the client allowlist |
 | `soar-skipped:already-pending` | The same Defender machine action was already pending |
 | `soar-clean` | Phishing report judged clean (7.1) and closed as false positive |
-| `soar-duplicate` | Likely duplicate of an earlier incident with the same alerts and a shared entity (7.10); no Teams card |
+| `soar-duplicate` | Likely duplicate of an earlier incident with the same alerts and a shared entity (7.10). No Teams card if the earlier one would have had one |
 | `soar-would-close` | Matches a known-benign rule still in its DryRun period (7.10); comment only |
 | `soar-audit` | The kit raised this incident about itself: a protected target, runaway automation or a failed action. JSON playbooks skip these, so they can't set themselves off |
 | `soar-breakglass`, `soar-privileged-role`, `soar-oauth-consent` | Set by the 7.7, 7.8 and 7.9 analytics rules. Break-glass and privileged-role incidents get a priority card. |

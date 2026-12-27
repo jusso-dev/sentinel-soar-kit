@@ -458,7 +458,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         var priorityLabel = incident.Labels.Contains(IncidentLabels.BreakGlass, StringComparer.OrdinalIgnoreCase)
             || incident.Labels.Contains(IncidentLabels.PrivilegedRole, StringComparer.OrdinalIgnoreCase);
 
-        var duplicate = false;
+        var alreadyTold = false;
         if (config.IsQuickWinEnabled(QuickWins.NoiseReduction) && !priorityLabel)
         {
             if (PlanKnownBenign(ctx) is { } close)
@@ -467,7 +467,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
                 return [close];
             }
 
-            duplicate = MarkDuplicate(ctx);
+            alreadyTold = MarkDuplicate(ctx);
         }
 
         var priority = incident.Labels.Contains(IncidentLabels.BreakGlass, StringComparer.OrdinalIgnoreCase) && config.IsQuickWinEnabled(QuickWins.BreakGlassPage)
@@ -482,7 +482,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
             return steps;
         }
 
-        if (duplicate)
+        if (alreadyTold)
         {
             return steps;
         }
@@ -550,6 +550,10 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         return CloseStep(incident, IncidentClassification.BenignPositive, $"Matches {name}.");
     }
 
+    /// <summary>
+    /// Labels a repeat of an earlier incident. True when somebody was told about that one, so they needn't be told again: a
+    /// Medium one in the night got no card, and leaving out the next one too would mean nobody ever hears of either.
+    /// </summary>
     private static bool MarkDuplicate(PlanContext ctx)
     {
         var window = ctx.Config.NoiseReduction.DuplicateWindow;
@@ -588,7 +592,12 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
                 && StringComparer.OrdinalIgnoreCase.Compare(r.IncidentName, selfName) < 0;
         }
 
-        var original = (ctx.Incident.Enrichment?.RelatedIncidents ?? [])
+        bool HadCard(RelatedIncident r) =>
+            Enum.TryParse<IncidentSeverity>(r.Severity, ignoreCase: true, out var severity)
+            && severity >= ctx.Incident.Severity
+            && (severity == IncidentSeverity.High || (severity == IncidentSeverity.Medium && ctx.Config.BusinessHours.IsWithin(r.CreatedTime)));
+
+        var earlier = (ctx.Incident.Enrichment?.RelatedIncidents ?? [])
             .Where(r => r.SameAlerts
                 && (r.SharedEntities?.Count ?? 0) > 0
                 && !(selfName.Length > 0 && string.Equals(r.IncidentName, selfName, StringComparison.OrdinalIgnoreCase))
@@ -597,17 +606,20 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
             .OrderBy(r => r.CreatedTime)
             .ThenBy(r => r.IncidentNumber ?? int.MaxValue)
             .ThenBy(r => r.IncidentName, StringComparer.OrdinalIgnoreCase)
-            .FirstOrDefault();
-        if (original is null)
+            .ToList();
+        if (earlier.Count == 0)
         {
             return false;
         }
 
+        var (original, told) = (earlier[0], earlier.Any(HadCard));
+
         ctx.Labels.Add(IncidentLabels.Duplicate);
         ctx.Notes.Add($"Likely duplicate of incident #{original.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? original.IncidentName} "
             + string.Create(CultureInfo.InvariantCulture, $"(same alerts and entity {original.SharedEntities![0]}, {original.CreatedTime:yyyy-MM-dd HH:mm} UTC)")
-            + (original.IncidentUrl is null ? "" : $": {original.IncidentUrl}") + ". No Teams card.");
-        return true;
+            + (original.IncidentUrl is null ? "" : $": {original.IncidentUrl}")
+            + (told ? ". No Teams card." : ". That one got no Teams card, or was less severe, so this one is treated as new."));
+        return told;
     }
 
     private static PlannedStep CloseStep(IncidentContext incident, IncidentClassification classification, string comment) =>

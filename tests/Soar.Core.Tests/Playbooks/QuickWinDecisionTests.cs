@@ -229,6 +229,22 @@ public class NotifyDecisionTests
         Assert.Contains(plan.Notes, n => n.Contains("duplicate of incident #50", StringComparison.Ordinal));
     }
 
+    /// <summary>It's 09:00 on Monday, and business hours start at 08:00.</summary>
+    [Theory]
+    [InlineData("identity-medium", "Medium", 30, null)]
+    [InlineData("identity-medium", "Medium", 180, "Severity")]
+    [InlineData("identity-medium", "High", 180, null)]
+    [InlineData("identity-high", "Medium", 30, "Severity")]
+    [InlineData("identity-high", null, 30, "Severity")]
+    public void A_duplicate_still_gets_a_card_when_nobody_was_told_about_the_first(string fixture, string? firstSeverity, int minutesAgo, string? card)
+    {
+        var related = Related(TimeSpan.FromMinutes(minutesAgo));
+        var plan = Plan(fixture, enrichment: related with { RelatedIncidents = [related.RelatedIncidents[0] with { Severity = firstSeverity }] });
+
+        Assert.Equal(card, Kind(plan));
+        Assert.Contains(IncidentLabels.Duplicate, plan.Labels);
+    }
+
     [Theory]
     [InlineData(30, true)]
     [InlineData(3, false)]
