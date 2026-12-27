@@ -519,7 +519,7 @@ Justin rates phishing as the biggest win: it comes up often and the response is 
 
 | | |
 |---|---|
-| What | Timer-triggered Function every Monday 8:00am client local time. Posts a Teams card and emails a short report: incidents by severity, actions taken, approvals and timeouts, failures, skipped-protected count, mean time to contain, rules still in DryRun, data connectors and automation rules that are failing (from `SentinelHealth`), Teams cards that couldn't be posted, and known-benign rules past their review date or within 14 days of it. |
+| What | Timer-triggered Function every Monday 8:00am client local time. Posts a Teams card and emails a short report: incidents by severity, actions taken, approvals and timeouts, failures, skipped-protected count, mean time to contain, rules still in DryRun, data connectors and automation rules that are failing (from `SentinelHealth`), Teams cards that couldn't be posted, known-benign rules past their review date or within 14 days of it, and the kit's Defender blocks that end this week. |
 | Value | Medium. Proves the kit works and catches silent breakage. |
 | Risk | None |
 | Mode | Auto |
@@ -946,7 +946,7 @@ As built, two steps moved: the fan-out cap is applied by the decision engine whe
 - `DecisionEngine` tests driven by fixture incidents, so a rule change shows exactly which incidents change outcome. **Built**, including a snapshot across every fixture and playbook.
 - Contract tests for the Logic App payload shape, using captured trigger payloads. **Built** against sanitised payloads; replace with real captured payloads from the dev tenant (K0).
 - Serialisation tests for everything that crosses a Durable boundary. Added after the first local run found the Durable data converter couldn't read enums.
-- The Functions glue (triggers, activities, orchestrator adapter) has no unit tests. It's checked with `func start`, Azurite and `tools/replay` (11.5).
+- The Functions glue (triggers, activities, orchestrator adapter) has unit tests over substitutes. The full host is also checked with `func start`, Azurite and `tools/replay` (11.5).
 
 ### 11.5 Local development
 
@@ -962,7 +962,20 @@ As built, two steps moved: the fan-out cap is applied by the decision engine whe
 
 **Built and tested locally:** everything in sections 5 to 9 and 10 to 13, as listed in the README. That covers the responder (13 actions, guards, decision engine for all seven playbook types, enrichment, cards, weekly report), `infra/` (both network tiers, every module in section 12, Logic App workflows, automation and analytics rules, Lighthouse), `scripts/` (section 12 list plus `ConvertTo-AppSettings.ps1`, `New-ResponderAppRegistration.ps1` and a shared permission map), and `ci.yml`, `release.yml` and `deploy-client.yml`. Checks: 536 .NET tests, 133 Pester tests, zero build, Bicep, PSScriptAnalyzer or actionlint warnings, and a local Functions host run through every playbook including the approval round trip.
 
-**Not built:** the optional later phases (PowerShell sender block, C# Teams bot). The MFA fatigue template now ships as the JSON playbook `mfa-fatigue`. **Done:** a dev-tenant deployment without Defender licences, tested with Sentinel-made incidents (`docs/dev-testing.md`). Section 19 lists what still needs a tenant with Defender.
+**Not built.** The gaps found by checking what sections 5 to 10 promise against the code on 27 December 2026.
+
+| What | Section | What it needs |
+|---|---|---|
+| Reading Defender AIR's verdict and pending actions for a phishing report | 7.0, 7.1, C8 | Knowing whether an API offers them (section 19) |
+| Telling the person who reported a phish what came of it | 7.1 step 8 | A way to send mail without broad `Mail.Send` |
+| Telling a user's manager about a suspicious inbox rule | 7.6 | A decision: the client has to want it, and mail to a manager can tip off an insider |
+| Risk detections next to the user's risk level | 5.4 | A new Graph permission, `IdentityRiskEvent.Read.All` |
+| Clicks outside Safe Links, from `DeviceNetworkEvents` | 7.1 step 5 | A rule for which hosts count. A phish also links to ordinary sites |
+| Threat actor context from `ThreatIntelObjects`, and MDTI articles | 5.4 | A tenant whose tables show what the connectors deliver |
+| One approval card per phished user | 7.1 step 6 | A decision: they share one card per incident today, 20 actions at most |
+| The optional later phases: PowerShell sender block, C# Teams bot | 6.5, 5.5 | A decision |
+
+ The MFA fatigue template now ships as the JSON playbook `mfa-fatigue`. **Done:** a dev-tenant deployment without Defender licences, tested with Sentinel-made incidents (`docs/dev-testing.md`). Section 19 lists what still needs a tenant with Defender.
 
 **Decisions the code made.** These need Justin's confirmation; each is one place in `DecisionEngine` or `ModePolicy` to change.
 

@@ -238,6 +238,26 @@ public static class SentinelQueries
         | take 1000
         """;
 
+    /// <summary>
+    /// What the kit blocked in Defender that stops being blocked within the next week, going by when it was blocked. Leaves out
+    /// blocks that were undone since.
+    /// </summary>
+    public static string BlocksEnding(int expiryDays)
+    {
+        var days = Math.Max(1, expiryDays);
+        var (all, ending) = (Kql.Minutes(TimeSpan.FromDays(days)), Kql.Minutes(TimeSpan.FromDays(Math.Max(0, days - 7))));
+        return $"""
+            let undone = SoarAudit_CL | where TimeGenerated > ago({all}) and Action == "{ActionNames.BlockIndicator}:rollback" and Result == "Succeeded" | distinct Target;
+            SoarAudit_CL
+            | where TimeGenerated > ago({all}) and Action == "{ActionNames.BlockIndicator}" and Result == "Succeeded"
+            | where Target !in (undone)
+            | summarize Blocked = max(TimeGenerated) by Target
+            | where Blocked <= ago({ending})
+            | order by Blocked asc
+            | take 200
+            """;
+    }
+
     /// <summary>Incidents by severity, and mean minutes from creation to the kit's first successful action.</summary>
     public static string IncidentSummary(TimeSpan window) =>
         $"""

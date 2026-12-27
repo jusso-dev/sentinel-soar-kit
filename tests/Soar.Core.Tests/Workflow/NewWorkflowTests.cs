@@ -169,7 +169,10 @@ public class WeeklyReportTests
     private static JsonObject Health(string type, string name, int failures, bool failing) =>
         new() { ["Type"] = type, ["Name"] = name, ["Failures"] = failures, ["Failing"] = failing ? 1 : 0 };
 
+    private JsonObject[] _blocks = [];
+
     private void Script() => _kit.SentinelLogs.Respond = q => q.Contains("SentinelHealth", StringComparison.Ordinal) ? _health
+        : q.Contains("block-indicator:rollback", StringComparison.Ordinal) ? _blocks
         : q.Contains("SoarAudit_CL\n| where TimeGenerated", StringComparison.Ordinal) && !q.Contains("SecurityIncident", StringComparison.Ordinal)
         ? [new JsonObject { ["Actions"] = 9, ["Approved"] = 3, ["TimedOut"] = 1, ["Denied"] = 2, ["Failures"] = 1, ["SkippedProtected"] = 1, ["DryRun"] = 4, ["DryRunActions"] = "[\"isolate-device\",\"close-incident\"]", ["CardsFailed"] = 2 }]
         : [new JsonObject { ["Incidents"] = 12, ["High"] = 2, ["Medium"] = 5, ["Low"] = 4, ["Informational"] = 1, ["MeanMinutesToContain"] = 17.5 }];
@@ -220,6 +223,20 @@ public class WeeklyReportTests
     }
 
     [Fact]
+    public async Task Lists_the_blocks_that_end_this_week_and_looks_back_far_enough_to_find_them()
+    {
+        _kit.Config.Indicators.ExpiryDays = 45;
+        _blocks = [new() { ["Target"] = "203.0.113.50" }, new() { ["Target"] = "<b>bad.example" }];
+        Script();
+        var report = await _kit.Reports.RunAsync(default);
+
+        Assert.Equal(["203.0.113.50", "<b>bad.example"], report!.BlocksEnding);
+        Assert.Contains("Defender blocks that end this week (2)", Assert.Single(_kit.Notifications.Posted).Card.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("<b>bad", SoarCards.ReportHtml(report), StringComparison.Ordinal);
+        Assert.Equal(TimeSpan.FromDays(46), _kit.SentinelLogs.Queries.Single(q => q.Query.Contains("block-indicator:rollback", StringComparison.Ordinal)).Timespan);
+    }
+
+    [Fact]
     public async Task Lists_known_benign_rules_that_stopped_or_are_about_to()
     {
         Script();
@@ -264,7 +281,7 @@ public class WeeklyReportTests
     {
         _kit.SentinelLogs.Throw = new InvalidOperationException("LA down");
         var report = await _kit.Reports.RunAsync(default);
-        Assert.Equal(3, report!.Notes.Count);
+        Assert.Equal(4, report!.Notes.Count);
         Assert.Null(report.HealthReporting);
         Assert.Contains("couldn", Assert.Single(_kit.Notifications.Posted).Card.ToJsonString(), StringComparison.Ordinal);
     }

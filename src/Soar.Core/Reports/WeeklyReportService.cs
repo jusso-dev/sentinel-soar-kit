@@ -57,6 +57,9 @@ public sealed class WeeklyReportService(
             notes.Add("Sentinel has no health data, so a broken data connector wouldn't show here. Turn on auditing and health monitoring in Sentinel's settings.");
         }
 
+        var expiry = options.CurrentValue.Indicators.ExpiryDays;
+        var ending = await QueryAsync(SentinelQueries.BlocksEnding(expiry), "blocks", "blocks about to end aren't listed", notes, ct, TimeSpan.FromDays(expiry + 1)).ConfigureAwait(false);
+
         double? mttc = incidents?["MeanMinutesToContain"] is JsonValue v
             && double.TryParse(v.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
             && double.IsFinite(d)
@@ -73,6 +76,7 @@ public sealed class WeeklyReportService(
             notes)
         {
             CardsFailed = Int(audit, "CardsFailed"),
+            BlocksEnding = [.. (ending ?? []).Select(r => r.Str("Target")).OfType<string>()],
             RulesToReview = [.. (options.CurrentValue.NoiseReduction.KnownBenign ?? []).Where(r => r.IsExpired(now + ReviewNotice))
                 .OrderBy(r => r.ReviewBy ?? DateTimeOffset.MinValue).Select(r => $"\"{r.Name}\" (owner {r.Owner}): " + (r.ReviewBy is not { } due
                     ? "no review date, so it closes nothing"
@@ -89,11 +93,11 @@ public sealed class WeeklyReportService(
         await QueryAsync(query, what, "those figures show as zero", notes, ct).ConfigureAwait(false) is [var first, ..] ? first : null;
 
     /// <summary>Null when the query failed, with a note that says what that leaves out.</summary>
-    private async Task<IReadOnlyList<JsonObject>?> QueryAsync(string query, string what, string consequence, List<string> notes, CancellationToken ct)
+    private async Task<IReadOnlyList<JsonObject>?> QueryAsync(string query, string what, string consequence, List<string> notes, CancellationToken ct, TimeSpan? timespan = null)
     {
         try
         {
-            return await logs.QueryAsync(query, Window, ct).ConfigureAwait(false);
+            return await logs.QueryAsync(query, timespan ?? Window, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

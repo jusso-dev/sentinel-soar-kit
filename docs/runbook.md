@@ -178,7 +178,7 @@ Posted to Teams (and emailed if `report.emailTo` is set) on the `report.schedule
 
 - Membership of `SOAR-Protected-Identities` and `SOAR-Approvers`
 - Allowlists and protected device tags and groups
-- Indicators created by the kit that are about to expire or should be removed
+- Indicators created by the kit that should be removed. The weekly report lists the ones that end within a week
 - Logic App Teams connection health (service account password and MFA). "Cards not posted" in the weekly report is the sign it has gone
 - Data connectors and automation rules listed under "Failing or silent" in the weekly report
 - Rules and JSON playbooks still in DryRun (the workbook lists them)

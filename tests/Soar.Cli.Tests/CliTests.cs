@@ -112,6 +112,7 @@ public sealed class CliTests : IDisposable
             Soar.Core.Queries.SentinelQueries.AuditSummary(TimeSpan.FromDays(7)),
             Soar.Core.Queries.SentinelQueries.IncidentSummary(TimeSpan.FromDays(7)),
             Soar.Core.Queries.SentinelQueries.Health(TimeSpan.FromDays(7)),
+            Soar.Core.Queries.SentinelQueries.BlocksEnding(30),
             LookupQuery.Build("SigninLogs | where tolower(UserPrincipalName) in (accounts) | count", incident),
         };
 
