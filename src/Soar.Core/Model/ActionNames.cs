@@ -35,6 +35,12 @@ public static class ActionNames
     public static IReadOnlyList<string> NotAResponse { get; } = [NotifyTeams, AddIncidentTask, TagIncident, AssignIncident, SetIncidentSeverity];
 
     /// <summary>
+    /// Containment that Defender accepts first and carries out later, so the workflow checks that it happened. A scan or an
+    /// investigation package contains nothing, and can take hours. Implemented by <see cref="Actions.IConfirmableAction"/>.
+    /// </summary>
+    public static IReadOnlyList<string> Confirmed { get; } = [IsolateDevice, RestrictAppExecution, QuarantineFile];
+
+    /// <summary>
     /// The app-setting key for a per-action switch: <c>isolate-device</c> becomes <c>IsolateDevice</c>,
     /// so the setting is <c>Soar__Actions__IsolateDevice__Enabled</c>.
     /// </summary>

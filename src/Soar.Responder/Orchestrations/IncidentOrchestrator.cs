@@ -58,6 +58,14 @@ internal sealed class DurableWorkflowOperations(TaskOrchestrationContext context
     public Task WriteBackAsync(WriteBackInput input) =>
         context.CallActivityAsync(nameof(SoarActivities.WriteBackActivity), input, Retry);
 
+    public Task<IReadOnlyList<ActionResult?>> ConfirmAsync(ConfirmInput input) =>
+        context.CallActivityAsync<IReadOnlyList<ActionResult?>>(nameof(SoarActivities.ConfirmActivity), input, Retry);
+
+    public Task WriteConfirmationAsync(WriteBackInput input) =>
+        context.CallActivityAsync(nameof(SoarActivities.WriteConfirmationActivity), input, Retry);
+
+    public Task DelayAsync(TimeSpan delay) => context.CreateTimer(delay, CancellationToken.None);
+
     public DateTimeOffset UtcNow => context.CurrentUtcDateTime.Kind == DateTimeKind.Local
         ? new DateTimeOffset(context.CurrentUtcDateTime).ToUniversalTime()
         : new DateTimeOffset(context.CurrentUtcDateTime, TimeSpan.Zero);

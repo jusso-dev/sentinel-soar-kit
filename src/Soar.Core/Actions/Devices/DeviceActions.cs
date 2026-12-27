@@ -39,6 +39,27 @@ public abstract class DeviceActionBase(ActionServices services, ProtectedDeviceG
         return ActionResult.Succeeded($"{MachineActionType} submitted (status {action.Status}).", action.Id);
     }
 
+    /// <summary>What became of an action Defender accepted (<see cref="IConfirmableAction"/>).</summary>
+    public async Task<ActionResult?> ConfirmAsync(ActionRequest request, ActionResult submitted, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(submitted);
+        if (string.IsNullOrWhiteSpace(submitted.ExternalId)
+            || await Defender.GetMachineActionAsync(submitted.ExternalId, ct).ConfigureAwait(false) is not { } action)
+        {
+            return null;
+        }
+
+        if (string.Equals(action.Status, MachineActionStatuses.Succeeded, StringComparison.OrdinalIgnoreCase))
+        {
+            return ActionResult.Succeeded($"{MachineActionType} confirmed by Defender.", action.Id);
+        }
+
+        return MachineActionStatuses.DidNotHappen.Contains(action.Status, StringComparer.OrdinalIgnoreCase)
+            ? await DidNotHappenAsync(request, $"Defender accepted {MachineActionType}, but it ended as {action.Status}.", ct).ConfigureAwait(false)
+            : null;
+    }
+
     protected abstract Task<MachineActionResult> RunMachineActionAsync(ActionRequest request, string comment, CancellationToken ct);
 
     protected static string Comment(ActionRequest request) =>
@@ -62,7 +83,7 @@ public abstract class DeviceActionBase(ActionServices services, ProtectedDeviceG
 /// <c>Selective</c>. Rollback releases it.
 /// </summary>
 public sealed class IsolateDeviceAction(ActionServices services, ProtectedDeviceGuard guard, IDefenderClient defender)
-    : DeviceActionBase(services, guard, defender)
+    : DeviceActionBase(services, guard, defender), IConfirmableAction
 {
     public const string IsolationTypeParameter = "isolationType";
 
@@ -123,7 +144,7 @@ public sealed class CollectPackageAction(ActionServices services, ProtectedDevic
 /// device keeps its network. Always approval-gated. Rollback removes the restriction. Machine.RestrictExecution.
 /// </summary>
 public sealed class RestrictAppExecutionAction(ActionServices services, ProtectedDeviceGuard guard, IDefenderClient defender)
-    : DeviceActionBase(services, guard, defender)
+    : DeviceActionBase(services, guard, defender), IConfirmableAction
 {
     public override string Name => ActionNames.RestrictAppExecution;
     public override TimeSpan? DoneFor => DoneForToday;
@@ -152,7 +173,7 @@ public sealed class RestrictAppExecutionAction(ActionServices services, Protecte
 /// Defender portal, so there's no rollback. Machine.StopAndQuarantine.
 /// </summary>
 public sealed class QuarantineFileAction(ActionServices services, ProtectedDeviceGuard guard, AllowlistGuard allowlist, IDefenderClient defender)
-    : DeviceActionBase(services, guard, defender)
+    : DeviceActionBase(services, guard, defender), IConfirmableAction
 {
     public const string Sha1Parameter = "sha1";
 

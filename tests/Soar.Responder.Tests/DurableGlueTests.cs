@@ -146,6 +146,15 @@ public class DurableGlueTests
         Assert.Same(approvalCheck, await ops.ValidateApprovalAsync(validateInput));
         await ops.AuditNotRunAsync(writeBackInput);
         await ops.WriteBackAsync(writeBackInput);
+        var confirmInput = new ConfirmInput(Input, writeBackInput.Outcomes);
+        IReadOnlyList<ActionResult?> confirmed = [null];
+        context.CallActivityAsync<IReadOnlyList<ActionResult?>>(nameof(SoarActivities.ConfirmActivity), confirmInput, Arg.Is<TaskOptions?>(o => o != null))
+            .Returns(confirmed);
+        Assert.Same(confirmed, await ops.ConfirmAsync(confirmInput));
+        await ops.WriteConfirmationAsync(writeBackInput);
+        await ops.DelayAsync(TimeSpan.FromMinutes(4));
+        await context.Received(1).CreateTimer(TimeSpan.FromMinutes(4), Arg.Any<CancellationToken>());
+        await context.Received(1).CallActivityAsync(nameof(SoarActivities.WriteConfirmationActivity), writeBackInput, Arg.Is<TaskOptions?>(o => o != null));
 
         // RunStepActivity must NEVER have a Durable retry policy.
         await context.Received(1).CallActivityAsync<ActionResult>(nameof(SoarActivities.RunStepActivity), runStepInput, null);

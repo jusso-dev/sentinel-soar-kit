@@ -73,6 +73,12 @@ public class SerializationContractTests
             new ResponsePlan("respond-user", [step], []), SoarMode.Enforce,
             [new StepOutcome(step, ActionResult.Succeeded("ok", "x"), Kit.ApproverUpn)]), options);
         Assert.Equal(ActionStatus.Succeeded, Assert.Single(wb.Outcomes).Result.Status);
+
+        var confirm = RoundTrip(new ConfirmInput(wb.Workflow, wb.Outcomes), options);
+        Assert.Equal(("x", Kit.ApproverUpn), (Assert.Single(confirm.Submitted).Result.ExternalId, confirm.Submitted[0].ApprovedBy));
+        // "Not known yet" has to come back as that, and in its place.
+        IReadOnlyList<ActionResult?> results = [null, ActionResult.Failed("no", "not-applied")];
+        Assert.Equal(results, RoundTrip(results, options));
     }
 
     [Fact]

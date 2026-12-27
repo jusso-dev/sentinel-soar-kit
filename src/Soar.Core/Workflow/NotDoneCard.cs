@@ -8,7 +8,7 @@ namespace Soar.Core.Workflow;
 
 /// <summary>
 /// The card a run ends with when something that should have contained the incident wasn't done (DESIGN.md 5.5, 9.2): the
-/// target is protected, it couldn't be checked, the action failed, or nobody decided on the approval. The incident's
+/// target is protected, it couldn't be checked, the action failed or hasn't taken effect, or nobody decided on the approval. The incident's
 /// comment and tags say so too, but nobody is told to go and read those.
 /// </summary>
 public static class NotDoneCard
@@ -23,6 +23,7 @@ public static class NotDoneCard
     {
         Protected,
         Failed,
+        NotConfirmed,
         NotChecked,
         Undecided,
     }
@@ -56,6 +57,11 @@ public static class NotDoneCard
             message.Add("Some actions were tried and failed. Check whether they took effect before trying again.");
         }
 
+        if (Any(Why.NotConfirmed))
+        {
+            message.Add("Defender accepted some actions but hasn't confirmed them. The device may be off or offline: Defender applies them when it's back, and until then it isn't contained.");
+        }
+
         if (Any(Why.NotChecked))
         {
             message.Add("Some targets couldn't be checked against the protected list, so the kit refused to act on them.");
@@ -68,9 +74,12 @@ public static class NotDoneCard
                 : $"Nobody who can approve decided within {SoarCards.FormatDuration(timeout)}.");
         }
 
-        message.Add(undo
-            ? "What's below wasn't undone. If it still needs to be, run the undo playbook again."
-            : "What's below wasn't done, and this playbook won't try again. If it's still needed, do it in the Defender or Entra portal.");
+        if (!missed.TrueForAll(m => m.Why == Why.NotConfirmed))
+        {
+            message.Add(undo
+                ? "What's below wasn't undone. If it still needs to be, run the undo playbook again."
+                : "What's below wasn't done, and this playbook won't try again. If it's still needed, do it in the Defender or Entra portal.");
+        }
 
         // The incident's comment lists every action. This is enough to see what's at stake.
         var lines = missed.Take(Listed).Select(m => Line(m.Outcome, m.Why)).ToList();
@@ -113,6 +122,7 @@ public static class NotDoneCard
             (ActionStatus.Failed, _) => Why.Failed,
             (ActionStatus.Skipped, GuardCodes.Protected) => Why.Protected,
             (ActionStatus.Skipped, GuardCodes.GuardError or GuardCodes.Misconfigured) => Why.NotChecked,
+            (ActionStatus.Skipped, GuardCodes.NotConfirmed) => Why.NotConfirmed,
             _ => null,
         };
     }
@@ -128,6 +138,8 @@ public static class NotDoneCard
             Why.NotChecked => "Not checked",
             _ => null,
         };
-        return label is null ? step : $"{label}: {CardText.Safe(o.Result.Message, MaxReason)} {step}";
+        return why == Why.NotConfirmed ? $"Not confirmed: {step}"
+            : label is null ? step
+            : $"{label}: {CardText.Safe(o.Result.Message, MaxReason)} {step}";
     }
 }

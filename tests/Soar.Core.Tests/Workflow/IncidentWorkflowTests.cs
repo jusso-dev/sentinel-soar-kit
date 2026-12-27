@@ -57,6 +57,14 @@ public class IncidentWorkflowTests
         public Task AuditNotRunAsync(WriteBackInput input) => kit.Workflow.AuditNotRunAsync(input, default);
         public Task WriteBackAsync(WriteBackInput input) =>
             FailWriteBack ? throw new HttpRequestException("Sentinel down") : kit.Workflow.WriteBackAsync(input, default);
+        public Task<IReadOnlyList<ActionResult?>> ConfirmAsync(ConfirmInput input) => kit.Workflow.ConfirmAsync(input, default);
+        public Task WriteConfirmationAsync(WriteBackInput input) => kit.Workflow.WriteConfirmationAsync(input, default);
+        public Task DelayAsync(TimeSpan delay)
+        {
+            kit.Time.Advance(delay);
+            return Task.CompletedTask;
+        }
+
         public DateTimeOffset UtcNow => kit.Time.GetUtcNow();
     }
 
@@ -235,6 +243,93 @@ public class IncidentWorkflowTests
         Assert.Empty(_kit.Notifications.Posted);
     }
 
+    private async Task<DateTimeOffset> Isolate(string correlation = "c")
+    {
+        var started = _kit.Time.GetUtcNow();
+        await IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("device-malware"), PlaybookTypes.RespondDevice, correlation), "i", new InProcessOperations(_kit, Approved));
+        return started;
+    }
+
+    private int Isolations => _kit.Defender.Calls.Count(c => c.StartsWith("isolate:", StringComparison.Ordinal));
+
+    [Fact]
+    public async Task An_isolation_that_takes_effect_is_confirmed_in_a_second_comment()
+    {
+        var started = await Isolate();
+
+        Assert.Equal(2, _kit.Incidents.Comments.Count);
+        Assert.Contains("submitted (status Pending)", _kit.Incidents.Comments[0].Message, StringComparison.Ordinal);
+        Assert.Contains("Isolate confirmed by Defender", _kit.Incidents.Comments[1].Message, StringComparison.Ordinal);
+        // Only the isolation: a scan or a package contains nothing.
+        Assert.Equal(1, _kit.Defender.Looks);
+        Assert.Equal(TimeSpan.FromMinutes(1), _kit.Time.GetUtcNow() - started);
+        Assert.Empty(_kit.Notifications.Posted);
+    }
+
+    [Fact]
+    public async Task An_isolation_still_pending_after_15_minutes_posts_a_card_and_can_still_be_undone()
+    {
+        _kit.Defender.StatusOnLook = _ => "Pending";
+        var started = await Isolate();
+
+        Assert.Equal(3, _kit.Defender.Looks);
+        Assert.Equal(TimeSpan.FromMinutes(15), _kit.Time.GetUtcNow() - started);
+        Assert.Contains("hasn't confirmed it", System.Net.WebUtility.HtmlDecode(_kit.Incidents.Comments[1].Message), StringComparison.Ordinal);
+        var text = System.Text.RegularExpressions.Regex.Unescape(Assert.Single(_kit.Notifications.Posted).Card.ToJsonString());
+        Assert.Contains("Not confirmed: isolate-device", text, StringComparison.Ordinal);
+        Assert.Contains("until then it isn't contained", text, StringComparison.Ordinal);
+        // Defender still means to do it, so nobody is told to do it by hand.
+        Assert.DoesNotContain("do it in the Defender or Entra portal", text, StringComparison.Ordinal);
+        Assert.Contains(await _kit.History.ListAsync(Fixtures.Incident("device-malware").IncidentArmId, default), r => r.ActionName == ActionNames.IsolateDevice);
+    }
+
+    [Theory]
+    [InlineData("Failed")]
+    [InlineData("TimeOut")]
+    [InlineData("Cancelled")]
+    public async Task An_isolation_that_ends_badly_is_reported_and_can_run_again(string status)
+    {
+        _kit.Defender.StatusOnLook = look => look == 1 ? "InProgress" : status;
+        await Isolate();
+
+        var text = System.Text.RegularExpressions.Regex.Unescape(Assert.Single(_kit.Notifications.Posted).Card.ToJsonString());
+        Assert.Contains($"Failed: Defender accepted Isolate, but it ended as {status}.", text, StringComparison.Ordinal);
+        Assert.Contains(_kit.Incidents.Labels, l => l.Labels.Contains("soar-failed"));
+        var row = _kit.Audit.Records.Last(r => r.Action == ActionNames.IsolateDevice);
+        Assert.Equal(("Failed", "not-applied", "confirm", Kit.ApproverUpn), (row.Result, row.ErrorCode, row.Decision, row.ApprovedBy));
+        Assert.DoesNotContain(await _kit.History.ListAsync(Fixtures.Incident("device-malware").IncidentArmId, default), r => r.ActionName == ActionNames.IsolateDevice);
+
+        // It isn't "already done", so a later alert on the incident may isolate the device.
+        _kit.Defender.StatusOnLook = _ => "Succeeded";
+        _kit.Time.Advance(TimeSpan.FromHours(1));
+        await Isolate("later");
+        Assert.Equal(2, Isolations);
+    }
+
+    [Fact]
+    public async Task Not_being_able_to_look_counts_as_not_confirmed()
+    {
+        _kit.Defender.StatusOnLook = look => look == 1 ? throw new HttpRequestException("Defender down") : null;
+        await Isolate();
+        Assert.Contains("Not confirmed: isolate-device", Assert.Single(_kit.Notifications.Posted).Card.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_run_without_device_containment_does_not_wait()
+    {
+        var started = _kit.Time.GetUtcNow();
+        await Run("identity-high", PlaybookTypes.RespondUser, Approved);
+        Assert.Equal(started, _kit.Time.GetUtcNow());
+        Assert.Single(_kit.Incidents.Comments);
+    }
+
+    [Fact]
+    public void The_actions_the_workflow_confirms_are_the_ones_that_can_be()
+    {
+        var confirmable = ActionNames.All.Where(n => _kit.Actions.TryGet(n, out var a) && a is Soar.Core.Actions.IConfirmableAction);
+        Assert.Equal(ActionNames.Confirmed.Order(StringComparer.Ordinal), confirmable.Order(StringComparer.Ordinal));
+    }
+
     private static bool IsUndecided(System.Text.Json.Nodes.JsonObject card) =>
         card.ToJsonString().Contains("obody decided on a", StringComparison.Ordinal);
 
@@ -388,6 +483,14 @@ public class IncidentWorkflowTests
         public Task<ApprovalCheck> ValidateApprovalAsync(ValidateApprovalInput input) => kit.Approvals.ValidateAsync(input.Decision, input.Steps, default);
         public Task AuditNotRunAsync(WriteBackInput input) => kit.Workflow.AuditNotRunAsync(input, default);
         public Task WriteBackAsync(WriteBackInput input) => kit.Workflow.WriteBackAsync(input, default);
+        public Task<IReadOnlyList<ActionResult?>> ConfirmAsync(ConfirmInput input) => kit.Workflow.ConfirmAsync(input, default);
+        public Task WriteConfirmationAsync(WriteBackInput input) => kit.Workflow.WriteConfirmationAsync(input, default);
+        public Task DelayAsync(TimeSpan delay)
+        {
+            kit.Time.Advance(delay);
+            return Task.CompletedTask;
+        }
+
         public DateTimeOffset UtcNow => kit.Time.GetUtcNow();
     }
 

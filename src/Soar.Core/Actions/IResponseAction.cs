@@ -36,6 +36,13 @@ public interface IResponseAction
     Task<ActionResult> RollbackAsync(ActionRecord record, CancellationToken ct, string? approvedBy = null);
 }
 
+/// <summary>An action the API accepts first and carries out later, so having been accepted doesn't mean it took effect.</summary>
+public interface IConfirmableAction : IResponseAction
+{
+    /// <summary>What became of it: succeeded, failed, or null while that isn't known.</summary>
+    Task<ActionResult?> ConfirmAsync(ActionRequest request, ActionResult submitted, CancellationToken ct);
+}
+
 public static class ResponseActionExtensions
 {
     /// <summary>Whether something done earlier still counts as done (<see cref="IResponseAction.DoneFor"/>).</summary>

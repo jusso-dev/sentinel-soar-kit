@@ -284,6 +284,22 @@ public abstract class ResponseActionBase : IResponseAction
         }
     }
 
+    /// <summary>
+    /// For an action the API accepted that then didn't happen. It isn't done, so a later run may do it, and there's nothing
+    /// to undo.
+    /// </summary>
+    protected async Task<ActionResult> DidNotHappenAsync(ActionRequest request, string message, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var started = Stopwatch.GetTimestamp();
+        var key = KeyFor(request);
+        await ForgetAsync(new ActionRecord(request.IncidentArmId, Name, request.TargetId, null, request.CorrelationId, request.Parameters, key), ct).ConfigureAwait(false);
+        var result = ActionResult.Failed(message, "not-applied");
+        await WriteAuditAsync(request.IncidentArmId, request.Playbook, Name, request.TargetId, ModePolicy.Cap(Options.Mode, request.ModeCap), "confirm",
+            request.ApprovedBy, result, request.CorrelationId, key, started, ct).ConfigureAwait(false);
+        return result;
+    }
+
     private async Task ForgetAsync(ActionRecord record, CancellationToken ct)
     {
         try
@@ -296,7 +312,7 @@ public abstract class ResponseActionBase : IResponseAction
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Logger.LogError(ex, "Clearing the record of {Action} on {Target} failed after undoing it", Name, record.TargetId);
+            Logger.LogError(ex, "Clearing the record of {Action} on {Target} failed", Name, record.TargetId);
         }
     }
 

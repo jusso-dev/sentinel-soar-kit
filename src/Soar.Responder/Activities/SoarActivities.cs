@@ -35,5 +35,13 @@ public sealed class SoarActivities(WorkflowServices workflow, ApprovalValidator 
     public Task WriteBackActivity([ActivityTrigger] WriteBackInput input, FunctionContext context) =>
         workflow.WriteBackAsync(input, Ct(context));
 
+    [Function(nameof(ConfirmActivity))]
+    public Task<IReadOnlyList<ActionResult?>> ConfirmActivity([ActivityTrigger] ConfirmInput input, FunctionContext context) =>
+        workflow.ConfirmAsync(input, Ct(context));
+
+    [Function(nameof(WriteConfirmationActivity))]
+    public Task WriteConfirmationActivity([ActivityTrigger] WriteBackInput input, FunctionContext context) =>
+        workflow.WriteConfirmationAsync(input, Ct(context));
+
     private static CancellationToken Ct(FunctionContext context) => context?.CancellationToken ?? CancellationToken.None;
 }

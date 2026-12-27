@@ -42,6 +42,12 @@ public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defen
         return RequiredItems(node, "value").Any(a => Str(a, "status") is "Pending" or "InProgress");
     }
 
+    public async Task<MachineActionResult?> GetMachineActionAsync(string actionId, CancellationToken ct)
+    {
+        var node = await GetOrNullAsync($"machineactions/{Segment(actionId)}", ct).ConfigureAwait(false);
+        return node is null ? null : new MachineActionResult(Id(node, "machine action"), Str(node, "status") ?? "Unknown");
+    }
+
     public Task<MachineActionResult> IsolateAsync(string machineId, IsolationType type, string comment, CancellationToken ct) =>
         MachineActionAsync(machineId, "isolate", new { Comment = comment, IsolationType = type.ToString() }, ct);
 

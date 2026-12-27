@@ -32,6 +32,9 @@ public sealed record RunStepInput(WorkflowInput Workflow, PlannedStep Step, stri
 
 public sealed record WriteBackInput(WorkflowInput Workflow, ResponsePlan Plan, SoarMode Mode, IReadOnlyList<StepOutcome> Outcomes);
 
+/// <summary>The outcomes of actions Defender accepted, to see what became of them.</summary>
+public sealed record ConfirmInput(WorkflowInput Workflow, IReadOnlyList<StepOutcome> Submitted);
+
 public sealed record ValidateApprovalInput(ApprovalDecision Decision, IReadOnlyList<PlannedStep> Steps);
 
 /// <summary>
@@ -53,6 +56,11 @@ public interface IWorkflowOperations
     /// <summary>Audit rows for the steps approval stopped. On its own, so a comment that has to be retried doesn't write them again.</summary>
     Task AuditNotRunAsync(WriteBackInput input);
     Task WriteBackAsync(WriteBackInput input);
+
+    /// <summary>One result per submitted outcome, in order. Null where it isn't known yet.</summary>
+    Task<IReadOnlyList<ActionResult?>> ConfirmAsync(ConfirmInput input);
+    Task WriteConfirmationAsync(WriteBackInput input);
+    Task DelayAsync(TimeSpan delay);
 
     /// <summary>Replay-safe current time (Durable: <c>CurrentUtcDateTime</c>).</summary>
     DateTimeOffset UtcNow { get; }
@@ -135,7 +143,70 @@ public static class IncidentWorkflow
             }
         }
 
+        await ConfirmAsync(input, plan, mode, outcomes, timeout, ops).ConfigureAwait(true);
         return outcomes;
+    }
+
+    /// <summary>
+    /// How long to wait before each look at what became of a submitted containment action: after 1, 5 and 15 minutes. A device
+    /// that's online has usually done it by the first.
+    /// </summary>
+    public static IReadOnlyList<TimeSpan> ConfirmDelays { get; } = [TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(4), TimeSpan.FromMinutes(10)];
+
+    /// <summary>
+    /// Defender answers "accepted" to an isolation and carries it out later, or never: the device can be off, or the action can
+    /// fail. The first comment says submitted. This says whether it happened, and posts a card when it didn't (DESIGN.md 6.3).
+    /// </summary>
+    private static async Task ConfirmAsync(
+        WorkflowInput input, ResponsePlan plan, SoarMode mode, IReadOnlyList<StepOutcome> outcomes, TimeSpan timeout, IWorkflowOperations ops)
+    {
+        var waiting = outcomes.Where(o => o is { NotRun: false, Step.Undo: null, Result: { Status: ActionStatus.Succeeded, ExternalId: not null } }
+            && ActionNames.Confirmed.Contains(o.Step.ActionName)).ToList();
+        if (waiting.Count == 0)
+        {
+            return;
+        }
+
+        var settled = new List<StepOutcome>();
+        foreach (var delay in ConfirmDelays)
+        {
+            await ops.DelayAsync(delay).ConfigureAwait(true);
+            IReadOnlyList<ActionResult?> results;
+            try
+            {
+                results = await ops.ConfirmAsync(new(input, waiting)).ConfigureAwait(true);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Not knowing is the same as not yet: look again, and say so at the end.
+                continue;
+            }
+
+            var looked = waiting.Zip(results).ToList();
+            settled.AddRange(looked.Where(x => x.Second is not null).Select(x => x.First with { Result = x.Second! }));
+            waiting = [.. looked.Where(x => x.Second is null).Select(x => x.First)];
+            if (waiting.Count == 0)
+            {
+                break;
+            }
+        }
+
+        settled.AddRange(waiting.Select(o => o with
+        {
+            Result = ActionResult.Skipped("Defender accepted this but hasn't confirmed it. The device may be off or offline; Defender applies it when the device is back.", GuardCodes.NotConfirmed),
+        }));
+
+        try
+        {
+            await ops.WriteConfirmationAsync(new(input, plan, mode, settled)).ConfigureAwait(true);
+        }
+        finally
+        {
+            if (NotDoneCard.For(input, settled, timeout) is { } card)
+            {
+                await RunStepSafelyAsync(ops, new(input, card, null)).ConfigureAwait(true);
+            }
+        }
     }
 
     /// <summary>A card is posted at most this many times when the answer can't be accepted.</summary>

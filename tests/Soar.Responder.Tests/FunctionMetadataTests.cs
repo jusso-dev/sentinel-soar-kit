@@ -36,8 +36,10 @@ public class FunctionMetadataTests
         Assert.Contains(nameof(SoarActivities.ValidateApprovalActivity), names);
         Assert.Contains(nameof(SoarActivities.AuditNotRunActivity), names);
         Assert.Contains(nameof(SoarActivities.WriteBackActivity), names);
+        Assert.Contains(nameof(SoarActivities.ConfirmActivity), names);
+        Assert.Contains(nameof(SoarActivities.WriteConfirmationActivity), names);
         Assert.Contains("WeeklyReport", names);
-        Assert.Equal(10, names.Count);
+        Assert.Equal(12, names.Count);
     }
 
     [Fact]

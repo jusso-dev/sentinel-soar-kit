@@ -59,6 +59,13 @@ public sealed record DefenderMachine(
 
 public sealed record MachineActionResult(string Id, string Status);
 
+/// <summary>How a machine action ended. Any other status means it hasn't yet.</summary>
+public static class MachineActionStatuses
+{
+    public const string Succeeded = "Succeeded";
+    public static IReadOnlyList<string> DidNotHappen { get; } = ["Failed", "TimeOut", "Cancelled"];
+}
+
 public static class MachineActionTypes
 {
     public const string Isolate = "Isolate";
@@ -91,6 +98,9 @@ public interface IDefenderClient
 {
     Task<DefenderMachine?> GetMachineAsync(string machineId, CancellationToken ct);
     Task<bool> HasPendingMachineActionAsync(string machineId, string actionType, CancellationToken ct);
+
+    /// <summary>How an action the kit submitted is going, or null when Defender doesn't know it.</summary>
+    Task<MachineActionResult?> GetMachineActionAsync(string actionId, CancellationToken ct);
     Task<MachineActionResult> IsolateAsync(string machineId, IsolationType type, string comment, CancellationToken ct);
     Task<MachineActionResult> UnisolateAsync(string machineId, string comment, CancellationToken ct);
     Task<MachineActionResult> RunAntiVirusScanAsync(string machineId, string comment, CancellationToken ct);

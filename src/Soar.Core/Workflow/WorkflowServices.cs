@@ -207,15 +207,65 @@ public sealed class WorkflowServices(
         var tags = IncidentCommentBuilder.Tags(input.Mode, input.Outcomes).Concat(input.Plan.Labels).Distinct(StringComparer.Ordinal).ToList();
         if (tags.Count > 0)
         {
+            await AddLabelsAsync(armId, tags, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>What became of each action Defender had only accepted. Null where that isn't known yet, or couldn't be read.</summary>
+    public async Task<IReadOnlyList<ActionResult?>> ConfirmAsync(ConfirmInput input, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        var run = input.Workflow;
+        var results = new List<ActionResult?>();
+        foreach (var o in input.Submitted)
+        {
+            ActionResult? result = null;
             try
             {
-                await incidents.AddLabelsAsync(armId, tags, ct).ConfigureAwait(false);
+                if (actions.TryGet(o.Step.ActionName, out var action) && action is IConfirmableAction confirmable)
+                {
+                    var request = Request(run.Incident.IncidentArmId, run.Incident, run.Playbook, run.CorrelationId, o.Step, o.ApprovedBy);
+                    result = await confirmable.ConfirmAsync(request, o.Result, ct).ConfigureAwait(false);
+                    if (result?.Status == ActionStatus.Failed)
+                    {
+                        // What approvers said yes to didn't happen, so their answer doesn't stop a later run asking again.
+                        await ledger.ClearAskedAsync(action.KeyFor(request), run.InstanceId ?? run.CorrelationId, ct).ConfigureAwait(false);
+                    }
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // The comment already carries the outcome; a lost label isn't worth failing the run over.
-                logger.LogWarning(ex, "Adding labels failed for {Incident}", armId);
+                logger.LogWarning(ex, "Couldn't finish finding out what became of {Action} on {Target}", o.Step.ActionName, o.Step.TargetId);
             }
+
+            results.Add(result);
+        }
+
+        return results;
+    }
+
+    /// <summary>A second, short comment: whether the containment the first one called submitted took effect.</summary>
+    public async Task WriteConfirmationAsync(WriteBackInput input, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        var armId = input.Workflow.Incident.IncidentArmId;
+        await incidents.AddCommentAsync(armId, IncidentCommentBuilder.Confirmation(input.Workflow.Playbook, input.Outcomes, input.Workflow.CorrelationId), ct).ConfigureAwait(false);
+        if (input.Outcomes.Any(o => o.Result.Status == ActionStatus.Failed))
+        {
+            await AddLabelsAsync(armId, ["soar-failed"], ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task AddLabelsAsync(string armId, IReadOnlyCollection<string> tags, CancellationToken ct)
+    {
+        try
+        {
+            await incidents.AddLabelsAsync(armId, tags, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The comment already carries the outcome; a lost label isn't worth failing the run over.
+            logger.LogWarning(ex, "Adding labels failed for {Incident}", armId);
         }
     }
 

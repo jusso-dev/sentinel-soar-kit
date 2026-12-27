@@ -65,6 +65,9 @@ public static class GuardCodes
     /// <summary>The target is already the way the action would leave it, and the kit didn't do that.</summary>
     public const string AlreadySet = "already-set";
 
+    /// <summary>The API accepted the action but hasn't carried it out, for example because the device is offline.</summary>
+    public const string NotConfirmed = "not-confirmed";
+
     /// <summary>The incident isn't what it was when the decision was made.</summary>
     public const string IncidentChanged = "incident-changed";
 }

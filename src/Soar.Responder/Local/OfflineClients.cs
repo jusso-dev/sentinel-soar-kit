@@ -96,6 +96,9 @@ internal sealed class OfflineClients(ILogger<OfflineClients> logger, IOptionsMon
         Task.FromResult<DefenderMachine?>(new DefenderMachine(machineId, "offline-device", [], null, "Active", "Medium", "10.0.0.10", "Windows11", "Medium"));
 
     public Task<bool> HasPendingMachineActionAsync(string machineId, string actionType, CancellationToken ct) => Task.FromResult(false);
+    public Task<MachineActionResult?> GetMachineActionAsync(string actionId, CancellationToken ct) =>
+        Task.FromResult<MachineActionResult?>(new(actionId, MachineActionStatuses.Succeeded));
+
     public Task<MachineActionResult> IsolateAsync(string machineId, IsolationType type, string comment, CancellationToken ct) => Machine("isolate", machineId);
     public Task<MachineActionResult> UnisolateAsync(string machineId, string comment, CancellationToken ct) => Machine("unisolate", machineId);
     public Task<MachineActionResult> RunAntiVirusScanAsync(string machineId, string comment, CancellationToken ct) => Machine("runAntiVirusScan", machineId);

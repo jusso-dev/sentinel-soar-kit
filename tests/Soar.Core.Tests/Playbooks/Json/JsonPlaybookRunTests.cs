@@ -37,6 +37,14 @@ public class JsonPlaybookRunTests
         public Task<ApprovalCheck> ValidateApprovalAsync(ValidateApprovalInput input) => kit.Approvals.ValidateAsync(input.Decision, input.Steps, default);
         public Task AuditNotRunAsync(WriteBackInput input) => kit.Workflow.AuditNotRunAsync(input, default);
         public Task WriteBackAsync(WriteBackInput input) => kit.Workflow.WriteBackAsync(input, default);
+        public Task<IReadOnlyList<ActionResult?>> ConfirmAsync(ConfirmInput input) => kit.Workflow.ConfirmAsync(input, default);
+        public Task WriteConfirmationAsync(WriteBackInput input) => kit.Workflow.WriteConfirmationAsync(input, default);
+        public Task DelayAsync(TimeSpan delay)
+        {
+            kit.Time.Advance(delay);
+            return Task.CompletedTask;
+        }
+
         public DateTimeOffset UtcNow => kit.Time.GetUtcNow();
     }
 

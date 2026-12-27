@@ -86,6 +86,21 @@ public class DefenderClientTests
     }
 
     [Fact]
+    public async Task Reads_what_became_of_an_action()
+    {
+        _stub.Respond(HttpStatusCode.OK, """{"id":"5382f7ea-7557-4ab7-9782-d50480024a4e","type":"Isolate","status":"TimeOut"}""")
+            .Respond(HttpStatusCode.NotFound, "{}")
+            .Respond(HttpStatusCode.OK, """{"status":"Succeeded"}""");
+
+        Assert.Equal(new MachineActionResult("5382f7ea-7557-4ab7-9782-d50480024a4e", "TimeOut"), await Client.GetMachineActionAsync("5382f7ea-7557-4ab7-9782-d50480024a4e", default));
+        Assert.Equal((HttpMethod.Get, $"{Base}machineactions/5382f7ea-7557-4ab7-9782-d50480024a4e"), (_stub.Requests[0].Method, _stub.Requests[0].Url));
+        Assert.Null(await Client.GetMachineActionAsync("gone", default));
+        // Without its ID it can't be told whose answer this is.
+        await Assert.ThrowsAsync<Soar.Clients.Http.ApiException>(() => Client.GetMachineActionAsync("a1", default));
+        await Assert.ThrowsAsync<ArgumentException>(() => Client.GetMachineActionAsync("..", default));
+    }
+
+    [Fact]
     public async Task Malformed_responses_throw_api_exception_so_guards_fail_closed()
     {
         _stub.Respond(HttpStatusCode.OK, """{"id":"m1","machineTags":"not-an-array"}""");
