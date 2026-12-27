@@ -987,7 +987,7 @@ As built, two steps moved: the fan-out cap is applied by the decision engine whe
 | C5 | `Off` mode | No actions, no cards and **no incident comment**. | Off is the strongest kill switch. DryRun still comments. |
 | C6 | Kill switch mid-run | Mode is re-read on every action, so switching to Off while waiting for approval stops the approved action (audited as `Disabled`). | 9.3: the kill switch must work "within seconds". |
 | C7 | Retries | 5xx retried for GET and for POSTs that only read (hunting queries, group checks), 429 for everything. | 11.1 said "429 and 5xx". Retrying a POST `isolate` after a 5xx can submit it twice; idempotency only covers our own repeats. |
-| C8 | Phishing verdict | Auto soft delete when any message entity has `Phish`, `Malware` or `HighConfPhish` in its threats; approval otherwise. | 7.1 step 4. AIR verdict lookup isn't built yet. |
+| C8 | Phishing verdict | Auto soft delete for a message with `Phish`, `Malware` or `HighConfPhish` in its threats, and its copies; approval otherwise. An unrelated message on the same incident doesn't inherit the verdict. | 7.1 step 4. AIR verdict lookup isn't built yet. |
 | C9 | Indicators without a TI match | Not blocked, noted in the comment. | 6.4 trigger says "that TI marks as malicious". |
 | C10 | Approver identity | The responder resolves the approver's UPN in Graph, then requires an enabled account in `SOAR-Approvers` that isn't a user target of any step on the card. | 5.5 approval rules. |
 | C11 | Missing config | Missing protected group, approver group, tenant or allowed callers makes the matching check refuse everything. | Fail closed. |

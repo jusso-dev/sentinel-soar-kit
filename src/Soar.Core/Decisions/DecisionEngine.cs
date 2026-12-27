@@ -228,8 +228,8 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         var reportedIds = incident.MailMessages.Select(m => m.NetworkMessageId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var copies = email?.Copies ?? [];
 
-        var malicious = incident.MailMessages.Any(m => m.Threats.Any(MaliciousThreats.Contains))
-            || copies.Any(c => reportedIds.Contains(c.NetworkMessageId) && c.Threats.Any(MaliciousThreats.Contains));
+        var covered = EmailVerdict.Covers(incident);
+        var malicious = covered.Count > 0;
         var tiMatch = incident.Indicators.Any(i => i.ThreatIntelMatch) || (incident.Enrichment?.ThreatIntelMatches.Count ?? 0) > 0;
         var reportedCopies = copies.Where(c => reportedIds.Contains(c.NetworkMessageId)).ToList();
         var authPassed = reportedIds.Count > 0
@@ -283,11 +283,12 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
             var recipients = string.Join(',', group.Select(x => x.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase));
             var near = group.All(x => x.Near);
             var shares = group.Any(x => x.Shares);
+            var judged = covered.Contains(group.Key);
             var reason = !shares ? "Only shares a link domain or an attachment with the reported message"
-                : (malicious ? "Defender verdict malicious" : tiMatch ? "Suspicious: threat intel match" : "Suspicious: no malicious Defender verdict")
+                : (judged ? "Defender verdict malicious" : malicious ? "Suspicious: Defender's malicious verdict is on another message of this incident" : tiMatch ? "Suspicious: threat intel match" : "Suspicious: no malicious Defender verdict")
                 + (near ? " (near copy)" : "");
             steps.Add(new(ActionNames.SoftDeleteEmail, TargetKind.Email, group.Key.ToLowerInvariant(),
-                malicious && shares && !overCap ? ActionMode.Auto : ActionMode.RequiresApproval, reason,
+                judged && !overCap ? ActionMode.Auto : ActionMode.RequiresApproval, reason,
                 new Dictionary<string, string> { [SoftDeleteEmailAction.RecipientsParameter] = recipients }));
         }
 

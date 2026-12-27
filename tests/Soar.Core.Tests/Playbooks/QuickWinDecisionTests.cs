@@ -561,6 +561,47 @@ public class PhishingDecisionTests
         Assert.Equal(ActionMode.Auto, ModeOf("73ca4154-58d8-43d0-a890-08dc18c52e6d"));
     }
 
+    /// <summary>Defender can put a phish and an unrelated message on one incident. The verdict is about the phish.</summary>
+    [Fact]
+    public void A_phish_doesnt_get_other_mail_on_the_incident_deleted_without_asking()
+    {
+        const string Ordinary = "99999999-58d8-43d0-a890-08dc18c52e6d";
+        const string OrdinaryCopy = "88888888-58d8-43d0-a890-08dc18c52e6d";
+        const string SameCampaign = "77777777-58d8-43d0-a890-08dc18c52e6d";
+        const string CampaignCopy = "66666666-58d8-43d0-a890-08dc18c52e6d";
+        var incident = Fixtures.Incident("phish-malicious");
+        var phish = incident.MailMessages[0] with { Sender = "billing@bad.example", Subject = "Overdue" };
+        EmailCopy Near(string id, string sender, string subject) =>
+            Copy(id, "carol@contoso.com", Pass, near: true) with { Sender = sender, Subject = subject, SameSenderAndSubject = true };
+        incident = incident with
+        {
+            MailMessages =
+            [
+                phish,
+                new(Ordinary, "bob@contoso.com", "news@partner.example", "Minutes", [], null),
+                new(SameCampaign, "dave@contoso.com", "Billing@bad.example", "Overdue", [], null),
+            ],
+            Enrichment = new IncidentEnrichment
+            {
+                EnrichedAt = DateTimeOffset.UnixEpoch,
+                Email = new EmailEnrichment
+                {
+                    Copies = [Near(OrdinaryCopy, "news@partner.example", "Minutes"), Near(CampaignCopy, "billing@bad.example", "Overdue")],
+                    ClicksChecked = true,
+                },
+                Sources = ["threat intel", "email"],
+            },
+        };
+
+        var deletes = _kit.Decisions.Plan(incident, PlaybookTypes.RespondEmail).Steps.Where(s => s.ActionName == ActionNames.SoftDeleteEmail).ToDictionary(s => s.TargetId);
+
+        Assert.Equal(
+            [CampaignCopy, phish.NetworkMessageId, SameCampaign],
+            deletes.Values.Where(s => s.Mode == ActionMode.Auto).Select(s => s.TargetId).Order(StringComparer.Ordinal));
+        Assert.Equal([OrdinaryCopy, Ordinary], deletes.Values.Where(s => s.Mode == ActionMode.RequiresApproval).Select(s => s.TargetId).Order(StringComparer.Ordinal));
+        Assert.Contains("another message", deletes[Ordinary].Reason, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Too_many_copies_need_approval()
     {

@@ -286,7 +286,7 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
             .ToList();
         var messages = incident.MailMessages
             .Concat(validCopies.Select(c => new MailMessageEntity(c.NetworkMessageId, c.Recipient, c.Sender, c.Subject, c.Threats, null))).ToList();
-        var malicious = messages.Any(m => reported.Contains(m.NetworkMessageId) && m.Threats.Any(DecisionEngine.MaliciousThreats.Contains));
+        var covered = EmailVerdict.Covers(incident);
         var loose = validCopies.GroupBy(c => c.NetworkMessageId, StringComparer.OrdinalIgnoreCase)
             .Where(g => !reported.Contains(g.Key) && !g.Any(c => c.SharesVerdict)).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var mailboxes = messages.GroupBy(m => m.NetworkMessageId, StringComparer.OrdinalIgnoreCase)
@@ -298,14 +298,15 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
             notes.Add("The search for other copies didn't run, so only the reported emails are covered.");
         }
 
-        var ask = !malicious ? "Defender hasn't judged it malicious"
+        var ask = covered.Count == 0 ? "Defender hasn't judged it malicious"
             : overCap ? string.Create(CultureInfo.InvariantCulture, $"more than {maxCopies} mailboxes") : null;
         return [.. messages.GroupBy(m => m.NetworkMessageId, StringComparer.OrdinalIgnoreCase).Select(g => new Target(
             TargetKind.Email, g.Key.ToLowerInvariant(), g.First().Subject, context with { Mail = g.First() },
             new Dictionary<string, string>
             {
                 [SoftDeleteEmailAction.RecipientsParameter] = string.Join(',', g.Select(m => m.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)),
-            }, ask ?? (loose.Contains(g.Key) ? "it only shares a link domain or an attachment with the reported email" : null)))];
+            }, ask ?? (loose.Contains(g.Key) ? "it only shares a link domain or an attachment with the reported email"
+                : covered.Contains(g.Key) ? null : "Defender judged another email on this incident malicious, not this one")))];
     }
 
     private static List<Target> InboxRules(FactContext context, List<string> notes)

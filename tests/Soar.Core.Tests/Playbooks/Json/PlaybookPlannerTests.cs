@@ -42,6 +42,19 @@ public class PlaybookPlannerTests
         Assert.All(Plan("""{ "do": "soft-delete-email", "approval": "automatic" }""", With(fixture)).Steps, s => Assert.Equal(expected, s.Mode));
 
     [Fact]
+    public void Another_email_on_the_incident_doesnt_inherit_the_verdict()
+    {
+        const string Ordinary = "99999999-58d8-43d0-a890-08dc18c52e6d";
+        var incident = With("phish-malicious");
+        incident = incident with { MailMessages = [.. incident.MailMessages, new(Ordinary, "bob@contoso.com", "news@partner.example", "Minutes", [], null)] };
+
+        var steps = Plan("""{ "do": "soft-delete-email", "approval": "automatic" }""", incident).Steps;
+
+        Assert.Equal(ActionMode.RequiresApproval, steps.Single(s => s.TargetId == Ordinary).Mode);
+        Assert.All(steps.Where(s => s.TargetId != Ordinary), s => Assert.Equal(ActionMode.Auto, s.Mode));
+    }
+
+    [Fact]
     public void Too_many_mailboxes_needs_a_person()
     {
         _kit.Config.Phishing.MaxCopies = 1;
