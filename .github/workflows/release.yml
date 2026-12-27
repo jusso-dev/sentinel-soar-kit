@@ -183,6 +183,13 @@ jobs:
           [ "$DEV_RESULT" = "success" ] && dev="deployed and smoke-tested"
           # shellcheck disable=SC2016 # backticks are Markdown, not a command.
           printf 'Commit: %s\n\nDev: %s\n\nVerify downloads with `sha256sum --check SHA256SUMS`.\n' "$GITHUB_SHA" "$dev" > "$RUNNER_TEMP/notes.md"
+          # What changed for whoever runs the kit. The generated notes only list pull requests, and the update that
+          # auto-update.yml proposes to a client shows these notes.
+          gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/CHANGELOG.md"
+          section() { awk -v heading="## $1" '/^## / { found = ($0 == heading); next } found' "$RUNNER_TEMP/CHANGELOG.md"; }
+          changes=$(section "$GITHUB_REF_NAME")
+          [ -n "$changes" ] || changes=$(section Unreleased)
+          if [ -n "$changes" ]; then printf '\n%s\n' "$changes" >> "$RUNNER_TEMP/notes.md"; else echo "::warning::CHANGELOG.md has no section for $GITHUB_REF_NAME, and Unreleased is empty."; fi
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \

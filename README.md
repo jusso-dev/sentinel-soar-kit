@@ -25,6 +25,7 @@ Guides: [playbooks](docs/playbooks.md), [going live, updates and setup](docs/git
 - **JSON playbooks**: how to write and switch them on, with every action and fact: [docs/playbooks.md](docs/playbooks.md)
 - **GitOps and automatic updates**: [docs/gitops.md](docs/gitops.md)
 - Architecture: components, permissions, security boundaries and how it works inside, with 21 Azure diagrams: [docs/architecture.md](docs/architecture.md) (PDF: [docs/architecture.pdf](docs/architecture.pdf), diagrams at full size: [docs/architecture-diagrams.pdf](docs/architecture-diagrams.pdf))
+- What changed, and what to do when you update: [CHANGELOG.md](CHANGELOG.md)
 - **Threat model and how it's secured**: STRIDE threats per data flow, attack paths, blast radius per identity, every control in one list, residual risks: [docs/threat-model.md](docs/threat-model.md) (PDF: [docs/threat-model.pdf](docs/threat-model.pdf))
 - Deployment and onboarding: [docs/deployment.md](docs/deployment.md). **All client placeholders are in one file**, `clients/<client>/soar.config.json`; `pwsh scripts/Test-ClientConfig.ps1 -Client <client>` lists any still to fill in
 - Developer guide: [docs/development.md](docs/development.md)

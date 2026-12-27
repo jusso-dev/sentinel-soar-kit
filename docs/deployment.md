@@ -202,7 +202,7 @@ Turn on [auditing and health monitoring](https://learn.microsoft.com/en-us/azure
 
 ## Releases (`release.yml`)
 
-Tag `vX.Y.Z` on `main`. The workflow builds and tests, publishes `soar-responder-<v>.zip`, `main.json`, `soar-workflows-<v>.zip`, `soar-cli-<v>-linux-x64.zip`, `release-manifest.json` (with the commit SHA) and `SHA256SUMS` as a GitHub release. If `DEV_ENABLED=true`, it deploys to `dev` first and blocks the release if that fails.
+First rename **Unreleased** in [CHANGELOG.md](../CHANGELOG.md) to the tag, for example `## v1.2.0`, and start a new empty one above it. That section becomes the release's notes, which the update proposed to each client shows. Then tag `vX.Y.Z` on `main`. The workflow builds and tests, publishes `soar-responder-<v>.zip`, `main.json`, `soar-workflows-<v>.zip`, `soar-cli-<v>-linux-x64.zip`, `release-manifest.json` (with the commit SHA) and `SHA256SUMS` as a GitHub release. If `DEV_ENABLED=true`, it deploys to `dev` first and blocks the release if that fails.
 
 ## To verify in the dev tenant
 

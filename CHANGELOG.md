@@ -1,0 +1,40 @@
+# Changelog
+
+What changes for the people who run the kit. The newest release comes first. A release takes its notes from the section named after its tag, or from **Unreleased** when there isn't one, so rename that section when you tag (`docs/deployment.md`).
+
+## Unreleased
+
+### Do this when you update
+
+- Set `onCall.emailTo` in `soar.config.json`. Every priority card is emailed there as well, even when Teams is down. Until it's set, an expired Teams connection can still keep a break-glass sign-in quiet.
+- Turn on auditing and health monitoring in the client's Sentinel settings. The weekly report needs it to name data connectors that have stopped working.
+- If the client has a full-tunnel VPN, list its ranges in `enrichment.vpnRanges`.
+- Run `scripts/Test-ClientConfig.ps1`. It now refuses an address range the kit can't read, such as `10.0.0` or `10.0.0.0/33`. Those used to be ignored, so the address wasn't on the allowlist.
+
+No new Graph or Defender permissions are needed.
+
+### New messages in Teams
+
+- **An incident involves a protected account or device.** The kit refused to act, so a person has to. Always in the priority channel.
+- **Not everything was done.** An action failed, its target couldn't be checked against the protected list, or Defender accepted it and hasn't confirmed it.
+- **Nobody decided.** An approval ran out of time, its card couldn't be posted, or only people who can't approve answered.
+
+The last two go to the priority channel for a High incident and the SOC channel otherwise. An incident that keeps gaining alerts gets the same card once. `actions.NotifyTeams` switches them off, together with every other notification.
+
+### Added
+
+- Isolating a device, restricting its apps and quarantining a file are checked after 1, 5 and 15 minutes, and a second comment on the incident says whether they took effect. One that failed can be tried again by a later alert.
+- Approval cards say how many devices have had a file in the last 30 days, and warn when a device to be isolated is on the VPN.
+- People who opened a phishing attachment that was flagged are followed up like people who clicked a link, and the card names the devices.
+- The weekly report names data connectors and automation rules that are failing, and counts cards that couldn't be posted.
+- `soar check <file>` checks one playbook, and `soar check --json` prints the results for scripts.
+- The incident comment links to the Defender action centre.
+
+### Fixed
+
+- A phishing report is only called clean when the sender's address, every link and every attachment were checked, and when every click says who it was. Before, a link past the 50th, a sender with a bad address, or a click without a name could be missed.
+- Threat intelligence lookups stopped after 200 values. The rest looked clean.
+- An unreadable reply from Graph or Defender could read as "not protected". It now refuses the action.
+- Disabling a user could be skipped as "already disabled" when Graph left out whether the account was enabled.
+- Switching off the automation rules stopped at the first one that failed. It now tries them all and says which are still on.
+- The app role check could pass after reading only part of the list.
