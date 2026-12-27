@@ -132,6 +132,39 @@ public class NewGraphClientTests
         _stub.Respond(HttpStatusCode.NotFound, "{}");
         Assert.Equal("none", await new GraphUserProfileClient(_stub.Client(Base)).GetRiskLevelAsync("u1", default));
     }
+
+    [Fact]
+    public async Task Risk_detections_are_read_newest_first_without_the_dismissed_ones()
+    {
+        _stub.Respond(HttpStatusCode.OK, $$"""
+            {"value":[
+              {"riskEventType":"unfamiliarFeatures","riskLevel":"low","riskState":"atRisk","detectedDateTime":"2026-11-10T01:00:00Z","ipAddress":null,"location":null},
+              {"riskEventType":"leakedCredentials","riskLevel":"high","riskState":"dismissed","detectedDateTime":"2026-11-16T01:00:00Z"},
+              {"riskEventType":"newCountry","riskLevel":"low","riskState":"confirmedSafe","detectedDateTime":"2026-11-16T02:00:00Z"}
+            ],"@odata.nextLink":"{{Base}}identityProtection/riskDetections?$skiptoken=a"}
+            """)
+            .Respond(HttpStatusCode.OK, """
+            {"value":[{"riskEventType":"anonymizedIPAddress","riskLevel":"medium","riskState":"atRisk","detectedDateTime":"2026-11-17T00:30:00Z","ipAddress":"203.0.113.50","location":{"city":"Lagos","state":"","countryOrRegion":"NG"}}]}
+            """);
+
+        var found = await new GraphUserProfileClient(_stub.Client(Base)).ListRiskDetectionsAsync("o'brien", new DateTimeOffset(2026, 10, 18, 11, 0, 0, TimeSpan.FromHours(11)), default);
+
+        Assert.Equal(
+            [
+                new RiskDetection("anonymizedIPAddress", "medium", "atRisk", new DateTimeOffset(2026, 11, 17, 0, 30, 0, TimeSpan.Zero), "Lagos, NG", "203.0.113.50"),
+                new RiskDetection("unfamiliarFeatures", "low", "atRisk", new DateTimeOffset(2026, 11, 10, 1, 0, 0, TimeSpan.Zero), null, null),
+            ], found);
+        Assert.Contains("$filter=userId eq 'o''brien' and detectedDateTime ge 2026-10-18T00:00:00Z&", Uri.UnescapeDataString(_stub.Requests[0].Url), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, "{}")]
+    [InlineData(HttpStatusCode.OK, "{}")]
+    public async Task Unreadable_risk_detections_are_an_error_not_an_empty_list(HttpStatusCode status, string body)
+    {
+        _stub.Respond(status, body);
+        await Assert.ThrowsAsync<Http.ApiException>(() => new GraphUserProfileClient(_stub.Client(Base)).ListRiskDetectionsAsync("u1", DateTimeOffset.UnixEpoch, default));
+    }
 }
 
 public class IncidentCloseTests

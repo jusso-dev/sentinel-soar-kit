@@ -138,7 +138,7 @@ public sealed class Kit
         [
             new ProtectedAccountSource(IdentityGuard, Options),
             new ThreatIntelEnrichmentSource(ThreatIntel),
-            new UserEnrichmentSource(Profiles, Directory, Options),
+            new UserEnrichmentSource(Profiles, Directory, Options, Time),
             new SignInEnrichmentSource(Hunting, Options),
             new DeviceEnrichmentSource(Defender, Options),
             new FileEnrichmentSource(Hunting),

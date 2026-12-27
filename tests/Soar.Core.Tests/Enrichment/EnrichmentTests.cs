@@ -128,11 +128,53 @@ public class EnrichmentServiceTests
         Assert.Equal(["203.0.113.50"], s.IpAddresses);
     }
 
+    private static string Comment(IncidentContext incident) =>
+        System.Net.WebUtility.HtmlDecode(Soar.Core.Reporting.IncidentCommentBuilder.Build(incident, new("p", [], []), SoarMode.Enforce, [], "c"));
+
+    [Fact]
+    public async Task Cards_and_comments_say_why_a_user_is_at_risk()
+    {
+        _kit.Profiles.Risk[Kit.AliceId] = "high";
+        _kit.Profiles.Detections[Kit.AliceId] =
+        [
+            new("anonymizedIPAddress", "medium", "atRisk", new DateTimeOffset(2026, 11, 17, 0, 30, 0, TimeSpan.Zero), "Lagos, NG", "203.0.113.50"),
+            new("leakedCredentials", "high", "remediated", null, null, null),
+            new("unknown", "hidden", null, null, null, null),
+            new("newCountry", "low", "atRisk", null, null, null),
+        ];
+
+        var incident = await Enrich("identity-high", PlaybookTypes.Notify);
+
+        Assert.Equal((Kit.AliceId, _kit.Time.GetUtcNow().AddDays(-30)), Assert.Single(_kit.Profiles.DetectionReads));
+        const string first = $"Risk detections for {Kit.AliceUpn}: anonymized IP address (medium, 2026-11-17 00:30 UTC, Lagos, NG, 203.0.113.50); leaked credentials (high, remediated); unknown";
+        var step = new Soar.Core.Decisions.PlannedStep(ActionNames.DisableUser, TargetKind.User, Kit.AliceId, ActionMode.RequiresApproval, "r");
+        var card = Soar.Core.Cards.SoarCards.Approval(new("i", incident.IncidentArmId, incident.Title, incident.Severity, [step], [], TimeSpan.FromMinutes(30), "c") { Incident = incident });
+        Assert.Contains(first + "; and more", System.Text.RegularExpressions.Regex.Unescape(card.ToJsonString()), StringComparison.Ordinal);
+        Assert.Contains(first + "; new country (low)", Comment(incident), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_missing_risk_detection_permission_costs_a_note_and_nothing_else()
+    {
+        _kit.Profiles.Risk[Kit.AliceId] = "high";
+        _kit.Profiles.ThrowOnDetections = new HttpRequestException("403");
+
+        var incident = await Enrich("identity-high", PlaybookTypes.Notify);
+
+        var user = Assert.Single(incident.Enrichment!.Users);
+        Assert.Equal(("high", "Finance"), (user.RiskLevel, user.Department));
+        Assert.Empty(user.RiskDetections);
+        Assert.DoesNotContain("Risk detections for", Comment(incident), StringComparison.Ordinal);
+        Assert.Contains("users", incident.Enrichment.Sources);
+        Assert.Contains(incident.Enrichment.Notes, n => n.Contains("IdentityRiskEvent.Read.All", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Risk_level_is_skipped_without_entra_p2()
     {
         _kit.Config.Licences.EntraIdP2 = false;
         var incident = await Enrich("identity-high", PlaybookTypes.Notify);
+        Assert.Empty(_kit.Profiles.DetectionReads);
         Assert.Null(Assert.Single(incident.Enrichment!.Users).RiskLevel);
         Assert.Contains(incident.Enrichment.Notes, n => n.Contains("Entra ID P2", StringComparison.Ordinal));
     }

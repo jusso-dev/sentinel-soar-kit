@@ -44,6 +44,9 @@ public interface IUserProfileClient
 
     /// <summary>ID Protection risk level (<c>none</c>, <c>low</c>, <c>medium</c>, <c>high</c>), or null when not known.</summary>
     Task<string?> GetRiskLevelAsync(string userId, CancellationToken ct);
+
+    /// <summary>ID Protection's risk detections for the user since <paramref name="since"/>, newest first, without the ones an admin dismissed or confirmed safe.</summary>
+    Task<IReadOnlyList<RiskDetection>> ListRiskDetectionsAsync(string userId, DateTimeOffset since, CancellationToken ct);
 }
 
 public sealed record DefenderMachine(

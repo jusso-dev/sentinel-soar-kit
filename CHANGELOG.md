@@ -10,10 +10,8 @@ What changes for the people who run the kit. The newest release comes first. A r
 - Turn on auditing and health monitoring in the client's Sentinel settings. The weekly report needs it to name data connectors that have stopped working.
 - If the client has a full-tunnel VPN, list its ranges in `enrichment.vpnRanges`.
 - Run `scripts/Test-ClientConfig.ps1`. It now refuses an address range the kit can't read, such as `10.0.0` or `10.0.0.0/33`. Those used to be ignored, so the address wasn't on the allowlist.
-
 - Deploying a runner now needs `runnerRepoUrl`, the URL of your private deployment repository. It used to register to the kit's own repository, which is public now: a stranger's pull request could have run on a machine inside a client's network.
-
-No new Graph or Defender permissions are needed.
+- Have a client admin run `scripts/Grant-AppRoles.ps1` again. `enrichmentComment`, and JSON playbooks that look at the user, need one new Graph role, `IdentityRiskEvent.Read.All`. The pipeline's role check fails until it's granted.
 
 ### New messages in Teams
 
@@ -25,6 +23,7 @@ The last two go to the priority channel for a High incident and the SOC channel 
 
 ### Added
 
+- Cards and incident comments say why a user is at risk: the type, level, time and place of ID Protection's detections in the last 30 days. This needs Entra ID P2.
 - Isolating a device, restricting its apps and quarantining a file are checked after 1, 5 and 15 minutes, and a second comment on the incident says whether they took effect. One that failed can be tried again by a later alert. Releasing a device is checked too, and undo offers it again if it failed.
 - Approval cards say how many devices have had a file in the last 30 days, and warn when a device to be isolated is on the VPN.
 - People who opened a phishing attachment that was flagged are followed up like people who clicked a link, and the card names the devices.

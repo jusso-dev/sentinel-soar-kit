@@ -94,9 +94,12 @@ internal static class RoleNames
     public static string For(string id) => Names.GetValueOrDefault(id, id);
 }
 
-/// <summary>User details, roles and ID Protection risk (Graph User.Read.All, RoleManagement.Read.Directory, IdentityRiskyUser.Read.All).</summary>
-public sealed class UserEnrichmentSource(IUserProfileClient profiles, IUserDirectory directory, Microsoft.Extensions.Options.IOptionsMonitor<SoarOptions> options) : IEnrichmentSource
+/// <summary>User details, roles and ID Protection risk (Graph User.Read.All, RoleManagement.Read.Directory, IdentityRiskyUser.Read.All, IdentityRiskEvent.Read.All).</summary>
+public sealed class UserEnrichmentSource(IUserProfileClient profiles, IUserDirectory directory, Microsoft.Extensions.Options.IOptionsMonitor<SoarOptions> options, TimeProvider time) : IEnrichmentSource
 {
+    private const int MaxDetections = 10;
+    private static readonly TimeSpan RiskLookback = TimeSpan.FromDays(30);
+
     public string Name => "users";
     public int Order => 10;
 
@@ -110,6 +113,7 @@ public sealed class UserEnrichmentSource(IUserProfileClient profiles, IUserDirec
         var config = options.CurrentValue;
         var users = new List<UserEnrichment>();
         var notes = new List<string>();
+        var readDetections = config.Licences.EntraIdP2;
         foreach (var account in incident.Accounts.Take(Math.Max(1, config.Enrichment.MaxEntities)))
         {
             var profile = await profiles.GetProfileAsync(account.TargetId, ct).ConfigureAwait(false);
@@ -126,8 +130,26 @@ public sealed class UserEnrichmentSource(IUserProfileClient profiles, IUserDirec
                 risk = await profiles.GetRiskLevelAsync(profile.Id, ct).ConfigureAwait(false);
             }
 
+            IReadOnlyList<RiskDetection> detections = [];
+            if (readDetections)
+            {
+                // Extra context with a permission of its own, so failing here mustn't lose the roles and risk level.
+                try
+                {
+                    detections = await profiles.ListRiskDetectionsAsync(profile.Id, time.GetUtcNow() - RiskLookback, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    readDetections = false;
+                    notes.Add($"Risk detections unavailable ({ex.GetType().Name}). Check that the responder has the Graph role IdentityRiskEvent.Read.All.");
+                }
+            }
+
             users.Add(new UserEnrichment(account.TargetId, profile.UserPrincipalName, profile.DisplayName, profile.Department,
-                profile.JobTitle, profile.AccountEnabled, risk, [.. roles.Select(RoleNames.For).Order(StringComparer.Ordinal)]));
+                profile.JobTitle, profile.AccountEnabled, risk, [.. roles.Select(RoleNames.For).Order(StringComparer.Ordinal)])
+            {
+                RiskDetections = [.. detections.Take(MaxDetections)],
+            });
         }
 
         if (!config.Licences.EntraIdP2)

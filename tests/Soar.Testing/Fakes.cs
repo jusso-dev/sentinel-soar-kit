@@ -261,6 +261,16 @@ public sealed class FakeUserProfiles : IUserProfileClient
 
     public Task<string?> GetRiskLevelAsync(string userId, CancellationToken ct) =>
         ThrowOnRisk is not null ? throw ThrowOnRisk : Task.FromResult<string?>(Risk.GetValueOrDefault(userId, "none"));
+
+    public Dictionary<string, IReadOnlyList<RiskDetection>> Detections { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Exception? ThrowOnDetections { get; set; }
+    public List<(string UserId, DateTimeOffset Since)> DetectionReads { get; } = [];
+
+    public Task<IReadOnlyList<RiskDetection>> ListRiskDetectionsAsync(string userId, DateTimeOffset since, CancellationToken ct)
+    {
+        DetectionReads.Add((userId, since));
+        return ThrowOnDetections is not null ? throw ThrowOnDetections : Task.FromResult(Detections.GetValueOrDefault(userId, []));
+    }
 }
 
 /// <summary>Records every query; returns rows from a responder function keyed on query text.</summary>

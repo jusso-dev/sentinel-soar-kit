@@ -22,7 +22,7 @@ Describe 'Get-PermissionMap' {
         @{ Name = 'inboxRules'; Graph = @('MailboxSettings.ReadWrite'); Mde = @() }
         @{ Name = 'riskyOAuthConsent'; Graph = @('Application.Read.All', 'DelegatedPermissionGrant.ReadWrite.All', 'User.RevokeSessions.All'); Mde = @() }
         @{ Name = 'deviceMalware'; Graph = @(); Mde = @('Machine.CollectForensics', 'Machine.Isolate', 'Machine.Read.All', 'Machine.RestrictExecution', 'Machine.Scan') }
-        @{ Name = 'enrichmentComment'; Graph = @('IdentityRiskyUser.Read.All'); Mde = @('Machine.Read.All') }
+        @{ Name = 'enrichmentComment'; Graph = @('IdentityRiskEvent.Read.All', 'IdentityRiskyUser.Read.All'); Mde = @('Machine.Read.All') }
         @{ Name = 'severityNotify'; Graph = @(); Mde = @() }
         @{ Name = 'weeklyReport'; Graph = @(); Mde = @() }
     ) {
@@ -134,7 +134,7 @@ Describe 'Get-PermissionMap for JSON playbooks' {
     It 'adds what a playbook''s actions and facts need, with the playbook as the reason' {
         $roles = & $script:Script -ConfigPath (New-TestConfig -Extra @{ playbooks = @{ 'malicious-file' = 'DryRun'; 'password-spray' = 'Enforce' } })
         Get-RoleValue $roles 'WindowsDefenderATP' | Should -Be @('Machine.Read.All', 'Machine.Scan', 'Machine.StopAndQuarantine', 'Ti.ReadWrite.All')
-        Get-RoleValue $roles 'Graph' | Should -Be @(($script:Always + 'IdentityRiskyUser.Read.All', 'User-PasswordProfile.ReadWrite.All', 'User.RevokeSessions.All') | Sort-Object)
+        Get-RoleValue $roles 'Graph' | Should -Be @(($script:Always + 'IdentityRiskEvent.Read.All', 'IdentityRiskyUser.Read.All', 'User-PasswordProfile.ReadWrite.All', 'User.RevokeSessions.All') | Sort-Object)
         ($roles | Where-Object Value -EQ 'Machine.StopAndQuarantine').Reasons | Should -Be @('playbooks.malicious-file')
     }
 

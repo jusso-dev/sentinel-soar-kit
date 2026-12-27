@@ -467,7 +467,7 @@ Justin rates phishing as the biggest win: it comes up often and the response is 
 
 | | |
 |---|---|
-| What | On Defender or Defender for Cloud Apps alerts for suspicious inbox rules, forwarding or manipulation (for example after a risky sign-in): list the user's rules, show the suspicious one on the card, and delete it on approval. Notify the user's manager if the client wants. |
+| What | On Defender or Defender for Cloud Apps alerts for suspicious inbox rules, forwarding or manipulation (for example after a risky sign-in): list the user's rules, show the suspicious one on the card, and delete it on approval. The manager isn't told: mail could tip off an insider. |
 | Value | High. Forwarding rules are the classic business email compromise foothold. |
 | Risk | Low to medium. Deleting a legitimate rule annoys a user but is easy to recreate. |
 | Mode | Approval (remove rule), Auto (notify) |
@@ -537,7 +537,7 @@ Principle: separate identities by blast radius. A bug in the notifier can't disa
 |---|---|---|---|---|
 | `la-soar` Logic App Standard | System-assigned MI | Client sub | **Microsoft Sentinel Responder** on the workspace ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/sentinel/automation/authenticate-playbooks-to-sentinel)); Entra app role `Responder.Invoke` on the Function app registration | Read incident from trigger, call the Function |
 | Sentinel service | Microsoft-managed | Client tenant | **Microsoft Sentinel Automation Contributor** on `rg-soar-prod` | Lets automation rules run the playbooks ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/sentinel/create-manage-use-automation-rules)) |
-| `id-soar-responder` | User-assigned MI | Client sub | Graph: `User.Read.All`, `GroupMember.Read.All`, `RoleManagement.Read.Directory`, `ThreatHunting.Read.All` (Advanced Hunting, including email and click tables), `User.RevokeSessions.All`, `User.EnableDisableAccount.All`, `IdentityRiskyUser.ReadWrite.All`, `SecurityAnalyzedMessage.ReadWrite.All`, `MailboxSettings.ReadWrite` (quick win 7.6, scoped with RBAC for Applications where possible), `DelegatedPermissionGrant.ReadWrite.All` (quick win 7.9). Each Graph role is only granted if the client's config enables the quick win that needs it. WindowsDefenderATP: `Machine.Read.All`, `Machine.Scan`, `Machine.CollectForensics`, `Machine.Isolate`, `Machine.RestrictExecution`, `Ti.ReadWrite.All`. Azure: Microsoft Sentinel Responder on workspace, Log Analytics Reader on workspace (KQL on `ThreatIntelIndicators`, `ThreatIntelObjects`, `SigninLogs` and audit tables), Monitoring Metrics Publisher on the audit DCR, Key Vault Secrets User on the vault, Storage Table Data Contributor on the state account | All response actions |
+| `id-soar-responder` | User-assigned MI | Client sub | Graph: `User.Read.All`, `GroupMember.Read.All`, `RoleManagement.Read.Directory`, `ThreatHunting.Read.All` (Advanced Hunting, including email and click tables), `User.RevokeSessions.All`, `User.EnableDisableAccount.All`, `IdentityRiskyUser.ReadWrite.All`, `IdentityRiskEvent.Read.All` (risk detections), `SecurityAnalyzedMessage.ReadWrite.All`, `MailboxSettings.ReadWrite` (quick win 7.6, scoped with RBAC for Applications where possible), `DelegatedPermissionGrant.ReadWrite.All` (quick win 7.9). Each Graph role is only granted if the client's config enables the quick win that needs it. WindowsDefenderATP: `Machine.Read.All`, `Machine.Scan`, `Machine.CollectForensics`, `Machine.Isolate`, `Machine.RestrictExecution`, `Ti.ReadWrite.All`. Azure: Microsoft Sentinel Responder on workspace, Log Analytics Reader on workspace (KQL on `ThreatIntelIndicators`, `ThreatIntelObjects`, `SigninLogs` and audit tables), Monitoring Metrics Publisher on the audit DCR, Key Vault Secrets User on the vault, Storage Table Data Contributor on the state account | All response actions |
 | `id-soar-exo` (optional, later phase, D2) | User-assigned MI | Client sub | `Exchange.ManageAsApp` plus the narrowest Exchange role that allows TABL changes (**to verify**) | Sender block only |
 | `la-approval` Teams connection | Licensed service account `svc-soar-teams` | Client tenant | Member of the SOC Teams channel only. No admin roles. Excluded from automation (section 9). | Post approval cards |
 | `gh-deploy-<client>` | App registration with GitHub OIDC federated credential, one per client | That client's tenant | Contributor on `rg-soar-prod`; Microsoft Sentinel Contributor on the workspace; Role Based Access Control Administrator on `rg-soar-prod` with a condition limiting it to the roles above (**to verify** condition syntax for these roles) | CI/CD deploy, no secrets |
@@ -968,11 +968,10 @@ As built, two steps moved: the fan-out cap is applied by the decision engine whe
 |---|---|---|
 | Reading Defender AIR's verdict and pending actions for a phishing report | 7.0, 7.1, C8 | Knowing whether an API offers them (section 19) |
 | Telling the person who reported a phish what came of it | 7.1 step 8 | A way to send mail without broad `Mail.Send` |
-| Telling a user's manager about a suspicious inbox rule | 7.6 | A decision: the client has to want it, and mail to a manager can tip off an insider |
-| Risk detections next to the user's risk level | 5.4 | A new Graph permission, `IdentityRiskEvent.Read.All` |
+| Telling a user's manager about a suspicious inbox rule | 7.6 | Decided against (27 December 2026): mail to a manager can tip off an insider |
 | Clicks outside Safe Links, from `DeviceNetworkEvents` | 7.1 step 5 | A rule for which hosts count. A phish also links to ordinary sites |
 | Threat actor context from `ThreatIntelObjects`, and MDTI articles | 5.4 | A tenant whose tables show what the connectors deliver |
-| One approval card per phished user | 7.1 step 6 | A decision: they share one card per incident today, 20 actions at most |
+| One approval card per phished user | 7.1 step 6 | Decided against (27 December 2026): one card per incident, 20 actions at most, keeps Teams quiet |
 | The optional later phases: PowerShell sender block, C# Teams bot | 6.5, 5.5 | A decision |
 
  The MFA fatigue template now ships as the JSON playbook `mfa-fatigue`. **Done:** a dev-tenant deployment without Defender licences, tested with Sentinel-made incidents (`docs/dev-testing.md`). Section 19 lists what still needs a tenant with Defender.

@@ -54,7 +54,22 @@ public sealed record UserEnrichment(
     string? JobTitle,
     bool AccountEnabled,
     string? RiskLevel,
-    IReadOnlyList<string> DirectoryRoles);
+    IReadOnlyList<string> DirectoryRoles)
+{
+    /// <summary>What ID Protection saw in the last 30 days, newest first. Empty when there was nothing or it couldn't be read, which adds a note.</summary>
+    public IReadOnlyList<RiskDetection> RiskDetections { get; init; } = [];
+}
+
+/// <summary>One ID Protection risk detection: why a user or a sign-in is thought to be risky.</summary>
+/// <param name="Type">Graph's <c>riskEventType</c>, for example <c>anonymizedIPAddress</c>.</param>
+/// <param name="State">Graph's <c>riskState</c>, for example <c>atRisk</c> or <c>remediated</c>.</param>
+public sealed record RiskDetection(
+    string Type,
+    string? Level,
+    string? State,
+    DateTimeOffset? DetectedAt,
+    string? Location,
+    string? IpAddress);
 
 public sealed record SignInSummary(
     string UserPrincipalName,

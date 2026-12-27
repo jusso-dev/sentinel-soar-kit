@@ -180,6 +180,7 @@ The source of truth is `scripts/SoarPermissionMap.psd1`. A client admin grants t
 | Graph | `User.EnableDisableAccount.All` | `riskySignIn` | Disable account. Can't disable privileged admins, a platform limit under the kit's own guard |
 | Graph | `User-PasswordProfile.ReadWrite.All` | `phishing` and `forcePasswordChangeWithoutRiskPolicy` | Force password change at next sign-in (off by default) |
 | Graph | `IdentityRiskyUser.Read.All` (satisfied by ReadWrite) | `enrichmentComment` | User risk in the comment |
+| Graph | `IdentityRiskEvent.Read.All` | `enrichmentComment` | Risk detections: why a user is at risk (needs Entra ID P2) |
 | Graph | `MailboxSettings.ReadWrite` | `inboxRules` | Delete a suspicious inbox rule |
 | Graph | `DelegatedPermissionGrant.ReadWrite.All` | `riskyOAuthConsent` | Revoke a per-user OAuth grant |
 | Graph | `Application.Read.All` | `riskyOAuthConsent` | App, publisher and scope details on the card |

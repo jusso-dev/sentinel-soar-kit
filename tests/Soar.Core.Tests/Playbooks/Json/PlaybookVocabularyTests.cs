@@ -48,7 +48,7 @@ public class PlaybookVocabularyTests
         IEnrichmentSource[] sources =
         [
             new ProtectedAccountSource(_kit.IdentityGuard, _kit.Options), new ThreatIntelEnrichmentSource(_kit.ThreatIntel),
-            new UserEnrichmentSource(_kit.Profiles, _kit.Directory, _kit.Options), new SignInEnrichmentSource(_kit.Hunting, _kit.Options),
+            new UserEnrichmentSource(_kit.Profiles, _kit.Directory, _kit.Options, _kit.Time), new SignInEnrichmentSource(_kit.Hunting, _kit.Options),
             new DeviceEnrichmentSource(_kit.Defender, _kit.Options), new FileEnrichmentSource(_kit.Hunting), new RelatedIncidentSource(_kit.SentinelLogs, _kit.Options),
             new EmailEnrichmentSource(_kit.Hunting, _kit.ThreatIntel, _kit.Options), new InboxRuleEnrichmentSource(_kit.MailboxRules, _kit.Options),
             new OAuthGrantEnrichmentSource(_kit.OAuthGrants, _kit.Directory, _kit.Options),

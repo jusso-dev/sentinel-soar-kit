@@ -228,6 +228,7 @@ public static class IncidentCommentBuilder
             $"User {u.UserPrincipalName ?? u.TargetId}: {(u.AccountEnabled ? "enabled" : "disabled")}, risk {u.RiskLevel ?? "unknown"}"
             + (u.Department is null ? "" : $", {u.Department}") + (u.JobTitle is null ? "" : $", {u.JobTitle}")
             + (u.DirectoryRoles.Count > 0 ? $", roles: {string.Join(", ", u.DirectoryRoles)}" : ", no directory roles")));
+        lines.AddRange(e.Users.Select(u => Cards.SoarCards.DescribeRisk(u, 5)).OfType<string>());
         lines.AddRange(e.SignIns.Select(s => string.Create(CultureInfo.InvariantCulture,
             $"Sign-ins for {s.UserPrincipalName}: {s.SignIns} ({s.Failures} failed); countries {Join(s.Countries)}; IPs {Join(s.IpAddresses)}; apps {Join(s.Applications)}")
             + (s.LastSignIn is { } last ? string.Create(CultureInfo.InvariantCulture, $"; last {last:yyyy-MM-dd HH:mm} UTC") : "")));

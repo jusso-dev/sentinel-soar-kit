@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Soar.Clients;
 using Soar.Core.Abstractions;
 using Soar.Core.Approvals;
+using Soar.Core.Model;
 using Soar.Core.Options;
 
 namespace Soar.Responder.Local;
@@ -47,6 +48,9 @@ internal sealed class OfflineClients(ILogger<OfflineClients> logger, IOptionsMon
             "Offline User", "Finance", "Accounts Payable", true));
 
     public Task<string?> GetRiskLevelAsync(string userId, CancellationToken ct) => Task.FromResult<string?>("medium");
+
+    public Task<IReadOnlyList<RiskDetection>> ListRiskDetectionsAsync(string userId, DateTimeOffset since, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<RiskDetection>>([new("anonymizedIPAddress", "medium", "atRisk", since.AddDays(29), "Lagos, NG", "203.0.113.50")]);
 
     // One suspicious and one ordinary rule for every user.
     public Task<IReadOnlyList<InboxRule>> ListInboxRulesAsync(string userId, CancellationToken ct) =>

@@ -179,7 +179,7 @@ Then authorise the `teams` and `office365` API connections once, in the portal, 
 | deviceMalware | | Machine.Read.All, Machine.Scan, Machine.CollectForensics, Machine.Isolate, Machine.RestrictExecution, Ti.ReadWrite.All |
 | inboxRules | MailboxSettings.ReadWrite | |
 | riskyOAuthConsent | DelegatedPermissionGrant.ReadWrite.All, Application.Read.All, User.RevokeSessions.All | |
-| enrichmentComment | IdentityRiskyUser.Read.All (not needed if ReadWrite is granted) | Machine.Read.All |
+| enrichmentComment | IdentityRiskyUser.Read.All (not needed if ReadWrite is granted), IdentityRiskEvent.Read.All | Machine.Read.All |
 | severityNotify, breakGlassPage, privilegedRoleOutsidePim, noiseReduction, weeklyReport | none | none |
 
 JSON playbooks add what their own actions and facts need, whatever the quick wins say. `quarantine-file` is the only action with a permission no quick win uses: WindowsDefenderATP `Machine.StopAndQuarantine`. `Get-PermissionMap.ps1 -ConfigPath <file>` lists a client's permissions with the reason for each.

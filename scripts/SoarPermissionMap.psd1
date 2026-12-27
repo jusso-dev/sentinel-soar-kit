@@ -34,7 +34,10 @@
             )
         }
         enrichmentComment        = @{
-            Graph              = @('IdentityRiskyUser.Read.All')  # satisfied by ReadWrite.All when that's granted
+            Graph              = @(
+                'IdentityRiskyUser.Read.All'  # satisfied by ReadWrite.All when that's granted
+                'IdentityRiskEvent.Read.All'  # identityProtection/riskDetections
+            )
             WindowsDefenderATP = @('Machine.Read.All')
         }
         severityNotify           = @{}
@@ -99,7 +102,7 @@
 
     # What each enrichment source needs beyond Always, for the facts JSON playbooks use.
     Sources = @{
-        'users'                = @{ Graph = @('IdentityRiskyUser.Read.All') }
+        'users'                = @{ Graph = @('IdentityRiskyUser.Read.All', 'IdentityRiskEvent.Read.All') }
         'devices'              = @{ WindowsDefenderATP = @('Machine.Read.All') }
         'inbox rules'          = @{ Graph = @('MailboxSettings.Read') }
         'oauth grants'         = @{ Graph = @('Application.Read.All') }

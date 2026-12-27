@@ -71,7 +71,7 @@ public enum NotifyKind
 }
 
 /// <summary>Builds the kit's Teams cards (DESIGN.md 5.5, 6.6, 7.3, 7.7, 7.8, 7.11).</summary>
-public static class SoarCards
+public static partial class SoarCards
 {
     public const string ActionCentreUrl = "https://security.microsoft.com/action-center/history";
     public const string TenantAllowBlockListUrl = "https://security.microsoft.com/tenantAllowBlockList";
@@ -367,10 +367,13 @@ public static class SoarCards
     private static void AddEnrichment(AdaptiveCardBuilder card, IncidentEnrichment e)
     {
         var lines = new List<string>();
-        lines.AddRange(e.Users.Select(u =>
+        lines.AddRange(e.Users.SelectMany(u => new[]
+        {
             $"{u.UserPrincipalName ?? u.TargetId}: {(u.AccountEnabled ? "enabled" : "disabled")}, risk {u.RiskLevel ?? "unknown"}"
-            + (u.DirectoryRoles.Count > 0 ? $", roles {string.Join("/", u.DirectoryRoles)}" : "")
-            + (u.Department is null ? "" : $", {u.Department}")));
+                + (u.DirectoryRoles.Count > 0 ? $", roles {string.Join("/", u.DirectoryRoles)}" : "")
+                + (u.Department is null ? "" : $", {u.Department}"),
+            DescribeRisk(u, 3),
+        }).OfType<string>());
         lines.AddRange(e.SignIns.Select(s => string.Create(CultureInfo.InvariantCulture,
             $"{s.UserPrincipalName}: {s.SignIns} sign-ins ({s.Failures} failed)")
             + (s.Countries.Count > 0 ? $" from {string.Join(", ", s.Countries)}" : "")));
@@ -391,6 +394,37 @@ public static class SoarCards
             card.Heading("Enrichment", size: "Default").List(lines, 15, 300);
         }
     }
+
+    /// <summary>One line on why ID Protection thinks a user is at risk, or null when it has nothing.</summary>
+    internal static string? DescribeRisk(UserEnrichment user, int max)
+    {
+        if (user.RiskDetections.Count == 0)
+        {
+            return null;
+        }
+
+        var shown = user.RiskDetections.Take(max).Select(d =>
+        {
+            var details = new[]
+            {
+                d.Level is null or "none" or "hidden" ? null : d.Level,
+                d.State is "remediated" or "confirmedCompromised" ? Words(d.State) : null,
+                d.DetectedAt is { } at ? string.Create(CultureInfo.InvariantCulture, $"{at.UtcDateTime:yyyy-MM-dd HH:mm} UTC") : null,
+                d.Location,
+                d.IpAddress,
+            }.OfType<string>().ToList();
+            return Words(d.Type) + (details.Count == 0 ? "" : $" ({string.Join(", ", details)})");
+        });
+        return $"Risk detections for {user.UserPrincipalName ?? user.TargetId}: {string.Join("; ", shown)}"
+            + (user.RiskDetections.Count > max ? "; and more" : "");
+    }
+
+    /// <summary>Graph's camelCase names as words: <c>anonymizedIPAddress</c> becomes "anonymized IP address".</summary>
+    private static string Words(string name) =>
+        string.Join(' ', WordStart().Split(name).Select(w => w.Length > 1 && w.All(char.IsUpper) ? w : w.ToLowerInvariant()));
+
+    [System.Text.RegularExpressions.GeneratedRegex("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")]
+    private static partial System.Text.RegularExpressions.Regex WordStart();
 
     /// <summary>One line on how far a file has spread.</summary>
     internal static string DescribeFile(FileEnrichment f)
