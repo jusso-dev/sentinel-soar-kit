@@ -14,6 +14,12 @@ namespace Soar.Core.Enrichment;
 /// </summary>
 public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLookup threatIntel, IOptionsMonitor<SoarOptions> options) : IEnrichmentSource
 {
+    /// <summary>
+    /// Domains and hashes used to look for near copies. Every one of them is checked against threat intelligence; this only
+    /// keeps a message full of links from matching half the client's mail.
+    /// </summary>
+    private const int MaxNearCopyKeys = 20;
+
     public string Name => "email";
     public int Order => 50;
 
@@ -29,7 +35,7 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
         var ids = incident.MailMessages.Select(m => m.NetworkMessageId).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var notes = new List<string>();
 
-        // 1. URL domains and attachment hashes of the reported messages, plus URL entities on the incident.
+        // 1. URL domains, attachment hashes and sender addresses of the reported messages, plus URL entities on the incident.
         var artefacts = await hunting.QueryAsync(HuntingQueries.MessageArtefacts(ids, window), window, ct).ConfigureAwait(false);
         var domains = artefacts.Where(r => r.Str("Kind") == "domain").Select(r => r.Str("Value")).OfType<string>()
             .Concat(incident.Indicators.Where(i => i.Type == IndicatorType.Url)
@@ -37,16 +43,24 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
             .Where(EntityValidator.IsDomain)
             // Allowlisted domains (SharePoint, the client's own) would pull unrelated mail in as near copies.
             .Where(d => !AllowlistGuard.IsAllowedDomain(d, config.Allowlist.Domains))
-            .Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var hashes = artefacts.Where(r => r.Str("Kind") == "sha256").Select(r => r.Str("Value")).OfType<string>()
-            .Where(EntityValidator.IsSha256).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
+            .Where(EntityValidator.IsSha256).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var senderIps = artefacts.Where(r => r.Str("Kind") == "ip").Select(r => r.Str("Value")).OfType<string>()
+            .Where(EntityValidator.IsIpAddress).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var artefactsTruncated = artefacts.Count > HuntingQueries.MaxArtefacts;
+        if (artefactsTruncated)
+        {
+            notes.Add($"The reported mail has more than {HuntingQueries.MaxArtefacts} links and attachments, so they weren't all checked.");
+        }
+
         var pairs = incident.MailMessages.Where(m => m.Sender is not null && !string.IsNullOrWhiteSpace(m.Subject))
             .Select(m => (m.Sender!, m.Subject!)).Distinct().ToList();
 
         // 2. Copies (same message) and near copies (same sender and subject, URL domain or attachment hash).
         var maxCopies = Math.Max(1, config.Phishing.MaxCopies);
         var rows = await hunting.QueryAsync(
-            HuntingQueries.EmailCopies(ids, pairs, domains, hashes, window, maxCopies + 1), window, ct).ConfigureAwait(false);
+            HuntingQueries.EmailCopies(ids, pairs, [.. domains.Take(MaxNearCopyKeys)], [.. hashes.Take(MaxNearCopyKeys)], window, maxCopies + 1), window, ct).ConfigureAwait(false);
         var copies = rows.Select(r => new EmailCopy(
                 (r.Str("NetworkMessageId") ?? "").ToLowerInvariant(),
                 r.Str("RecipientEmailAddress") ?? "",
@@ -75,11 +89,12 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
             copies = copies.Take(maxCopies).ToList();
         }
 
-        // 3. Threat intel on the message's URL domains and attachment hashes (DESIGN.md 7.1), which the incident
-        // entities often don't carry. A failure here fails the source, so "clean" can't be claimed without it.
-        IReadOnlySet<string> tiHits = domains.Count + hashes.Count == 0
+        // 3. Threat intel on the message's URL domains, attachment hashes and sender addresses (DESIGN.md 7.1), which the
+        // incident entities often don't carry. A failure here fails the source, so "clean" can't be claimed without it.
+        List<string> toCheck = [.. senderIps, .. domains, .. hashes];
+        IReadOnlySet<string> tiHits = toCheck.Count == 0
             ? new HashSet<string>()
-            : await threatIntel.FindMatchesAsync([.. domains, .. hashes], ct).ConfigureAwait(false);
+            : await threatIntel.FindMatchesAsync(toCheck, ct).ConfigureAwait(false);
 
         // 4. Who clicked (needs Defender for Office 365 Plan 2 for UrlClickEvents).
         var clicks = new List<UrlClick>();
@@ -108,8 +123,8 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
 
         return incident.With(e => e with
         {
-            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked, UnattributedClicks = unattributed, CopiesTruncated = truncated },
-            ThreatIntelMatches = [.. e.ThreatIntelMatches.Concat(domains.Concat(hashes).Where(tiHits.Contains)).Distinct(StringComparer.OrdinalIgnoreCase)],
+            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked, UnattributedClicks = unattributed, CopiesTruncated = truncated, ArtefactsTruncated = artefactsTruncated },
+            ThreatIntelMatches = [.. e.ThreatIntelMatches.Concat(toCheck.Where(tiHits.Contains)).Distinct(StringComparer.OrdinalIgnoreCase)],
             Notes = [.. e.Notes, .. notes],
         });
     }

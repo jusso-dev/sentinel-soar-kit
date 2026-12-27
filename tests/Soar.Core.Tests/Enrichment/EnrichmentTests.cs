@@ -256,6 +256,48 @@ public class EmailEnrichmentTests
         Assert.Contains(incident.Enrichment.Notes, n => n.Contains("More than 2 copies", StringComparison.Ordinal));
     }
 
+    private void Artefacts(params (string Kind, string Value)[] artefacts)
+    {
+        Script();
+        var rows = _kit.Hunting.Respond;
+        _kit.Hunting.Respond = q => q.Contains("union", StringComparison.Ordinal)
+            ? [.. artefacts.Select(a => new JsonObject { ["Kind"] = a.Kind, ["Value"] = a.Value })]
+            : rows(q);
+    }
+
+    [Theory]
+    [InlineData("203.0.113.66")]
+    [InlineData("2001:db8::66")]
+    public async Task The_sender_address_is_checked_against_threat_intel(string address)
+    {
+        Artefacts(("ip", address), ("ip", "not an address"));
+        _kit.ThreatIntel.Known.Add(address);
+
+        var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
+        Assert.Contains(address, incident.Enrichment!.ThreatIntelMatches);
+    }
+
+    [Fact]
+    public async Task A_bad_link_hidden_among_many_is_still_checked()
+    {
+        Artefacts([.. Enumerable.Range(0, 60).Select(i => ("domain", $"padding-{i}.example")), ("domain", "evil.example")]);
+        _kit.ThreatIntel.Known.Add("evil.example");
+
+        var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
+
+        Assert.Contains("evil.example", incident.Enrichment!.ThreatIntelMatches);
+        Assert.False(incident.Enrichment.Email!.ArtefactsTruncated);
+    }
+
+    [Fact]
+    public async Task More_links_than_can_be_read_are_noted()
+    {
+        Artefacts([.. Enumerable.Range(0, Soar.Core.Queries.HuntingQueries.MaxArtefacts + 1).Select(i => ("domain", $"padding-{i}.example"))]);
+        var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
+        Assert.True(incident.Enrichment!.Email!.ArtefactsTruncated);
+        Assert.Contains(incident.Enrichment.Notes, n => n.Contains("weren't all checked", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task A_click_that_does_not_say_who_clicked_is_counted_and_noted()
     {

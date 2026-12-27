@@ -432,28 +432,29 @@ public class SentinelAndWorkflowCoverageTests
     }
 
     [Fact]
-    public async Task ThreatIntelLookup_matches_case_insensitively_filters_blanks_and_caps_at_max_values()
+    public async Task ThreatIntelLookup_matches_case_insensitively_filters_blanks_and_looks_up_every_value()
     {
         var logs = Substitute.For<LogsQueryClient>();
-        string? capturedQuery = null;
-        logs.QueryWorkspaceAsync<string>("ws", Arg.Do<string>(q => capturedQuery = q), Arg.Any<QueryTimeRange>(), Arg.Any<LogsQueryOptions?>(), Arg.Any<CancellationToken>())
-            .Returns(Response.FromValue<IReadOnlyList<string>>(["EVIL.EXAMPLE", "1.2.3.4"], Substitute.For<Response>()));
+        var queries = new List<string>();
+        logs.QueryWorkspaceAsync<string>("ws", Arg.Do<string>(queries.Add), Arg.Any<QueryTimeRange>(), Arg.Any<LogsQueryOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(
+                _ => Response.FromValue<IReadOnlyList<string>>(["EVIL.EXAMPLE"], Substitute.For<Response>()),
+                _ => Response.FromValue<IReadOnlyList<string>>(["1.2.3.4"], Substitute.For<Response>()));
 
         var lookup = new ThreatIntelLookup(logs, "ws", TimeSpan.FromDays(30));
 
         // Empty and blank-only inputs return empty without querying Log Analytics.
         Assert.Empty(await lookup.FindMatchesAsync([], default));
         Assert.Empty(await lookup.FindMatchesAsync(["", "   "], default));
-        await logs.DidNotReceive().QueryWorkspaceAsync<string>(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<QueryTimeRange>(), Arg.Any<LogsQueryOptions?>(), Arg.Any<CancellationToken>());
+        Assert.Empty(queries);
 
-        // Deduplicates, caps at MaxValues, and returns case-insensitive matches.
-        var many = Enumerable.Range(0, ThreatIntelLookup.MaxValues + 25).Select(i => $"host-{i}.example").Prepend("evil.example").Prepend("EVIL.EXAMPLE").Append("1.2.3.4").ToArray();
+        // The last value is past one query's worth. Left out, it would look like no match.
+        var many = Enumerable.Range(0, ThreatIntelLookup.BatchSize + 25).Select(i => $"host-{i}.example").Prepend("evil.example").Prepend("EVIL.EXAMPLE").Append("1.2.3.4").ToArray();
         var matches = await lookup.FindMatchesAsync(many, default);
-        Assert.Single(matches);
-        Assert.True(matches.Contains("evil.example"));
-        Assert.True(matches.Contains("EVIL.EXAMPLE"));
-        Assert.NotNull(capturedQuery);
-        Assert.DoesNotContain($"host-{ThreatIntelLookup.MaxValues}.example", capturedQuery, StringComparison.Ordinal);
+        Assert.Equal(["1.2.3.4", "evil.example"], matches.Select(m => m.ToLowerInvariant()).Order(StringComparer.Ordinal));
+        Assert.Equal(2, queries.Count);
+        Assert.Contains("host-0.example", queries[0], StringComparison.Ordinal);
+        Assert.Contains("1.2.3.4", queries[1], StringComparison.Ordinal);
     }
 
     [Fact]

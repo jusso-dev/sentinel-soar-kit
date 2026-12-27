@@ -70,17 +70,24 @@ public static class HuntingQueries
         | take {Math.Max(1, maxRows).ToString(CultureInfo.InvariantCulture)}
         """;
 
-    /// <summary>URL domains and attachment hashes of the reported messages, used to find near copies.</summary>
+    /// <summary>
+    /// Links, attachments and sender addresses read from the reported messages. The query returns one more when there are
+    /// more, so the caller can tell: the sender decides how many links there are to hide a bad one among.
+    /// </summary>
+    public const int MaxArtefacts = 300;
+
+    /// <summary>URL domains, attachment hashes and sender IP addresses of the reported messages.</summary>
     public static string MessageArtefacts(IReadOnlyCollection<string> networkMessageIds, TimeSpan window) =>
         $"""
         {Kql.Let("ids", networkMessageIds.Select(i => i.ToLowerInvariant()).ToArray())}
         let since = ago({Kql.Minutes(window)});
         union
             (EmailUrlInfo | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | project Kind = "domain", Value = tolower(UrlDomain)),
-            (EmailAttachmentInfo | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | project Kind = "sha256", Value = tolower(SHA256))
+            (EmailAttachmentInfo | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | project Kind = "sha256", Value = tolower(SHA256)),
+            (EmailEvents | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | project Kind = "ip", Value = iff(isnotempty(SenderIPv4), SenderIPv4, SenderIPv6))
         | where isnotempty(Value)
         | distinct Kind, Value
-        | take 50
+        | take {(MaxArtefacts + 1).ToString(CultureInfo.InvariantCulture)}
         """;
 
     /// <summary>Who clicked URLs from these messages since delivery (DESIGN.md 7.1 step 5).</summary>

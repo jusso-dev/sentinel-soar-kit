@@ -105,6 +105,9 @@ public sealed record EmailEnrichment
 
     /// <summary>True when the search found more copies than the cap, so <see cref="Copies"/> is incomplete.</summary>
     public bool CopiesTruncated { get; init; }
+
+    /// <summary>True when the reported messages had too many links and attachments to check them all.</summary>
+    public bool ArtefactsTruncated { get; init; }
 }
 
 public sealed record EmailCopy(

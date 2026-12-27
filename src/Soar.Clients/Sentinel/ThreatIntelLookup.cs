@@ -11,22 +11,21 @@ namespace Soar.Clients.Sentinel;
 /// </summary>
 public sealed class ThreatIntelLookup(LogsQueryClient logs, string workspaceId, TimeSpan lookback) : IThreatIntelLookup
 {
-    public const int MaxValues = 200;
+    /// <summary>Values in one query. More are looked up in further queries: leaving any out would make them look clean.</summary>
+    public const int BatchSize = 200;
 
     public async Task<IReadOnlySet<string>> FindMatchesAsync(IReadOnlyCollection<string> values, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(values);
-        var cleaned = values.Where(v => !string.IsNullOrWhiteSpace(v)).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxValues).ToArray();
-        if (cleaned.Length == 0)
+        var cleaned = values.Where(v => !string.IsNullOrWhiteSpace(v)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var matched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var batch in cleaned.Chunk(BatchSize))
         {
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var query = BuildQuery(JsonSerializer.Serialize(batch));
+            var result = await logs.QueryWorkspaceAsync<string>(workspaceId, query, new QueryTimeRange(lookback), cancellationToken: ct).ConfigureAwait(false);
+            matched.UnionWith(result.Value.Where(v => v is not null));
         }
 
-        var list = JsonSerializer.Serialize(cleaned);
-        var query = BuildQuery(list);
-        var result = await logs.QueryWorkspaceAsync<string>(workspaceId, query, new QueryTimeRange(lookback), cancellationToken: ct).ConfigureAwait(false);
-
-        var matched = new HashSet<string>(result.Value.Where(v => v is not null), StringComparer.OrdinalIgnoreCase);
         return new HashSet<string>(cleaned.Where(matched.Contains), StringComparer.OrdinalIgnoreCase);
     }
 
