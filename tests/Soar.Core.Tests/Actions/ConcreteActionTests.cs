@@ -203,12 +203,27 @@ public class BlockIndicatorActionTests
     [Theory]
     [InlineData(null)]
     [InlineData("Banana")]
+    [InlineData("0")]
     [InlineData("99")]
     public async Task Missing_or_unknown_type_is_refused(string? type)
     {
         var parameters = type is null ? null : new Dictionary<string, string> { [BlockIndicatorAction.IndicatorTypeParameter] = type };
         var result = await _kit.Actions.Find(ActionNames.BlockIndicator).ExecuteAsync(Kit.Request("198.51.100.23", Kit.ApproverUpn, parameters), default);
         Assert.Equal(GuardCodes.InvalidTarget, result.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(-5, 1)]
+    [InlineData(999, 365)]
+    public async Task Indicator_expiry_days_are_clamped_to_valid_range(int configured, int expected)
+    {
+        _kit.Config.Indicators.ExpiryDays = configured;
+        const string hash = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f";
+        var result = await _kit.Actions.Find(ActionNames.BlockIndicator).ExecuteAsync(Kit.Request(hash, parameters: Type(IndicatorType.FileSha256)), default);
+
+        Assert.Equal(ActionStatus.Succeeded, result.Status);
+        Assert.Equal(_kit.Time.GetUtcNow().AddDays(expected), Assert.Single(_kit.Defender.Indicators).ExpiresAt);
     }
 
     [Fact]

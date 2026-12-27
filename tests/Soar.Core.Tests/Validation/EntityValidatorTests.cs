@@ -55,6 +55,7 @@ public class EntityValidatorTests
     [InlineData("https://evil.example/pay?x=1", true)]
     [InlineData("http://198.51.100.1/a", true)]
     [InlineData("javascript:alert(1)", false)]
+    [InlineData("https://evil.example/pay\r\nX: 1", false)]
     [InlineData("ftp://evil.example/", false)]
     [InlineData("/relative", false)]
     public void IsUrl(string value, bool expected) => Assert.Equal(expected, EntityValidator.IsUrl(value));
@@ -82,8 +83,12 @@ public class IpRangeTests
 {
     [Theory]
     [InlineData("10.0.0.0/8", "10.200.1.1", true)]
+    [InlineData("10.0.0.0/8", "::ffff:10.200.1.1", true)]
+    [InlineData("::ffff:10.0.0.0/104", "10.200.1.1", true)]
     [InlineData("10.0.0.0/8", "11.0.0.1", false)]
     [InlineData("192.0.2.10", "192.0.2.10", true)]
+    [InlineData("192.0.2.10", "::ffff:192.0.2.10", true)]
+    [InlineData("::ffff:192.0.2.10", "192.0.2.10", true)]
     [InlineData("192.0.2.10", "192.0.2.11", false)]
     [InlineData("2001:db8::/32", "2001:db8::1", true)]
     public void Contains(string range, string ip, bool expected)
@@ -96,5 +101,7 @@ public class IpRangeTests
     [InlineData("")]
     [InlineData("not-an-ip")]
     [InlineData("10.0.0.0/99")]
+    [InlineData("12345")]
+    [InlineData("10/8")]
     public void TryParse_rejects_garbage(string value) => Assert.False(IpRange.TryParse(value, out _));
 }

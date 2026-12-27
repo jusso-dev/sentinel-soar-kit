@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using Soar.Core.Model;
 using Soar.Core.Queries;
@@ -32,14 +33,20 @@ public static partial class LookupQuery
     private static IEnumerable<string> Values(IncidentContext incident, string type) =>
         incident.Indicators.Where(i => PlaybookFacts.IndicatorTypeName(i.Type) == type).Select(i => i.Value);
 
-    [GeneratedRegex(@"\b(externaldata|external_table|http_request|http_request_post|cluster|workspace|database|app|adx|arg)\s*\(|\bexternaldata\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(externaldata|external_data|external_table|stored_query_result|http_request|http_request_post|cluster|workspace|database|app|adx|arg)\s*\(|\b(externaldata|external_data|macro-expand)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Outside();
 
-    [GeneratedRegex(@"\bevaluate\s+(?:hint\.\S+\s+)*(\w+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bevaluate\b(?:\s+hint\.[\w.]+\s*=\s*(?:""[^""]*""|[^\s(,)]+))*\s*(\w+)?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Evaluate();
 
     [GeneratedRegex(@"\blet\s+(\w+)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex LetName();
+
+    [GeneratedRegex(@"^let\s", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LeadingLet();
+
+    [GeneratedRegex(@"^(set|alias|declare|restrict)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LeadingControlStatement();
 
     private static readonly string[] AllowedPlugins = ["bag_unpack", "pivot", "narrow", "autocluster", "basket", "diffpatterns"];
 
@@ -56,30 +63,178 @@ public static partial class LookupQuery
             yield return $"The query is {query.Length} characters. The most is {MaxLength}.";
         }
 
-        if (query.TrimStart().StartsWith('.'))
+        var cleaned = StripCommentsAndStrings(query);
+        if (string.IsNullOrWhiteSpace(cleaned))
         {
-            yield return "The query can't be a management command (starting with a dot).";
+            yield return "The query has nothing to run.";
+            yield break;
         }
 
-        if (query.TrimEnd().EndsWith(';'))
+        if (cleaned.TrimEnd().EndsWith(';'))
         {
             yield return "Remove the semicolon at the end of the query.";
         }
 
-        if (Outside().Match(query) is { Success: true } outside)
+        var statements = SplitTopLevelStatements(cleaned).Where(s => s.Length > 0).ToList();
+        if (statements.Any(s => s.StartsWith('.')))
+        {
+            yield return "The query can't be a management command (starting with a dot).";
+        }
+
+        if (statements.Count > 1 && statements.Take(statements.Count - 1).Any(s => !LeadingLet().IsMatch(s)))
+        {
+            yield return "Only let statements can come before a semicolon; the lookup must be a single query.";
+        }
+
+        if (statements.Any(s => LeadingControlStatement().IsMatch(s)))
+        {
+            yield return "The query can't use set, alias, declare, or restrict statements.";
+        }
+
+        if (Outside().Match(cleaned) is { Success: true } outside)
         {
             yield return $"The query can't use {outside.Value.TrimEnd('(').Trim()}: lookups only read this tenant's own Defender and Sentinel tables.";
         }
 
-        foreach (var plugin in Evaluate().Matches(query).Select(m => m.Groups[1].Value).Where(p => !AllowedPlugins.Contains(p, StringComparer.OrdinalIgnoreCase)))
+        foreach (Match match in Evaluate().Matches(cleaned))
         {
-            yield return $"The query can't use the {plugin} plugin. Allowed: {string.Join(", ", AllowedPlugins)}.";
+            var plugin = match.Groups[1].Value;
+            if (string.IsNullOrEmpty(plugin))
+            {
+                yield return $"The query can't use evaluate without one of the allowed plugins. Allowed: {string.Join(", ", AllowedPlugins)}.";
+            }
+            else if (!AllowedPlugins.Contains(plugin, StringComparer.OrdinalIgnoreCase))
+            {
+                yield return $"The query can't use the {plugin} plugin. Allowed: {string.Join(", ", AllowedPlugins)}.";
+            }
         }
 
-        foreach (var name in LetName().Matches(query).Select(m => m.Groups[1].Value).Where(n => Variables.Any(v => v.Name == n)))
+        foreach (var name in LetName().Matches(cleaned).Select(m => m.Groups[1].Value).Where(n => Variables.Any(v => v.Name == n)))
         {
             yield return $"\"{name}\" is filled in from the incident, so the query can't define it with let.";
         }
+    }
+
+    /// <summary>
+    /// Removes KQL <c>//</c> line comments (preserving newlines) and masks closed string literals as <c>""</c> so
+    /// comments can't hide operators or management commands and string contents don't trigger false positives.
+    /// Unclosed string literals are left unmasked so nothing can hide behind a dangling quote.
+    /// </summary>
+    internal static string StripCommentsAndStrings(string query)
+    {
+        var sb = new StringBuilder(query.Length);
+        var i = 0;
+        while (i < query.Length)
+        {
+            if (i + 2 < query.Length && ((query[i] == '`' && query[i + 1] == '`' && query[i + 2] == '`')
+                || (query[i] == '~' && query[i + 1] == '~' && query[i + 2] == '~')))
+            {
+                var offset = query.AsSpan(i + 3).IndexOf(query.AsSpan(i, 3), StringComparison.Ordinal);
+                if (offset >= 0)
+                {
+                    sb.Append("\"\"");
+                    i += offset + 6;
+                    continue;
+                }
+            }
+
+            if (query[i] == '@' && i + 1 < query.Length && query[i + 1] is '"' or '\'')
+            {
+                var quote = query[i + 1];
+                var j = i + 2;
+                while (j < query.Length)
+                {
+                    if (query[j] == quote)
+                    {
+                        if (j + 1 < query.Length && query[j + 1] == quote)
+                        {
+                            j += 2;
+                            continue;
+                        }
+
+                        break;
+                    }
+
+                    j++;
+                }
+
+                if (j < query.Length)
+                {
+                    sb.Append("\"\"");
+                    i = j + 1;
+                    continue;
+                }
+            }
+
+            if (query[i] is '"' or '\'')
+            {
+                var quote = query[i];
+                var j = i + 1;
+                while (j < query.Length && query[j] != '\r' && query[j] != '\n')
+                {
+                    if (query[j] == '\\' && j + 1 < query.Length)
+                    {
+                        j += 2;
+                        continue;
+                    }
+
+                    if (query[j] == quote)
+                    {
+                        break;
+                    }
+
+                    j++;
+                }
+
+                if (j < query.Length && query[j] == quote)
+                {
+                    sb.Append("\"\"");
+                    i = j + 1;
+                    continue;
+                }
+            }
+
+            if (query[i] == '/' && i + 1 < query.Length && query[i + 1] == '/')
+            {
+                i += 2;
+                while (i < query.Length && query[i] != '\r' && query[i] != '\n')
+                {
+                    i++;
+                }
+
+                continue;
+            }
+
+            sb.Append(query[i]);
+            i++;
+        }
+
+        return sb.ToString();
+    }
+
+    private static List<string> SplitTopLevelStatements(string cleaned)
+    {
+        var statements = new List<string>();
+        int paren = 0, brace = 0, bracket = 0, start = 0;
+        for (var i = 0; i < cleaned.Length; i++)
+        {
+            switch (cleaned[i])
+            {
+                case '(': paren++; break;
+                case ')': if (paren > 0) paren--; break;
+                case '{': brace++; break;
+                case '}': if (brace > 0) brace--; break;
+                case '[': bracket++; break;
+                case ']': if (bracket > 0) bracket--; break;
+                case ';' when paren == 0 && brace == 0 && bracket == 0:
+                    statements.Add(cleaned[start..i].Trim());
+                    start = i + 1;
+                    break;
+            }
+        }
+
+        statements.Add(cleaned[start..].Trim());
+        return statements;
     }
 
     public static IReadOnlyList<string> VariablesIn(string query) =>

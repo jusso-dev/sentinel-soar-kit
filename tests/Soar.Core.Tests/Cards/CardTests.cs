@@ -13,6 +13,8 @@ public class CardTextTests
     [InlineData("[click](https://evil.example) **bold**", "[click](https://evil.example) **bold**")]
     [InlineData("soar-test-victim@x.example: #15 (New)", "soar-test-victim@x.example: #15 (New)")]
     [InlineData("{{DATE(2017-02-14T06:00:00Z)}}", "{ {DATE(2017-02-14T06:00:00Z)}}")]
+    [InlineData("{{{DATE(2017-02-14T06:00:00Z)}}}", "{ { {DATE(2017-02-14T06:00:00Z)}}}")]
+    [InlineData("{{{{x}}}}", "{ { { {x}}}}")]
     [InlineData("line\nbreak\u0007", "line break ")]
     [InlineData(null, "")]
     public void Safe_leaves_markdown_as_text_and_strips_controls(string? input, string expected) => Assert.Equal(expected, CardText.Safe(input));
@@ -25,6 +27,9 @@ public class CardTextTests
     [InlineData("https://portal.azure.com/#asset/x", true)]
     [InlineData("http://security.microsoft.com/incidents/1", false)]
     [InlineData("https://security.microsoft.com.evil.example/", false)]
+    [InlineData("https://evil.example@portal.azure.com/incidents/1", false)]
+    [InlineData("https://portal.azure.com:8443/incidents/1", false)]
+    [InlineData("https://portal.azure.com/incidents/1\r\nx", false)]
     [InlineData("javascript:alert(1)", false)]
     [InlineData(null, false)]
     public void Only_https_microsoft_portal_links_are_allowed(string? url, bool expected) => Assert.Equal(expected, CardText.IsSafeLink(url));
@@ -126,6 +131,18 @@ public class SoarCardsTests
         var html = SoarCards.ReportHtml(report);
         Assert.Contains("&lt;script&gt;", html, StringComparison.Ordinal);
         Assert.DoesNotContain("<script>", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Notify_html_omits_unsafe_incident_links_and_powershell_quote_strips_controls()
+    {
+        var unsafeIncident = Fixtures.Incident("identity-high") with { IncidentUrl = "javascript:alert(1)" };
+        Assert.DoesNotContain("href=", SoarCards.NotifyHtml(unsafeIncident, "hi", "p"), StringComparison.Ordinal);
+
+        var safeIncident = Fixtures.Incident("identity-high") with { IncidentUrl = "https://security.microsoft.com/incidents/1" };
+        Assert.Contains("href=\"https://security.microsoft.com/incidents/1\"", SoarCards.NotifyHtml(safeIncident, "hi", "p"), StringComparison.Ordinal);
+
+        Assert.Equal("'a b c ''d'''", SoarCards.PowerShellQuote("a\nb\u001bc 'd'"));
     }
 }
 

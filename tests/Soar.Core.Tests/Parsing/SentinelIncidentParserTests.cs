@@ -113,6 +113,14 @@ public class SentinelIncidentParserTests
     }
 
     [Fact]
+    public void Numeric_severity_strings_are_not_accepted_as_enum_values()
+    {
+        var json = Fixtures.Json("identity-high").Replace("\"severity\": \"High\"", "\"severity\": \"3\"", StringComparison.Ordinal);
+        Assert.True(SentinelIncidentParser.TryParse(json, out var incident, out _));
+        Assert.Equal(IncidentSeverity.Informational, incident!.Severity);
+    }
+
+    [Fact]
     public void Deeply_nested_json_is_rejected()
     {
         var json = new string('[', 100) + new string(']', 100);

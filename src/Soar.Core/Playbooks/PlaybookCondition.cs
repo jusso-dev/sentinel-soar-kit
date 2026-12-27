@@ -159,5 +159,6 @@ public sealed record FactCondition(string Fact, FactKind Kind, FactScope Scope, 
     }
 
     internal static bool TryNumber(string value, out double number) =>
-        double.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out number);
+        double.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out number)
+        && double.IsFinite(number);
 }

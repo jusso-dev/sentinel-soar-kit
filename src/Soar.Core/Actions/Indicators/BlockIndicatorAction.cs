@@ -47,17 +47,18 @@ public sealed class BlockIndicatorAction(ActionServices services, AllowlistGuard
         }
 
         var isFile = type is IndicatorType.FileSha1 or IndicatorType.FileSha256 or IndicatorType.FileMd5;
+        var expiryDays = Math.Clamp(Options.Indicators.ExpiryDays, 1, 365);
         var submission = new IndicatorSubmission(
             Type: type,
             Value: request.TargetId,
             Title: $"{TitlePrefix}{type}",
             Description: $"{request.Reason}. Incident {request.IncidentArmId}. Correlation {request.CorrelationId}."
                 + (request.ApprovedBy is null ? "" : $" Approved by {request.ApprovedBy}."),
-            ExpiresAt: Time.GetUtcNow().AddDays(Options.Indicators.ExpiryDays),
+            ExpiresAt: Time.GetUtcNow().AddDays(expiryDays),
             Remediate: isFile);
 
         var id = await defender.SubmitIndicatorAsync(submission, ct).ConfigureAwait(false);
-        return ActionResult.Succeeded($"Block indicator {id} created, expires in {Options.Indicators.ExpiryDays} days.", id);
+        return ActionResult.Succeeded($"Block indicator {id} created, expires in {expiryDays} days.", id);
     }
 
     protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
@@ -71,7 +72,16 @@ public sealed class BlockIndicatorAction(ActionServices services, AllowlistGuard
         return ActionResult.Succeeded($"Indicator {record.ExternalId} deleted.");
     }
 
-    private static bool TryGetType(ActionRequest request, out IndicatorType type) =>
-        Enum.TryParse(request.GetParameter(IndicatorTypeParameter), ignoreCase: true, out type)
-        && Enum.IsDefined(type);
+    private static bool TryGetType(ActionRequest request, out IndicatorType type)
+    {
+        var raw = request.GetParameter(IndicatorTypeParameter);
+        if (!string.IsNullOrEmpty(raw) && char.IsAsciiLetter(raw[0])
+            && Enum.TryParse(raw, ignoreCase: true, out type) && Enum.IsDefined(type))
+        {
+            return true;
+        }
+
+        type = default;
+        return false;
+    }
 }

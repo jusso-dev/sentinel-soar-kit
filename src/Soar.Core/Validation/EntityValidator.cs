@@ -49,6 +49,7 @@ public static partial class EntityValidator
 
     public static bool IsUrl(string? value) =>
         value is { Length: > 0 and <= MaxLength }
+        && !value.Any(char.IsControl)
         && Uri.TryCreate(value, UriKind.Absolute, out var uri)
         && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
         && !string.IsNullOrEmpty(uri.Host);

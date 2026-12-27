@@ -81,8 +81,11 @@ public static class SoarCards
     public static string PowerShellQuote(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        // PowerShell also ends a single-quoted string at a curly quote.
-        return "'" + string.Concat(value.Select(c => c is '\'' or '\u2018' or '\u2019' or '\u201A' or '\u201B' ? new string(c, 2) : c.ToString())) + "'";
+        // PowerShell also ends a single-quoted string at a curly quote; replace control characters so a pasted
+        // command stays on one line and carries no terminal escapes.
+        return "'" + string.Concat(value.Select(c => char.IsControl(c) ? " "
+            : c is '\'' or '\u2018' or '\u2019' or '\u201A' or '\u201B' ? new string(c, 2)
+            : c.ToString())) + "'";
     }
 
     /// <summary>Approval card. Action.Submit data is <c>{"action":"approve"}</c> or <c>{"action":"deny"}</c>; the comment input id is <c>comment</c>.</summary>
@@ -244,7 +247,7 @@ public static class SoarCards
             + $"<tr><th align=\"left\">Playbook</th><td>{E(playbook)}</td></tr>"
             + $"<tr><th align=\"left\">Accounts</th><td>{E(string.Join(", ", incident.Accounts.Select(a => a.Upn ?? a.ObjectId).Take(5)))}</td></tr>"
             + $"<tr><th align=\"left\">Devices</th><td>{E(string.Join(", ", incident.Hosts.Select(h => h.HostName ?? h.MachineId).Take(5)))}</td></tr></table>"
-            + (incident.IncidentUrl is null ? "" : $"<p><a href=\"{E(incident.IncidentUrl)}\">Open incident</a></p>");
+            + (CardText.IsSafeLink(incident.IncidentUrl) ? $"<p><a href=\"{E(incident.IncidentUrl)}\">Open incident</a></p>" : "");
     }
 
     /// <summary>A message can have hundreds of recipients. The number is what matters, and has to survive the length limit.</summary>

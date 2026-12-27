@@ -344,7 +344,7 @@ public static class SentinelIncidentParser
                 Truncate(GetString(item, "properties", "productName"), 128))
             {
                 Tactics = GetStringArray(item, "properties", "tactics"),
-                Severity = Enum.TryParse<IncidentSeverity>(GetString(item, "properties", "severity"), ignoreCase: true, out var severity) && Enum.IsDefined(severity) ? severity : null,
+                Severity = TryParseSeverity(GetString(item, "properties", "severity")),
                 AppIds = CustomDetailAppIds(GetString(item, "properties", "additionalData", "Custom Details")),
             });
         }
@@ -390,7 +390,13 @@ public static class SentinelIncidentParser
         value.Length is > 0 and <= 15 && value.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
 
     private static IncidentSeverity ParseSeverity(string? value) =>
-        Enum.TryParse<IncidentSeverity>(value, ignoreCase: true, out var s) && Enum.IsDefined(s) ? s : IncidentSeverity.Informational;
+        TryParseSeverity(value) ?? IncidentSeverity.Informational;
+
+    private static IncidentSeverity? TryParseSeverity(string? value) =>
+        !string.IsNullOrEmpty(value) && char.IsAsciiLetter(value[0])
+        && Enum.TryParse<IncidentSeverity>(value, ignoreCase: true, out var s) && Enum.IsDefined(s)
+            ? s
+            : null;
 
     private static List<string> GetLabels(JsonElement props)
     {

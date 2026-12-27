@@ -185,8 +185,10 @@ public class AllowlistGuardTests
     [InlineData(IndicatorType.DomainName, "CONTOSO.COM")]
     [InlineData(IndicatorType.Url, "https://login.microsoft.com/x")]
     [InlineData(IndicatorType.IpAddress, "10.20.30.40")]
+    [InlineData(IndicatorType.IpAddress, "::ffff:10.20.30.40")]
     [InlineData(IndicatorType.IpAddress, "192.0.2.10")]
     [InlineData(IndicatorType.Url, "http://10.1.1.1/admin")]
+    [InlineData(IndicatorType.Url, "http://[::ffff:10.1.1.1]/admin")]
     [InlineData(IndicatorType.FileSha256, "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855")]
     public void Allowlisted_values_are_refused(IndicatorType type, string value)
     {

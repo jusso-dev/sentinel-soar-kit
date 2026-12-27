@@ -113,5 +113,7 @@ public class PlaybookConditionTests
         Assert.Equal(Verdict.Yes, condition.Evaluate(With("10"), false).Verdict);
         Assert.Equal(Verdict.No, condition.Evaluate(With("2"), false).Verdict);
         Assert.Equal(Verdict.Unknown, condition.Evaluate(With("lots"), false).Verdict);
+        // Numbers that overflow double to Infinity aren't finite and must fail closed as Unknown.
+        Assert.Equal(Verdict.Unknown, condition.Evaluate(With(new string('9', 400)), false).Verdict);
     }
 }

@@ -81,20 +81,48 @@ public class PlaybookReaderTests
 
     [Theory]
     [InlineData("externaldata(x:string)['https://evil.example/']", "externaldata")]
+    [InlineData("external_data(x:string)['https://evil.example/']", "external_data")]
     [InlineData("print x = 1 | evaluate http_request('https://evil.example')", "http_request")]
     [InlineData("SigninLogs | evaluate python('x')", "python")]
+    [InlineData("SigninLogs | evaluate hint.distribution = per_node python('x')", "python")]
+    [InlineData("SigninLogs | evaluate hint.distribution = 'per_node' http_request('https://evil.example')", "http_request")]
+    [InlineData("SigninLogs | evaluate (bad)", "evaluate")]
     [InlineData("cluster('other').database('x').T", "cluster")]
+    [InlineData("cluster // sneaky\n ('other').database('x').T", "cluster")]
     [InlineData("workspace(\"other\").SigninLogs", "workspace")]
+    [InlineData("macro-expand g as X (X | count)", "macro-expand")]
     [InlineData(".drop table X", "management command")]
+    [InlineData("// harmless comment\n.drop table X", "management command")]
+    [InlineData("let x = 1; .show tables", "management command")]
+    [InlineData("SigninLogs | take 9999; print 1", "Only let statements")]
+    [InlineData("set notruncation; SigninLogs | count", "Only let statements")]
+    [InlineData("set notruncation", "set, alias, declare, or restrict")]
     [InlineData("SigninLogs | count;", "semicolon")]
+    [InlineData("SigninLogs | count; // trailing", "semicolon")]
     [InlineData("let accounts = dynamic([]); SigninLogs | where UserPrincipalName in (accounts)", "can't define it")]
     public void Lookups_cant_reach_outside_the_tenant(string query, string expected) => Assert.Contains(expected, string.Join("\n", LookupQuery.Check(query)), StringComparison.Ordinal);
 
     [Theory]
     [InlineData("SigninLogs | evaluate bag_unpack(DeviceDetail)")]
+    [InlineData("SigninLogs | evaluate hint.distribution = per_node bag_unpack(DeviceDetail)")]
     [InlineData("let recent = 1h; SigninLogs | where TimeGenerated > ago(recent)")]
     [InlineData("AppServiceHTTPLogs | summarize count() by app = CsHost")]
+    [InlineData("SigninLogs | where Message contains \"https://example.com\" and Details != \"workspace(x)\"")]
     public void Ordinary_queries_are_fine(string query) => Assert.Empty(LookupQuery.Check(query));
+
+    [Fact]
+    public void Playbook_bundle_rejects_numeric_mode_strings()
+    {
+        const string tenant = "12345678-aaaa-bbbb-cccc-1234567890ab";
+        var bundle = $$"""
+            { "formatVersion": 1, "tenantId": "{{tenant}}", "commit": "abc",
+              "playbooks": [ { "mode": "3", "definition": {{Playbook()}} } ] }
+            """;
+        var set = PlaybookBundle.Read(bundle, tenant, out var error);
+        Assert.Null(error);
+        Assert.Empty(set!.Playbooks);
+        Assert.Single(set.Rejected);
+    }
 
     [Fact]
     public void Lookup_values_from_the_incident_cant_change_the_query()

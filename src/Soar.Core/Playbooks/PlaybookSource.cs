@@ -90,8 +90,10 @@ public static class PlaybookBundle
             var rejected = new List<string>();
             foreach (var item in items.EnumerateArray())
             {
+                var modeName = String(item, "mode");
                 if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("definition", out var definition)
-                    || !Enum.TryParse<SoarMode>(String(item, "mode"), ignoreCase: false, out var mode) || !Enum.IsDefined(mode))
+                    || string.IsNullOrEmpty(modeName) || !char.IsAsciiLetter(modeName[0])
+                    || !Enum.TryParse<SoarMode>(modeName, ignoreCase: false, out var mode) || !Enum.IsDefined(mode))
                 {
                     rejected.Add("An entry has no definition or no valid mode.");
                     continue;

@@ -37,14 +37,24 @@ public static class CardText
             }
         }
 
-        // "{{" starts a card date/time function or template expression.
-        return sb.ToString().Replace("{{", "{ {", StringComparison.Ordinal);
+        // "{{" starts a card date/time function or template expression. Repeat so 3+ braces can't leave a pair behind.
+        var text = sb.ToString();
+        while (text.Contains("{{", StringComparison.Ordinal))
+        {
+            text = text.Replace("{{", "{ {", StringComparison.Ordinal);
+        }
+
+        return text;
     }
 
-    /// <summary>A link is only emitted when it's https on a Microsoft portal host.</summary>
+    /// <summary>A link is only emitted when it's https on a Microsoft portal host, with no userinfo or custom port.</summary>
     public static bool IsSafeLink(string? url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        url is not null
+        && !url.Any(char.IsControl)
+        && Uri.TryCreate(url, UriKind.Absolute, out var uri)
         && uri.Scheme == Uri.UriSchemeHttps
+        && string.IsNullOrEmpty(uri.UserInfo)
+        && uri.IsDefaultPort
         && AllowedHosts.Contains(uri.Host, StringComparer.OrdinalIgnoreCase);
 
     public static IReadOnlyList<string> AllowedHosts { get; } =
