@@ -79,6 +79,7 @@ CI and the deploy job run the same check, so a config with a leftover placeholde
 | `deployment.deployVaultWriterRoleId` | `secretWriterRole.bicep` output (section 1c) |
 | `deployment.sentinelAutomationPrincipalObjectId` | Optional. Object ID of the "Azure Security Insights" service principal |
 | `deployment.incidentsHandledBy` | Only with both a pilot and a prod environment: which one Sentinel sends incidents to (see below) |
+| `onCall.emailTo` | Optional. Also email every priority card here: a break-glass sign-in, a privileged role assigned outside PIM, a protected account or device, or a High incident nobody decided on or that wasn't fully handled. The email goes out even when Teams is down, so set it |
 | `deployment.alertEmailAddresses` | MSP on-call addresses. They're emailed when the kit itself fails. `[]` is allowed, and means nobody is |
 | `network.tier`, `network.addressSpace` | `standard` (/24) or `strict` (/23) |
 | `noiseReduction.knownBenign` | Delete the example rule or give it a real owner |

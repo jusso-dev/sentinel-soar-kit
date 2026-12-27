@@ -203,6 +203,38 @@ public class IncidentWorkflowTests
     }
 
     [Fact]
+    public async Task A_priority_card_is_emailed_to_on_call_too()
+    {
+        _kit.Config.OnCall.EmailTo = ["oncall@msp.example", "not an address", "ONCALL@msp.example"];
+        await IncidentWorkflow.RunAsync(OnGlobalAdmin("c"), "i", new InProcessOperations(_kit, Approved));
+
+        var email = Assert.Single(_kit.Notifications.Posted).Email!;
+        Assert.Equal(["oncall@msp.example"], email.To);
+        Assert.StartsWith("SOAR PRIORITY: Medium incident: ", email.Subject, StringComparison.Ordinal);
+        Assert.Contains("<h2>PRIORITY: an incident involves a protected account or device: ", email.Html, StringComparison.Ordinal);
+        Assert.Contains("<li>Protected: User holds a protected directory role. revoke-sessions", email.Html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_normal_card_is_not_emailed_to_on_call()
+    {
+        _kit.Config.OnCall.EmailTo = ["oncall@msp.example"];
+        await Run("identity-medium", PlaybookTypes.RespondUser, decision: null);
+        var (_, priority, email) = Assert.Single(_kit.Notifications.Posted);
+        Assert.False(priority);
+        Assert.Null(email);
+    }
+
+    [Fact]
+    public async Task A_break_glass_sign_in_is_emailed_to_on_call()
+    {
+        _kit.Config.OnCall.EmailTo = ["oncall@msp.example"];
+        var incident = Fixtures.Incident("identity-high") with { Labels = [IncidentLabels.BreakGlass] };
+        await IncidentWorkflow.RunAsync(new WorkflowInput(incident, PlaybookTypes.Notify, "c"), "i", new InProcessOperations(_kit, Approved));
+        Assert.Contains("PRIORITY: break-glass account sign-in", Assert.Single(_kit.Notifications.Posted, p => p.Priority).Email!.Html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Alerts_joining_the_incident_do_not_repeat_the_protected_card()
     {
         foreach (var run in new[] { "run-1", "run-2" })

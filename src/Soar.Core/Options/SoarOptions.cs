@@ -23,6 +23,7 @@ public sealed class SoarOptions
     public ProtectedDeviceOptions ProtectedDevices { get; set; } = new();
     public AllowlistOptions Allowlist { get; set; } = new();
     public ApprovalOptions Approvals { get; set; } = new();
+    public OnCallOptions OnCall { get; set; } = new();
     public PilotOptions Pilot { get; set; } = new();
     public FanOutOptions FanOut { get; set; } = new();
     public IndicatorOptions Indicators { get; set; } = new();
@@ -238,6 +239,16 @@ public sealed class EnrichmentOptions
         get => _maxEntities;
         set => _maxEntities = Math.Clamp(value, 1, 500);
     }
+}
+
+/// <summary>Who has to hear about a priority card, day or night (DESIGN.md 7.7).</summary>
+public sealed class OnCallOptions
+{
+    /// <summary>
+    /// Priority cards are also emailed here. The email has a connection of its own and goes out even when the Teams post
+    /// fails, so an expired Teams connection doesn't keep a break-glass sign-in quiet.
+    /// </summary>
+    public List<string> EmailTo { get; set; } = [];
 }
 
 /// <summary>Quick win 7.11.</summary>

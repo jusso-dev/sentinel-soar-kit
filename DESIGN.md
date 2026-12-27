@@ -478,7 +478,7 @@ Justin rates phishing as the biggest win: it comes up often and the response is 
 
 | | |
 |---|---|
-| What | Sentinel analytics rule on any sign-in by an account in `SOAR-Protected-Identities` tagged as break-glass. Creates a High incident, posts a priority Teams card and pages the MSP on-call. Takes no action on the account. |
+| What | Sentinel analytics rule on any sign-in by an account in `SOAR-Protected-Identities` tagged as break-glass. Creates a High incident, posts a priority Teams card and pages the MSP on-call: every priority card is also emailed to `onCall.emailTo`, over a connection of its own, even when the Teams post fails. Takes no action on the account. |
 | Value | High. A break-glass sign-in is either an emergency or a serious compromise, and either way someone needs to know now. |
 | Risk | None. Notify only. |
 | Mode | Auto (notify only) |

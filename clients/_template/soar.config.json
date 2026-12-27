@@ -121,6 +121,9 @@
     "maxEntities": 10,
     "vpnRanges": []
   },
+  "onCall": {
+    "emailTo": []
+  },
   "report": {
     "schedule": "0 0 22 * * 0",
     "emailTo": []

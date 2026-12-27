@@ -185,16 +185,9 @@ public static class SoarCards
     {
         ArgumentNullException.ThrowIfNull(incident);
         ArgumentNullException.ThrowIfNull(notes);
-        var (heading, color) = kind switch
-        {
-            NotifyKind.BreakGlass => ("PRIORITY: break-glass account sign-in", "Attention"),
-            NotifyKind.PrivilegedRole => ("PRIORITY: privileged role assigned outside PIM", "Attention"),
-            NotifyKind.Playbook when priority => ($"PRIORITY: {incident.Severity} incident", "Attention"),
-            NotifyKind.ProtectedTarget => ("PRIORITY: an incident involves a protected account or device", "Attention"),
-            NotifyKind.NotDone => ($"{(priority ? "PRIORITY: n" : "N")}ot everything was done on a {incident.Severity} incident", priority ? "Attention" : "Warning"),
-            NotifyKind.Undecided => ($"{(priority ? "PRIORITY: n" : "N")}obody decided on a {incident.Severity} incident", priority ? "Attention" : "Warning"),
-            _ => ($"{incident.Severity} incident", incident.Severity == IncidentSeverity.High ? "Attention" : "Warning"),
-        };
+        var heading = NotifyHeading(incident, kind, priority);
+        var color = kind is NotifyKind.BreakGlass or NotifyKind.PrivilegedRole or NotifyKind.ProtectedTarget || priority
+            || (kind is NotifyKind.Severity or NotifyKind.Playbook && incident.Severity == IncidentSeverity.High) ? "Attention" : "Warning";
         var pagesSomeone = kind is NotifyKind.BreakGlass or NotifyKind.PrivilegedRole;
 
         var card = new AdaptiveCardBuilder()
@@ -232,6 +225,22 @@ public static class SoarCards
         }
 
         return card.OpenUrl("Open incident", incident.IncidentUrl).Build();
+    }
+
+    /// <summary>The first line of a notify card, and of its email.</summary>
+    public static string NotifyHeading(IncidentContext incident, NotifyKind kind, bool priority)
+    {
+        ArgumentNullException.ThrowIfNull(incident);
+        return kind switch
+        {
+            NotifyKind.BreakGlass => "PRIORITY: break-glass account sign-in",
+            NotifyKind.PrivilegedRole => "PRIORITY: privileged role assigned outside PIM",
+            NotifyKind.ProtectedTarget => "PRIORITY: an incident involves a protected account or device",
+            NotifyKind.NotDone => $"{(priority ? "PRIORITY: n" : "N")}ot everything was done on a {incident.Severity} incident",
+            NotifyKind.Undecided => $"{(priority ? "PRIORITY: n" : "N")}obody decided on a {incident.Severity} incident",
+            NotifyKind.Playbook when priority => $"PRIORITY: {incident.Severity} incident",
+            _ => $"{incident.Severity} incident",
+        };
     }
 
     public static JsonObject Report(WeeklyReport report)
@@ -297,12 +306,14 @@ public static class SoarCards
             + (report.Notes.Count > 0 ? "<ul>" + string.Concat(report.Notes.Select(n => $"<li>{E(n)}</li>")) + "</ul>" : "");
     }
 
-    /// <summary>Plain HTML for a playbook's email. Every value is HTML-encoded.</summary>
-    public static string NotifyHtml(IncidentContext incident, string? message, string? playbook)
+    /// <summary>Plain HTML for a card's email. Every value is HTML-encoded.</summary>
+    public static string NotifyHtml(IncidentContext incident, string? message, string? playbook, string? heading = null, IReadOnlyList<string>? notes = null)
     {
         ArgumentNullException.ThrowIfNull(incident);
         static string E(string? v) => System.Net.WebUtility.HtmlEncode(v ?? "");
-        return $"<h2>{E(incident.Severity.ToString())} incident: {E(incident.Title)}</h2><p>{E(message)}</p><table>"
+        return $"<h2>{E(heading ?? $"{incident.Severity} incident")}: {E(incident.Title)}</h2>"
+            + (string.IsNullOrWhiteSpace(message) ? "" : $"<p>{E(message)}</p>")
+            + (notes is { Count: > 0 } ? "<ul>" + string.Concat(notes.Select(n => $"<li>{E(n)}</li>")) + "</ul>" : "") + "<table>"
             + $"<tr><th align=\"left\">Incident</th><td>{E(incident.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? Tail(incident.IncidentArmId))}</td></tr>"
             + $"<tr><th align=\"left\">Playbook</th><td>{E(playbook)}</td></tr>"
             + $"<tr><th align=\"left\">Accounts</th><td>{E(string.Join(", ", incident.Accounts.Select(a => a.Upn ?? a.ObjectId).Take(5)))}</td></tr>"

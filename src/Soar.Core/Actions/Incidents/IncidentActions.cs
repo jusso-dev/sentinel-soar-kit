@@ -112,9 +112,13 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
         var message = request.GetParameter(MessageParameter);
         var playbook = kind is NotifyKind.Severity or NotifyKind.BreakGlass or NotifyKind.PrivilegedRole ? null : request.Playbook;
         var card = SoarCards.Notify(request.Incident!, kind, notes, message, playbook, priority);
-        var to = EmailTo(request);
+        // A mistyped on-call address is left out rather than stop the card, unlike one a playbook names.
+        var onCall = priority ? (Options.OnCall?.EmailTo ?? []).Where(EntityValidator.IsEmailAddress) : [];
+        string[] to = [.. EmailTo(request).Concat(onCall).Distinct(StringComparer.OrdinalIgnoreCase)];
         var email = to.Length == 0 ? null
-            : new CardEmail(to, $"SOAR: {request.Incident!.Severity} incident: {CardText.Safe(request.Incident.Title, 150)}", SoarCards.NotifyHtml(request.Incident, message, playbook));
+            : new CardEmail(to, $"SOAR{(priority ? " PRIORITY" : "")}: {request.Incident!.Severity} incident: {CardText.Safe(request.Incident.Title, 150)}",
+                // A playbook can email people outside the SOC, who don't need the kit's own notes.
+                SoarCards.NotifyHtml(request.Incident, message, playbook, SoarCards.NotifyHeading(request.Incident, kind, priority), kind == NotifyKind.Playbook ? null : notes));
         await notifications.PostCardAsync(card, priority, email, ct).ConfigureAwait(false);
         return ActionResult.Succeeded($"Teams card posted ({kind}{(priority ? ", priority" : "")}{(to.Length > 0 ? $", emailed {to.Length}" : "")}).");
     }
