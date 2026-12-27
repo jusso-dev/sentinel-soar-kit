@@ -6,16 +6,29 @@
 // those; the pipeline never grants them (10.9).
 
 @description('id-soar-responder principal ID.')
+@minLength(36)
+@maxLength(36)
 param responderPrincipalId string
 
 @description('Logic App system-assigned identity principal ID.')
+@minLength(36)
+@maxLength(36)
 param logicAppPrincipalId string
 
+@minLength(3)
+@maxLength(24)
 param funcStorageName string
 
 @description('Container that holds the JSON playbook bundle.')
+@minLength(3)
+@maxLength(63)
 param contentContainerName string
+
+@minLength(3)
+@maxLength(24)
 param keyVaultName string
+
+@minLength(1)
 param appInsightsName string
 
 @description('Deploy identity (gh-deploy-<client>) object ID. Empty skips its Key Vault grant.')

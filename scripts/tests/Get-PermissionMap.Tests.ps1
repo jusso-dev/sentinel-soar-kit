@@ -164,6 +164,17 @@ Describe 'Get-PermissionMap for JSON playbooks' {
         $null = & $script:Script -ConfigPath (New-TestConfig -Extra @{ playbooks = @{ '../escape' = 'DryRun' } }) -WarningVariable warnings -WarningAction SilentlyContinue
         "$warnings" | Should -BeLike "*isn't a valid playbook ID*"
     }
+
+    It 'handles a playbook step with an unknown target cleanly under StrictMode' {
+        $path = New-TestConfig -Extra @{ playbooks = @{ 'unknown-target' = 'DryRun' } }
+        $null = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'playbooks') -Force
+        Set-Content (Join-Path $TestDrive 'playbooks/unknown-target.json') '{ "id": "unknown-target", "steps": [ { "do": "revoke-sessions", "to": "nonexistentTarget" } ] }'
+        try {
+            $roles = & $script:Script -ConfigPath $path
+            Get-RoleValue $roles 'Graph' | Should -Contain 'User.RevokeSessions.All'
+        }
+        finally { Remove-Item (Join-Path $TestDrive 'playbooks') -Recurse -Force }
+    }
 }
 
 Describe 'Playbook schema' {

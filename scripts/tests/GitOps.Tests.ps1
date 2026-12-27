@@ -316,6 +316,13 @@ $global:LASTEXITCODE = 0
         }
         @($global:SoarTestAz | Where-Object { $_ -like '*upload*' }).Count | Should -Be 0
     }
+
+    It 'fails cleanly when -SoarTool does not exist' {
+        $bad = $script:Params.Clone()
+        $bad.SoarTool = Join-Path $TestDrive 'missing-soar'
+        { & (Join-Path $script:ScriptsRoot 'Publish-Playbooks.ps1') @bad } | Should -Throw '*Soar tool not found*'
+        $global:SoarTestAz.Count | Should -Be 0
+    }
 }
 
 Describe 'Get-DeploymentState' {

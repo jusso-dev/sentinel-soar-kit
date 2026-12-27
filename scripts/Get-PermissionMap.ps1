@@ -153,8 +153,9 @@ if ($running.Count -gt 0) {
             Add-MapEntry -Section Actions -Name $step.do -Reason $reason
             $action = $actions[$step.do]
             if (-not $action) { continue }
-            $target = if ($step.Contains('to')) { $action.targets | Where-Object { $_.name -eq $step.to } } else { $action.targets[0] }
-            foreach ($source in @($action.sources) + @($target.sources)) { Add-MapEntry -Section Sources -Name $source -Reason $reason }
+            $target = if ($step.Contains('to')) { $action.targets | Where-Object { $_.name -eq $step.to } | Select-Object -First 1 } else { $action.targets[0] }
+            $targetSources = if ($target) { @($target.sources) } else { @() }
+            foreach ($source in (@($action.sources) + $targetSources) | Where-Object { $_ }) { Add-MapEntry -Section Sources -Name $source -Reason $reason }
         }
 
         # Facts appear as "fact": "user.riskLevel" or {{user.riskLevel}}, both inside the steps.

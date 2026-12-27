@@ -141,6 +141,12 @@ Describe 'Grant-AppRoles' {
         $graphSp.appRoles = @($graphSp.appRoles | Where-Object value -NE 'User.Read.All') + (New-FakeAppRole 'User.Read.All' -MemberTypes @('User'))
         { & $script:Grant -ConfigPath (New-TestConfig) @script:P 3>$null } | Should -Throw '*cannot be resolved*'
     }
+
+    It 'refuses when -DeployPrincipalId matches responder or Logic App principal ID' {
+        { & $script:Grant -ConfigPath (New-TestConfig) @script:P -DeployPrincipalId $script:Responder.id } | Should -Throw '*must be separate*'
+        { & $script:Grant -ConfigPath (New-TestConfig) @script:P -DeployPrincipalId $script:LogicApp.id } | Should -Throw '*must be separate*'
+        $global:SoarTestDir.Writes.Count | Should -Be 0
+    }
 }
 
 Describe 'Test-AppRoles' {
@@ -245,12 +251,37 @@ Describe 'Test-AppRoles' {
         Should -Invoke Connect-MgGraph -Times 1 -ParameterFilter { $AccessToken -is [securestring] }
         ($out -join "`n") | Should -Not -Match 'fake-token-value'
     }
+
+    It 'fails cleanly when -UseAzCliToken receives an empty token' {
+        Mock Invoke-SoarAzCli { '   ' }
+        { & $script:Test -ConfigPath $script:Config -ResponderPrincipalId $script:Responder.id -AsJson -UseAzCliToken } | Should -Throw '*empty Microsoft Graph access token*'
+    }
 }
 
 Describe 'Get-SoarGraphAll' {
-    It 'refuses an @odata.nextLink pointing outside Microsoft Graph' {
-        Mock Invoke-MgGraphRequest { @{ value = @(@{ id = '1' }); '@odata.nextLink' = 'https://evil.example/v1.0/users' } }
+    It 'refuses an @odata.nextLink pointing outside Microsoft Graph or carrying userinfo (<NextLink>)' -ForEach @(
+        @{ NextLink = 'https://evil.example/v1.0/users' }
+        @{ NextLink = 'https://user@graph.microsoft.com/v1.0/users?$skiptoken=1' }
+        @{ NextLink = 'https://graph.microsoft.com:8443/v1.0/users?$skiptoken=1' }
+        @{ NextLink = '//evil.example/v1.0/users' }
+    ) {
+        $global:SoarTestNextLink = $NextLink
+        Mock Invoke-MgGraphRequest { @{ value = @(@{ id = '1' }); '@odata.nextLink' = $global:SoarTestNextLink } }
         { Get-SoarGraphAll -Uri 'v1.0/users' | Out-Null } | Should -Throw '*outside Microsoft Graph*'
+    }
+
+    It 'refuses unexpected or traversal relative @odata.nextLink (<NextLink>)' -ForEach @(
+        @{ NextLink = 'users?$skiptoken=1' }
+        @{ NextLink = 'v1.0/../evil' }
+    ) {
+        $global:SoarTestNextLink = $NextLink
+        Mock Invoke-MgGraphRequest { @{ value = @(@{ id = '1' }); '@odata.nextLink' = $global:SoarTestNextLink } }
+        { Get-SoarGraphAll -Uri 'v1.0/users' | Out-Null } | Should -Throw '*unexpected relative Graph @odata.nextLink*'
+    }
+
+    It 'stops cleanly when a Graph page is null' {
+        Mock Invoke-MgGraphRequest { $null }
+        @(Get-SoarGraphAll -Uri 'v1.0/users').Count | Should -Be 0
     }
 }
 

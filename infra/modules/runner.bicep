@@ -9,13 +9,22 @@
 // Deploy the runner once: Azure rejects changes to customData on an existing VM, so a later run with a different
 // (or empty) token fails. After creation, set deployRunner=false; re-register or upgrade through Run Command.
 
+@minLength(1)
 param location string
+
+@minLength(1)
+@maxLength(64)
 param name string
+
+@minLength(1)
 param subnetId string
 
 @description('SSH public key for the admin user. Only reachable from inside the VNet (Bastion or Run Command).')
+@minLength(1)
 param adminSshPublicKey string
 
+@minLength(1)
+@maxLength(64)
 param adminUsername string = 'soaradmin'
 
 @secure()
@@ -23,16 +32,22 @@ param adminUsername string = 'soaradmin'
 param registrationToken string = ''
 
 @description('Repository URL the runner registers to.')
+@minLength(1)
 param repoUrl string = 'https://github.com/jusso-dev/sentinel-soar-kit'
 
 @description('Comma-separated labels of the deploy runner. DESIGN.md 10.7: soar-deploy, the client name and the environment. No default labels are added.')
+@minLength(1)
 param labels string
 
 @description('Comma-separated labels of the second runner on this VM, which only takes kill switch jobs, so the button never waits for a deployment to finish.')
+@minLength(1)
 param killSwitchLabels string
 
 @description('GitHub Actions runner version and the SHA-256 of its linux-x64 tarball (from the release notes).')
+@minLength(1)
 param runnerVersion string = '2.338.2'
+@minLength(64)
+@maxLength(64)
 param runnerSha256 string = 'baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40'
 
 param vmSize string = 'Standard_B2s'

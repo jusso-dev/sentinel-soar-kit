@@ -57,6 +57,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'SoarCommon.ps1')
 
+if (-not (Test-Path -LiteralPath $SoarTool -PathType Leaf)) { throw "Soar tool not found: $SoarTool" }
+
 $work = Join-Path ([System.IO.Path]::GetTempPath()) "soar-playbooks-$([guid]::NewGuid())"
 $null = New-Item -ItemType Directory -Path $work
 try {
@@ -95,5 +97,5 @@ try {
     Write-Host "Published to ${Client}: $list. Live within about a minute."
 }
 finally {
-    Remove-Item -LiteralPath $work -Recurse -Force
+    if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 }

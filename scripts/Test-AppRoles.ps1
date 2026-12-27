@@ -70,6 +70,9 @@ if ([bool]$LogicAppPrincipalId -ne [bool]$ResponderAppClientId) {
 
 if ($UseAzCliToken) {
     $token = Invoke-SoarAzCli -Arguments @('account', 'get-access-token', '--resource-type', 'ms-graph', '--query', 'accessToken', '-o', 'tsv') -Raw
+    if ([string]::IsNullOrWhiteSpace($token)) {
+        throw 'Azure CLI returned an empty Microsoft Graph access token.'
+    }
     # NetworkCredential gives a SecureString without the token ever being written anywhere.
     $secure = [System.Net.NetworkCredential]::new('', $token.Trim()).SecurePassword
     Remove-Variable token

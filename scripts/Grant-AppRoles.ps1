@@ -78,6 +78,9 @@ $null = Assert-SoarGraphConnection -TenantId $config['tenantId'] -RequiredScopes
 if ($ResponderPrincipalId -eq $LogicAppPrincipalId) {
     throw 'ResponderPrincipalId and LogicAppPrincipalId are the same. The design keeps them separate (DESIGN.md 8).'
 }
+if ($DeployPrincipalId -and ($DeployPrincipalId -eq $ResponderPrincipalId -or $DeployPrincipalId -eq $LogicAppPrincipalId)) {
+    throw 'DeployPrincipalId must be separate from ResponderPrincipalId and LogicAppPrincipalId (DESIGN.md 8).'
+}
 if ($DeploySmokeTest -and -not $DeployPrincipalId) {
     throw '-DeploySmokeTest needs -DeployPrincipalId.'
 }

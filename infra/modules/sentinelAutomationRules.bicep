@@ -40,9 +40,12 @@
 //   - The playbooks must exist before these rules deploy (Sentinel validates them): the pipeline deploys infra
 //     with deployAutomationRules=false, zip deploys the workflows, then deploys again with it true.
 
+@minLength(4)
+@maxLength(63)
 param workspaceName string
 
 @description('Logic App Standard resource ID. Playbooks are its workflows: <id>/workflows/<name>.')
+@minLength(1)
 param logicAppId string
 
 param quickWins object
@@ -54,13 +57,18 @@ param onCallOwnerObjectId string = ''
 param onCallOwnerType string = 'User'
 
 @description('Resource IDs of the kit\'s analytics rules, for the order-1 label rules.')
+@minLength(1)
 param breakGlassRuleId string
+@minLength(1)
 param privilegedRoleRuleId string
+@minLength(1)
 param oauthConsentRuleId string
 
 @description('The kit\'s rules about itself (protected target, runaway, failures). Their incidents are labelled so JSON playbooks skip them.')
+@minLength(1)
 param auditRuleIds array
 
+@minLength(1)
 param displayPrefix string = 'SOAR'
 
 resource workspace 'Microsoft.OperationalInsights/workspaces@2025-02-01' existing = {

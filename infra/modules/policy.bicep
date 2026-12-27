@@ -19,10 +19,13 @@
 //     can't run without it, see storage.bicep).
 //   - tier none: no public-access assignments at all (test and demo only).
 
+@minLength(1)
 param location string
 
 @description('Resource IDs to exempt from the public-network-access and shared-key denies.')
+@minLength(1)
 param logicAppId string
+@minLength(1)
 param logicStorageId string
 
 @description('False for tier none: skip the public-access denies.')
@@ -31,6 +34,7 @@ param isPrivate bool
 @description('Assign Deny effects. False switches every assignment to Audit (useful for a first dry deployment).')
 param enforce bool = true
 
+@minLength(1)
 param namePrefix string
 
 var deny = enforce ? 'Deny' : 'Audit'
@@ -104,7 +108,7 @@ func assignmentId(namePrefix string, key string) string =>
   resourceId('Microsoft.Authorization/policyAssignments', take('${namePrefix}-${key}', 64))
 
 resource logicAppPublicExemption 'Microsoft.Authorization/policyExemptions@2022-07-01-preview' = if (isPrivate) {
-  name: '${namePrefix}-logic-public-access'
+  name: take('${namePrefix}-logic-public-access', 64)
   scope: logicApp
   dependsOn: [ assigned ]
   properties: {
@@ -116,7 +120,7 @@ resource logicAppPublicExemption 'Microsoft.Authorization/policyExemptions@2022-
 }
 
 resource logicStorageSharedKeyExemption 'Microsoft.Authorization/policyExemptions@2022-07-01-preview' = {
-  name: '${namePrefix}-logic-storage-shared-key'
+  name: take('${namePrefix}-logic-storage-shared-key', 64)
   scope: logicStorage
   dependsOn: [ assigned ]
   properties: {

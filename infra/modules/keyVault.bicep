@@ -7,7 +7,11 @@
 // refreshes the Function app's Key Vault references and restarts it (references are otherwise cached for up
 // to 24 hours).
 
+@minLength(1)
 param location string
+
+@minLength(3)
+@maxLength(24)
 param name string
 
 @description('False only for tier none (test and demo).')

@@ -5,17 +5,26 @@
 // Defender for Endpoint API host, and the full set of hosts Logic App Standard needs for managed connectors
 // when all outbound traffic is routed through the VNet.
 
+@minLength(1)
 param location string
+
+@minLength(1)
+@maxLength(56)
 param name string
 
 @description('AzureFirewallSubnet resource ID.')
+@minLength(1)
 param subnetId string
 
 @description('AzureFirewallManagementSubnet resource ID.')
+@minLength(1)
 param managementSubnetId string
 
+@minLength(1)
 param funcPrefix string
+@minLength(1)
 param logicPrefix string
+@minLength(1)
 param runnerPrefix string
 
 @description('Host name of the audit data collection endpoint, for example dce-x-abcd.australiaeast-1.ingest.monitor.azure.com. Normally reached privately through AMPLS; listed as a fallback per 10.5.')
@@ -86,7 +95,10 @@ resource pipData 'Microsoft.Network/publicIPAddresses@2024-05-01' = {
   location: location
   tags: tags
   sku: { name: 'Standard', tier: 'Regional' }
-  properties: { publicIPAllocationMethod: 'Static' }
+  properties: {
+    publicIPAllocationMethod: 'Static'
+    publicIPAddressVersion: 'IPv4'
+  }
 }
 
 resource pipMgmt 'Microsoft.Network/publicIPAddresses@2024-05-01' = {
@@ -94,7 +106,10 @@ resource pipMgmt 'Microsoft.Network/publicIPAddresses@2024-05-01' = {
   location: location
   tags: tags
   sku: { name: 'Standard', tier: 'Regional' }
-  properties: { publicIPAllocationMethod: 'Static' }
+  properties: {
+    publicIPAllocationMethod: 'Static'
+    publicIPAddressVersion: 'IPv4'
+  }
 }
 
 resource policy 'Microsoft.Network/firewallPolicies@2024-05-01' = {

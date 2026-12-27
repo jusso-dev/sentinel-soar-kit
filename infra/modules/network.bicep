@@ -10,10 +10,15 @@
 // standard fits in a /24. strict needs a /23, because Firewall Basic needs two extra /26 subnets and
 // 10.2's sizes add up to more than 256 addresses.
 
+@minLength(1)
 param location string
+
+@minLength(2)
+@maxLength(58)
 param vnetName string
 
 @description('VNet address space. /24 or larger for standard, /23 or larger for strict.')
+@minLength(1)
 param addressSpace string
 
 @allowed([ 'standard', 'strict' ])

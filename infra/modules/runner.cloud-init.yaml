@@ -47,14 +47,16 @@ write_files:
       RUNNER_LABELS="__RUNNER_LABELS__"
       KILL_SWITCH_LABELS="__KILL_SWITCH_LABELS__"
       TOKEN_FILE=/opt/soar-runner/registration-token
-      # Whatever happens below, the token doesn't stay on disk.
-      trap 'shred -u "$TOKEN_FILE" 2>/dev/null || rm -f "$TOKEN_FILE"' EXIT
-      fetch() { curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors "$@"; }
+      WORK_TMP="$(mktemp -d /opt/soar-runner/tmp.XXXXXX)"
+      chmod 0700 "$WORK_TMP"
+      # Whatever happens below, the token and temporary downloads don't stay on disk.
+      trap 'shred -u "$TOKEN_FILE" 2>/dev/null || rm -f "$TOKEN_FILE"; rm -rf "$WORK_TMP"' EXIT
+      fetch() { curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-delay 10 --retry-all-errors "$@"; }
 
       # Microsoft package feeds: PowerShell, .NET SDK and Functions Core Tools from one, Azure CLI from its own.
       . /etc/os-release
-      fetch "https://packages.microsoft.com/config/ubuntu/${VERSION_ID}/packages-microsoft-prod.deb" -o /tmp/packages-microsoft-prod.deb
-      dpkg -i /tmp/packages-microsoft-prod.deb
+      fetch "https://packages.microsoft.com/config/ubuntu/${VERSION_ID}/packages-microsoft-prod.deb" -o "$WORK_TMP/packages-microsoft-prod.deb"
+      dpkg -i "$WORK_TMP/packages-microsoft-prod.deb"
       install -d -m 0755 /etc/apt/keyrings
       fetch https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor --yes -o /etc/apt/keyrings/microsoft-azure-cli.gpg
       chmod 0644 /etc/apt/keyrings/microsoft-azure-cli.gpg
@@ -65,13 +67,13 @@ write_files:
       # The version the pipeline pins (deploy-client.yml).
       su - runner -c "az bicep install --version v0.45.15"
 
-      fetch -o /tmp/actions-runner.tar.gz "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz"
-      echo "${RUNNER_SHA256}  /tmp/actions-runner.tar.gz" | sha256sum -c -
+      fetch -o "$WORK_TMP/actions-runner.tar.gz" "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz"
+      echo "${RUNNER_SHA256}  $WORK_TMP/actions-runner.tar.gz" | sha256sum -c -
 
       # register <folder> <name> <labels>
       register() {
         install -d -o runner -g runner "$1"
-        tar xzf /tmp/actions-runner.tar.gz -C "$1"
+        tar xzf "$WORK_TMP/actions-runner.tar.gz" -C "$1"
         chown -R runner:runner "$1"
         cd "$1"
         ./bin/installdependencies.sh
@@ -87,7 +89,6 @@ write_files:
       # The kill switch first: if anything fails after it, the button still works.
       register /opt/actions-runner-killswitch "${RUNNER_NAME}-killswitch" "$KILL_SWITCH_LABELS"
       register /opt/actions-runner "$RUNNER_NAME" "$RUNNER_LABELS"
-      rm -f /tmp/actions-runner.tar.gz /tmp/packages-microsoft-prod.deb
   - path: /opt/soar-runner/registration-token
     permissions: "0600"
     owner: root:root

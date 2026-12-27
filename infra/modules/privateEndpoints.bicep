@@ -1,10 +1,14 @@
 // Private endpoints with DNS zone groups (DESIGN.md 10.2, 10.6): Function app, Logic App, both storage
 // accounts, Key Vault and AMPLS. Each entry: { name, resourceId, groupId, zoneIds: [ ... ] }.
 
+@minLength(1)
 param location string
+
+@minLength(1)
 param subnetId string
 
 @description('Endpoints to create. Each item: name (string), resourceId (string), groupId (string), zoneIds (array of private DNS zone resource IDs).')
+@minLength(1)
 param endpoints array
 
 param tags object = {}

@@ -102,6 +102,13 @@ Describe 'New-ResponderAppRegistration' {
         { & $script:Script @script:P } | Should -Throw "*isn't an enabled Application role*"
     }
 
+    It 'refuses when an application has duplicate Responder.Invoke roles' {
+        $global:SoarTestDir.Applications.Add(@{ id = (New-TestGuid); appId = (New-TestGuid); displayName = 'soar-responder-contoso'; signInAudience = 'AzureADMyOrg'
+                identifierUris = @(); appRoles = @(New-FakeAppRole 'Responder.Invoke'; New-FakeAppRole 'Responder.Invoke'); api = @{ requestedAccessTokenVersion = 2 } })
+        { & $script:Script @script:P } | Should -Throw '*2 app roles with value Responder.Invoke*'
+        $global:SoarTestDir.Writes.Count | Should -Be 0
+    }
+
     It 'refuses the wrong tenant' {
         Mock Get-MgContext { New-FakeContext -TenantId '99999999-9999-9999-9999-999999999999' }
         { & $script:Script @script:P } | Should -Throw '*expected*'

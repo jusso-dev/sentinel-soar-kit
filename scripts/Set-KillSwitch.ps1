@@ -74,6 +74,7 @@ param(
     [ValidatePattern('^[-\w\._\(\)]{1,90}$')]
     [string] $ResourceGroup,
 
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}$')]
     [string] $Subscription,
 
     [ValidateSet('AppSetting', 'AutomationRules', 'LogicApps')]
@@ -93,12 +94,16 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Action')]
     [bool] $Enabled,
 
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9-]{1,59}$')]
     [string] $FunctionAppName,
 
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9-]{1,59}$')]
     [string] $LogicAppName,
 
+    [ValidatePattern('^[-\w\._\(\)]{1,90}$')]
     [string] $WorkspaceResourceGroup,
 
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]{2,62}$')]
     [string] $WorkspaceName,
 
     [ValidateRange(0, 240)]
@@ -199,14 +204,16 @@ switch ($Level) {
             $current = "$current".Trim()
         }
         $shown = $current ? $current : '(unset)'
-        $modes = 'Off', 'DryRun', 'ApprovalOnly', 'Enforce'
-        # The app's default is DryRun when the setting is missing (SoarOptions.Mode). Match case-insensitively and
-        # treat an unrecognised current value as permissive so a corrupted setting never blocks engaging the switch.
-        $currentMode = $current ? $current : 'DryRun'
-        $currentRank = [array]::FindIndex($modes, [Predicate[string]] { param($m) $m -ieq $currentMode })
-        $targetRank = [array]::FindIndex($modes, [Predicate[string]] { param($m) $m -ieq $Mode })
-        if ($OnlyStricter -and $currentRank -ge 0 -and $targetRank -gt $currentRank) {
-            throw "$FunctionAppName is in $shown, which is already stricter than $Mode. This only makes things stricter."
+        if ($PSCmdlet.ParameterSetName -eq 'Mode') {
+            $modes = 'Off', 'DryRun', 'ApprovalOnly', 'Enforce'
+            # The app's default is DryRun when the setting is missing (SoarOptions.Mode). Match case-insensitively and
+            # treat an unrecognised current value as permissive so a corrupted setting never blocks engaging the switch.
+            $currentMode = $current ? $current : 'DryRun'
+            $currentRank = [array]::FindIndex($modes, [Predicate[string]] { param($m) $m -ieq $currentMode })
+            $targetRank = [array]::FindIndex($modes, [Predicate[string]] { param($m) $m -ieq $Mode })
+            if ($OnlyStricter -and $currentRank -ge 0 -and $targetRank -gt $currentRank) {
+                throw "$FunctionAppName is in $shown, which is already stricter than $Mode. This only makes things stricter."
+            }
         }
 
         # Is this switching something off, or putting things back the way Git has them?
@@ -275,15 +282,28 @@ switch ($Level) {
         $logicAppWorkflowPrefix = "$logicAppId/workflows/"
 
         $rules = [System.Collections.Generic.List[object]]::new()
+        $visited = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+        $pages = 0
+        $maxPages = 200
         $page = Invoke-SoarAzCli -Arguments (@('rest', '--method', 'get', '--url', "$base`?api-version=$sentinelApi") + $common)
         while ($page) {
+            $pages++
+            if ($pages -gt $maxPages) {
+                throw "Automation rules paging exceeded $maxPages pages."
+            }
             foreach ($rule in @($page['value'])) { $rules.Add($rule) }
             $nextLink = $page['nextLink']
             if ($nextLink) {
-                if ("$nextLink" -notmatch '^https://management\.azure\.com/') {
-                    throw "Refusing automation rules nextLink outside management.azure.com."
+                $nextText = [string]$nextLink
+                [uri]$parsed = $null
+                if (-not [uri]::TryCreate($nextText, [System.UriKind]::Absolute, [ref]$parsed) -or
+                    $parsed.Scheme -ne 'https' -or -not $parsed.IsDefaultPort -or $parsed.UserInfo -or $parsed.Host -ne 'management.azure.com') {
+                    throw 'Refusing automation rules nextLink outside management.azure.com.'
                 }
-                $page = Invoke-SoarAzCli -Arguments (@('rest', '--method', 'get', '--url', $nextLink) + $common)
+                if (-not $visited.Add($nextText)) {
+                    throw 'Refusing repeated automation rules nextLink.'
+                }
+                $page = Invoke-SoarAzCli -Arguments (@('rest', '--method', 'get', '--url', $nextText) + $common)
             }
             else { $page = $null }
         }
@@ -312,6 +332,10 @@ switch ($Level) {
                 continue
             }
             if ($PSCmdlet.ShouldProcess("automation rule '$display'", ($enable ? 'Enable' : 'Disable') + " (client $Client)")) {
+                $ruleName = "$($rule['name'])"
+                if ($ruleName -notmatch '^[A-Za-z0-9_-]{1,128}$') {
+                    throw "Unexpected automation rule name '$ruleName'."
+                }
                 $rule['properties']['triggeringLogic']['isEnabled'] = $enable
                 $body = @{ etag = $rule['etag']; properties = @{
                         displayName     = $rule['properties']['displayName']
@@ -323,7 +347,7 @@ switch ($Level) {
                 $bodyFile = New-TemporaryFile
                 try {
                     Set-Content -LiteralPath $bodyFile -Value $body -NoNewline
-                    $null = Invoke-SoarAzCli -Arguments (@('rest', '--method', 'put', '--url', "$base/$($rule['name'])?api-version=$sentinelApi",
+                    $null = Invoke-SoarAzCli -Arguments (@('rest', '--method', 'put', '--url', "$base/$ruleName`?api-version=$sentinelApi",
                             '--body', "@$bodyFile", '-o', 'none') + $common)
                 }
                 finally { Remove-Item -LiteralPath $bodyFile -Force }

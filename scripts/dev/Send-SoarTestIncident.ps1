@@ -23,7 +23,7 @@ param(
     [string] $Scenario,
 
     [Parameter(Mandatory)]
-    [ValidatePattern('^https://[a-z0-9.-]+\.ingest\.monitor\.azure\.(com|us|cn)/?$')]
+    [ValidatePattern('^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.ingest\.monitor\.azure\.(com|us|cn)/?$')]
     [string] $IngestionEndpoint,
 
     [Parameter(Mandatory)]
@@ -45,17 +45,28 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../SoarCommon.ps1')
 
-if ($UserUpn -and $UserUpn -notlike 'soar-test-*@*') {
-    throw "UserUpn must be a soar-test-* account (got '$UserUpn'). The dev kit never targets real users."
+$testUpnPattern = '^soar-test-[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+if ($UserUpn -and $UserUpn -notmatch $testUpnPattern) {
+    throw "UserUpn must be a valid soar-test-* account (got '$UserUpn'). The dev kit never targets real users."
+}
+if ($Recipient -and $Recipient -notmatch $testUpnPattern) {
+    throw "Recipient must be a valid soar-test-* account (got '$Recipient'). The dev kit never targets real users."
+}
+if ($UserObjectId -and $UserObjectId -notmatch $script:SoarGuidPattern) {
+    throw "UserObjectId must be a GUID (got '$UserObjectId')."
+}
+if ($AppId -and $AppId -notmatch $script:SoarGuidPattern) {
+    throw "AppId must be a GUID (got '$AppId')."
 }
 
 $needsUser = $Scenario -in 'user', 'inbox-rule', 'oauth-consent', 'breakglass', 'privileged-role', 'notify-high', 'email'
 if ($needsUser -and -not $UserUpn) { throw "-UserUpn is required for scenario '$Scenario'." }
 
 if ($UserUpn -and -not $UserObjectId) {
-    $UserObjectId = az ad user show --id $UserUpn --query id -o tsv
-    if ($LASTEXITCODE -ne 0 -or -not $UserObjectId) { throw "User $UserUpn not found." }
+    $UserObjectId = (Invoke-SoarAzCli -Arguments @('ad', 'user', 'show', '--id', $UserUpn, '--query', 'id', '-o', 'tsv') -Raw).Trim()
+    if (-not $UserObjectId -or $UserObjectId -notmatch $script:SoarGuidPattern) { throw "User $UserUpn not found." }
 }
 
 $stamp = (Get-Date).ToUniversalTime().ToString('HH:mm:ss')
@@ -98,12 +109,12 @@ $body = ConvertTo-Json @($row) -Depth 3 -AsArray
 $uri = "$($IngestionEndpoint.TrimEnd('/'))/dataCollectionRules/$DcrImmutableId/streams/Custom-SoarTest_CL?api-version=2023-01-01"
 
 if ($PSCmdlet.ShouldProcess($row.Title, 'Send SOAR test row')) {
-    $token = az account get-access-token --resource https://monitor.azure.com --query accessToken -o tsv
-    if ($LASTEXITCODE -ne 0 -or -not $token) { throw 'No Azure Monitor token. Run az login.' }
+    $token = (Invoke-SoarAzCli -Arguments @('account', 'get-access-token', '--resource', 'https://monitor.azure.com', '--query', 'accessToken', '-o', 'tsv') -Raw).Trim()
+    if (-not $token) { throw 'No Azure Monitor token. Run az login.' }
     try {
         $null = Invoke-RestMethod -Method Post -Uri $uri -Body $body -ContentType 'application/json' `
-            -Headers @{ Authorization = "Bearer $token" }
+            -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 30 -MaximumRedirection 0
     }
-    finally { Remove-Variable token }
+    finally { Remove-Variable -Name token -ErrorAction SilentlyContinue }
     Write-Output "Sent: $($row.Title) ($($row.Severity)). Expect the incident in about 5 minutes."
 }

@@ -9,8 +9,14 @@
 //   - WEBSITE_TIME_ZONE isn't supported, so timer schedules run in UTC.
 //   - the deployment package is a blob in the func storage account, read with id-soar-responder.
 
+@minLength(1)
 param location string
+
+@minLength(2)
+@maxLength(60)
 param name string
+
+@minLength(1)
 param planName string
 
 @allowed([ 'standard', 'strict', 'none' ])
@@ -20,24 +26,38 @@ param tier string
 param subnetId string = ''
 
 @description('id-soar-responder resource ID.')
+@minLength(1)
 param identityId string
 
 @description('id-soar-responder client ID.')
+@minLength(36)
+@maxLength(36)
 param identityClientId string
 
+@minLength(3)
+@maxLength(24)
 param storageAccountName string
+
+@minLength(1)
 param deploymentContainerUrl string
 
 @description('Client ID of the responder app registration (Easy Auth audience owner).')
+@minLength(36)
+@maxLength(36)
 param responderAppClientId string
 
 @description('Application ID URI of the responder app registration.')
+@minLength(1)
 param responderAppIdUri string
 
 @description('Logic App system-assigned identity: client ID (allowed client application).')
+@minLength(36)
+@maxLength(36)
 param logicAppClientId string
 
 @description('Logic App system-assigned identity: object ID (allowed identity).')
+@minLength(36)
+@maxLength(36)
 param logicAppPrincipalId string
 
 @description('Deploy identity allowed to call the responder for the smoke test: client ID and object ID. Empty: nobody but the Logic App.')

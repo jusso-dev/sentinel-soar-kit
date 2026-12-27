@@ -49,18 +49,25 @@ param tier string
 param addressSpace string
 
 @description('Resource ID of the client\'s Sentinel (Log Analytics) workspace.')
+@minLength(1)
 param sentinelWorkspaceResourceId string
 
 @description('Client ID of the responder app registration (created by the client admin\'s script).')
+@minLength(36)
+@maxLength(36)
 param responderAppClientId string
 
 @description('Application ID URI of the responder app registration, for example api://soar-responder-<client>.')
+@minLength(1)
 param responderAppIdUri string
 
 @description('Teams team (group) ID that holds the SOC channel.')
+@minLength(36)
+@maxLength(36)
 param teamsTeamId string
 
 @description('SOC channel ID, for example 19:abc...@thread.tacv2.')
+@minLength(1)
 param teamsChannelId string
 
 @description('Priority channel for break-glass and other priority cards. Empty means the SOC channel.')
@@ -161,6 +168,8 @@ param enableDefenderSubscriptionPlans bool = false
 param enableDefenderForStorage bool = true
 
 @description('Flex Consumption maximum instance count.')
+@minValue(1)
+@maxValue(1000)
 param functionMaximumInstanceCount int = 10
 
 param tags object = {}

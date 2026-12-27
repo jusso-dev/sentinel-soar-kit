@@ -64,20 +64,26 @@ function Get-SoarGraphAll {
             throw "Graph paging exceeded $maxPages pages."
         }
         $page = Invoke-MgGraphRequest -Method GET -Uri $next -OutputType HashTable
+        if ($page -isnot [System.Collections.IDictionary]) { break }
         if ($page.ContainsKey('value')) {
             foreach ($item in @($page['value'])) { $item }
         }
         $next = $page['@odata.nextLink']
         if ($next) {
-            $parsed = $null
-            if ([uri]::TryCreate($next, [System.UriKind]::Absolute, [ref]$parsed)) {
-                if ($parsed.Scheme -ne 'https' -or -not $parsed.IsDefaultPort -or $parsed.Host -notmatch '^(graph\.microsoft\.(com|us|de)|dod-graph\.microsoft\.us|microsoftgraph\.chinacloudapi\.cn)$') {
-                    throw "Refusing Graph @odata.nextLink outside Microsoft Graph."
+            $nextText = [string]$next
+            [uri]$parsed = $null
+            if ([uri]::TryCreate($nextText, [System.UriKind]::Absolute, [ref]$parsed)) {
+                if ($parsed.Scheme -ne 'https' -or -not $parsed.IsDefaultPort -or $parsed.UserInfo -or $parsed.Host -notmatch '^(graph\.microsoft\.(com|us|de)|dod-graph\.microsoft\.us|microsoftgraph\.chinacloudapi\.cn)$') {
+                    throw 'Refusing Graph @odata.nextLink outside Microsoft Graph.'
                 }
             }
-            if (-not $visited.Add($next)) {
+            elseif ($nextText -notmatch '^(v1\.0|beta)/' -or $nextText -match '(^|/)\.\.(/|$)') {
+                throw 'Refusing unexpected relative Graph @odata.nextLink.'
+            }
+            if (-not $visited.Add($nextText)) {
                 throw 'Refusing repeated Graph @odata.nextLink.'
             }
+            $next = $nextText
         }
     }
 }

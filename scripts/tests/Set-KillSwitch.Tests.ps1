@@ -219,6 +219,11 @@ Describe 'Set-KillSwitch' {
         It 'rejects an action key that is not a simple name' {
             { & $script:Script @script:Fn -Action 'Isolate=true;x' -Enabled $false } | Should -Throw
         }
+
+        It 'rejects malformed resource names' {
+            { & $script:Script -Client contoso -ResourceGroup rg-soar-prod -FunctionAppName '../bad' -Mode Off -Confirm:$false } | Should -Throw
+            { & $script:Script -Client contoso -ResourceGroup rg-soar-prod -FunctionAppName func-soar-contoso -Subscription 'bad/sub' -Mode Off -Confirm:$false } | Should -Throw
+        }
     }
 
     Context 'AutomationRules level' {
@@ -265,6 +270,37 @@ Describe 'Set-KillSwitch' {
 
         It 'refuses -Action at this level' {
             { & $script:Script @script:RuleParams -Action IsolateDevice -Enabled $false } | Should -Throw '*AppSetting level only*'
+        }
+
+        It 'refuses unsafe automation rules nextLink (<Uri>)' -ForEach @(
+            @{ Uri = 'https://evil.example/automationRules?skip=1' }
+            @{ Uri = 'https://user@management.azure.com/subscriptions/x/automationRules?skip=1' }
+            @{ Uri = 'https://management.azure.com:8443/subscriptions/x/automationRules?skip=1' }
+            @{ Uri = 'http://management.azure.com/subscriptions/x/automationRules?skip=1' }
+        ) {
+            Mock Invoke-SoarAzCli {
+                if ($Arguments[0] -eq 'account') { return $global:SoarTestSub }
+                if ($Arguments[0] -eq 'rest' -and $Arguments -contains 'get') { return @{ value = @(); nextLink = $Uri } }
+                return $null
+            }
+            { & $script:Script @script:RuleParams -Mode Off } | Should -Throw '*outside management.azure.com*'
+        }
+
+        It 'refuses repeated automation rules nextLink cycles' {
+            Mock Invoke-SoarAzCli {
+                if ($Arguments[0] -eq 'account') { return $global:SoarTestSub }
+                if ($Arguments[0] -eq 'rest' -and $Arguments -contains 'get') {
+                    return @{ value = @(); nextLink = 'https://management.azure.com/subscriptions/x/automationRules?skiptoken=loop' }
+                }
+                return $null
+            }
+            { & $script:Script @script:RuleParams -Mode Off } | Should -Throw '*repeated automation rules nextLink*'
+        }
+
+        It 'refuses unexpected automation rule names containing path characters' {
+            $global:SoarTestRules[0]['name'] = '../other-rule'
+            { & $script:Script @script:RuleParams -Mode Off } | Should -Throw '*Unexpected automation rule name*'
+            (Get-AzWrite).Count | Should -Be 0
         }
     }
 

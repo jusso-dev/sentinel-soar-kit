@@ -8,13 +8,20 @@
 // Deploy at the Sentinel workspace's resource group, after main.bicep's pass 2 (the playbooks must exist):
 //   az deployment group create -g <workspace rg> -f infra/dev/testIncidents.bicep -p workspaceName=... logicAppId=... senderPrincipalId=...
 
+@minLength(4)
+@maxLength(63)
 param workspaceName string
+
+@minLength(1)
 param location string = resourceGroup().location
 
 @description('SOAR Logic App resource ID (main.bicep output logicAppName, as a full ID).')
+@minLength(1)
 param logicAppId string
 
 @description('Object ID of the person or identity that sends test rows (Monitoring Metrics Publisher on the DCR).')
+@minLength(36)
+@maxLength(36)
 param senderPrincipalId string
 
 @allowed([ 'User', 'ServicePrincipal', 'Group' ])

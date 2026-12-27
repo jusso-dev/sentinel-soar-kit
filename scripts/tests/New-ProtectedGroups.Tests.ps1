@@ -99,6 +99,26 @@ Describe 'New-ProtectedGroups' {
         Mock Invoke-MgGraphRequest { @{ value = @(); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/groups?$skiptoken=loop' } }
         { & $script:Script @script:P } | Should -Throw '*repeated Graph @odata.nextLink*'
     }
+
+    It 'refuses identical protected and approver group names' {
+        { & $script:Script @script:P -ProtectedGroupName 'SOAR-Same' -ApproverGroupName 'soar-same' } | Should -Throw '*must be different groups*'
+        $global:SoarTestDir.Writes.Count | Should -Be 0
+    }
+
+    It 'refuses dot-segment user identities' {
+        { & $script:Script @script:P -ProtectedMembers '..' } | Should -Throw '*Invalid user identity*'
+        $global:SoarTestDir.Writes.Count | Should -Be 0
+    }
+
+    It 'deduplicates repeated members passed by both UPN and object ID' {
+        $bgId = ($global:SoarTestDir.Users | Where-Object userPrincipalName -EQ 'breakglass1@contoso.example').id
+        $result = & $script:Script @script:P -ProtectedMembers 'breakglass1@contoso.example', $bgId
+        $protected = $global:SoarTestDir.Groups | Where-Object displayName -EQ 'SOAR-Protected-Identities'
+        @($global:SoarTestDir.Members[$protected.id]).Count | Should -Be 1
+        $actions = ($result | Where-Object Group -EQ 'SOAR-Protected-Identities').Actions
+        $actions | Should -Contain 'added member: breakglass1@contoso.example'
+        $actions | Should -Contain 'member exists: breakglass1@contoso.example'
+    }
 }
 
 AfterAll { Remove-SoarTestGlobal }

@@ -55,6 +55,10 @@ $ErrorActionPreference = 'Stop'
 
 $null = Assert-SoarGraphConnection -TenantId $TenantId -RequiredScopes 'Group.ReadWrite.All', 'GroupMember.ReadWrite.All', 'User.Read.All'
 
+if ($ProtectedGroupName.Trim() -ieq $ApproverGroupName.Trim()) {
+    throw 'ProtectedGroupName and ApproverGroupName must be different groups.'
+}
+
 $definitions = @(
     @{ Name = $ProtectedGroupName; ConfigKey = 'protectedIdentities.groupId'; Members = $ProtectedMembers
         Description = 'Sentinel SOAR kit: automation never acts on members (break-glass, MSP admin and service accounts). DESIGN.md 9.2.' }
@@ -64,6 +68,10 @@ $definitions = @(
 
 function Resolve-SoarUser {
     param([string] $Identity)
+    $Identity = $Identity.Trim()
+    if (-not $Identity -or $Identity -in '.', '..') {
+        throw "Invalid user identity '$Identity'."
+    }
     $escaped = [uri]::EscapeDataString($Identity)
     try {
         return Invoke-MgGraphRequest -Method GET -Uri "v1.0/users/$escaped`?`$select=id,userPrincipalName" -OutputType HashTable
@@ -126,12 +134,14 @@ foreach ($definition in $definitions) {
 
     $members = $resolved[$name]
     if ($members.Count -gt 0) {
-        $current = @()
+        $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         if ($group) {
-            $current = @(Get-SoarGraphAll -Uri "v1.0/groups/$($group['id'])/members?`$select=id" | ForEach-Object { $_['id'] })
+            foreach ($memberId in @(Get-SoarGraphAll -Uri "v1.0/groups/$($group['id'])/members?`$select=id" | ForEach-Object { $_['id'] })) {
+                if ($memberId) { $null = $seen.Add($memberId) }
+            }
         }
         foreach ($user in $members) {
-            if ($user['id'] -in $current) {
+            if (-not $seen.Add($user['id'])) {
                 $actions.Add("member exists: $($user['userPrincipalName'])")
                 continue
             }

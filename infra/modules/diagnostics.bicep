@@ -8,12 +8,20 @@
 //   - The subscription activity log: a subscription-scope deployment. Most clients already stream it to
 //     Sentinel through the Azure Activity connector; the onboarding checklist confirms it.
 
+@minLength(1)
 param sentinelWorkspaceResourceId string
+@minLength(2)
+@maxLength(60)
 param functionAppName string
+@minLength(2)
+@maxLength(60)
 param logicAppName string
+@minLength(3)
+@maxLength(24)
 param keyVaultName string
-param storageAccountNames array
-param nsgNames array
+@minLength(1)
+param storageAccountNames string[]
+param nsgNames string[]
 
 @description('Azure Firewall name. Empty when the tier isn\'t strict.')
 param firewallName string = ''

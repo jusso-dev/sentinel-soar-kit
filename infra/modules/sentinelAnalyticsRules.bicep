@@ -16,9 +16,12 @@
 // and a longer one without the ingestion_time filter raises each event twice
 // (https://learn.microsoft.com/azure/sentinel/ingestion-delay).
 
+@minLength(4)
+@maxLength(63)
 param workspaceName string
 
 @description('Prefix for display names, for example "SOAR".')
+@minLength(1)
 param displayPrefix string = 'SOAR'
 
 @description('Break-glass account UPNs or Entra object IDs (7.7).')
@@ -33,6 +36,8 @@ param enableOAuthConsent bool
 param enableAuditAlerts bool
 
 @description('Disables plus isolations in one hour that count as runaway automation (9.5).')
+@minValue(1)
+@maxValue(1000)
 param auditRunawayThreshold int = 5
 
 @description('Delegated scopes treated as high risk for 7.9. Matches Soar.Core OAuthGrantEnrichmentSource.HighRiskScopes; entries ending in "." are prefixes.')

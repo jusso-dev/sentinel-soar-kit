@@ -7,8 +7,14 @@
 // responder. Host storage uses a connection string because Workflow Service Plan apps can't run with storage
 // key access disabled (see storage.bicep).
 
+@minLength(1)
 param location string
+
+@minLength(2)
+@maxLength(60)
 param name string
+
+@minLength(1)
 param planName string
 
 @allowed([ 'standard', 'strict', 'none' ])
@@ -17,16 +23,27 @@ param tier string
 @description('snet-logic-integration resource ID. Empty for tier none.')
 param subnetId string = ''
 
+@minLength(3)
+@maxLength(24)
 param storageAccountName string
+
+@minLength(3)
+@maxLength(63)
 param contentShareName string
 
 @description('Responder base URL without a trailing slash, for example https://func-soar-x.azurewebsites.net.')
+@minLength(1)
 param responderBaseUrl string
 
 @description('Application ID URI of the responder app registration. The HTTP actions request tokens for it.')
+@minLength(1)
 param responderAppIdUri string
 
+@minLength(36)
+@maxLength(36)
 param teamsTeamId string
+
+@minLength(1)
 param teamsChannelId string
 
 @description('Priority channel for post-card when priority is true. Empty means the SOC channel.')

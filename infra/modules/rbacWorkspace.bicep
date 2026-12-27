@@ -1,11 +1,17 @@
 // Role assignments on the client's Sentinel workspace (DESIGN.md 8). Deployed at the workspace's resource group.
 
+@minLength(4)
+@maxLength(63)
 param workspaceName string
 
 @description('id-soar-responder principal ID.')
+@minLength(36)
+@maxLength(36)
 param responderPrincipalId string
 
 @description('Logic App system-assigned identity principal ID.')
+@minLength(36)
+@maxLength(36)
 param logicAppPrincipalId string
 
 var sentinelResponder = '3e150937-b8fe-4cfb-8069-0eaf05ecd056'

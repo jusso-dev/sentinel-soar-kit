@@ -218,6 +218,349 @@ public sealed partial class InfraContractTests
             $"infra/main.bicep protectedRoleIds drifted from DefaultProtectedRoles.All.");
     }
 
+    [Fact]
+    public void Main_bicep_app_settings_match_SoarOptions_ClientOptions_and_ResponderHost()
+    {
+        var mainBicep = ReadRepoFile("infra", "main.bicep").Replace("\r\n", "\n", StringComparison.Ordinal);
+        var clientOptionsCs = ReadRepoFile("src", "Soar.Clients", "ClientOptions.cs");
+        var responderHostCs = ReadRepoFile("src", "Soar.Responder", "ResponderHost.cs");
+
+        var clientProps = PublicPropertyRx().Matches(clientOptionsCs)
+            .Select(m => m.Groups[1].Value)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Assert.NotEmpty(clientProps);
+
+        var mainSettings = MainBicepSoarSettingRx().Matches(mainBicep)
+            .Select(m => m.Groups[1].Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        Assert.True(mainSettings.Count >= 14, $"Expected at least 14 Soar__* settings in infra/main.bicep, found {mainSettings.Count}.");
+
+        foreach (var setting in mainSettings)
+        {
+            var segments = setting.Split("__", StringSplitOptions.None);
+            Assert.Equal(SoarOptions.SectionName, segments[0]);
+            Assert.True(segments.Length >= 2, $"Setting '{setting}' in infra/main.bicep has no property path.");
+
+            if (string.Equals(segments[1], "Clients", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.True(segments.Length == 3, $"Setting '{setting}' under Soar__Clients must map to a direct ClientOptions property.");
+                Assert.True(clientProps.Contains(segments[2]),
+                    $"infra/main.bicep sets '{setting}', which has no matching property on ClientOptions.");
+            }
+            else if (string.Equals(segments[1], "GitSha", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.Equal(2, segments.Length);
+                Assert.Contains("\"Soar:GitSha\"", responderHostCs, StringComparison.Ordinal);
+            }
+            else
+            {
+                AssertSoarOptionPathExists(setting, segments);
+            }
+        }
+
+        // Default report schedule in main.bicep stays aligned with ReportOptions.Schedule.
+        var scheduleMatch = DefaultReportScheduleRx().Match(mainBicep);
+        Assert.True(scheduleMatch.Success, "Could not locate Soar__Report__Schedule default in infra/main.bicep.");
+        Assert.Equal(new ReportOptions().Schedule, scheduleMatch.Groups[1].Value);
+
+        // Every quickWinOn(quickWins, '...') key in main.bicep must exist in QuickWins.All.
+        var mainQuickWins = MainQuickWinOnRx().Matches(mainBicep)
+            .Select(m => m.Groups[1].Value)
+            .ToList();
+        Assert.NotEmpty(mainQuickWins);
+        var validQuickWins = QuickWins.All.ToHashSet(StringComparer.Ordinal);
+        foreach (var key in mainQuickWins)
+        {
+            Assert.True(validQuickWins.Contains(key), $"infra/main.bicep checks unknown quick win '{key}'.");
+        }
+
+        // schemas/soar.config.schema.json top-level and nested option keys stay in sync with
+        // ConvertTo-AppSettings.ps1 $Exclude and SoarOptions.
+        var convertScript = ReadRepoFile("scripts", "ConvertTo-AppSettings.ps1");
+        var excludeMatch = ConvertExcludeRx().Match(convertScript);
+        Assert.True(excludeMatch.Success, "Could not locate $Exclude list in scripts/ConvertTo-AppSettings.ps1.");
+        var excluded = SingleQuotedStringRx().Matches(excludeMatch.Groups[1].Value)
+            .Select(m => m.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var schema = JsonNode.Parse(ReadRepoFile("schemas", "soar.config.schema.json"))!;
+        var schemaProps = schema["properties"]!.AsObject();
+        var soarProps = typeof(SoarOptions)
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.CanWrite)
+            .ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
+
+        var boundSchemaKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, propSchema) in schemaProps)
+        {
+            if (excluded.Contains(key))
+            {
+                continue;
+            }
+
+            boundSchemaKeys.Add(key);
+            Assert.True(soarProps.TryGetValue(key, out var prop),
+                $"schemas/soar.config.schema.json property '{key}' is neither excluded by ConvertTo-AppSettings.ps1 nor bound on SoarOptions.");
+
+            if (propSchema?["properties"] is JsonObject nestedSchemaProps
+                && !string.Equals(key, "quickWins", StringComparison.OrdinalIgnoreCase))
+            {
+                var childProps = prop!.PropertyType
+                    .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                    .Where(p => p.CanWrite)
+                    .Select(p => p.Name)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var (childKey, _) in nestedSchemaProps)
+                {
+                    Assert.True(childProps.Contains(childKey),
+                        $"schemas/soar.config.schema.json '{key}.{childKey}' has no matching writable property on {prop.PropertyType.Name}.");
+                }
+            }
+        }
+
+        foreach (var propName in soarProps.Keys)
+        {
+            Assert.True(boundSchemaKeys.Contains(propName),
+                $"SoarOptions.{propName} is missing from schemas/soar.config.schema.json.");
+        }
+    }
+
+    [Fact]
+    public void Sentinel_analytics_rules_and_dev_test_incidents_match_code()
+    {
+        var analyticsBicep = ReadRepoFile("infra", "modules", "sentinelAnalyticsRules.bicep")
+            .Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        Assert.Contains("var uncorrelated = '#DONT_CORR# '", analyticsBicep, StringComparison.Ordinal);
+
+        var rules = AlertRuleBlockRx().Matches(analyticsBicep)
+            .ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value, StringComparer.Ordinal);
+        Assert.Equal(6, rules.Count);
+
+        var expectedAuditRules = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "auditProtected",
+            "auditRunaway",
+            "auditFailures",
+        };
+
+        foreach (var (resourceName, body) in rules)
+        {
+            Assert.True(UncorrelatedDescriptionRx().IsMatch(body),
+                $"sentinelAnalyticsRules.bicep rule '{resourceName}' description must start with ${{uncorrelated}} (#DONT_CORR#).");
+
+            var displayMatch = RuleDisplayNameRx().Match(body);
+            Assert.True(displayMatch.Success, $"Could not extract displayName for analytics rule '{resourceName}'.");
+
+            var alert = new IncidentAlert("alert-1", "test", $"SOAR: {displayMatch.Groups[1].Value}");
+            var expectedIsKitAudit = expectedAuditRules.Contains(resourceName);
+            Assert.True(KitAuditRules.Raised(alert) == expectedIsKitAudit,
+                $"Analytics rule '{resourceName}' displayName '{displayMatch.Groups[1].Value}' disagreed with KitAuditRules.Raised (expected {expectedIsKitAudit}).");
+        }
+
+        // Action names in audit queries must exist in ActionNames.All.
+        var validActions = ActionNames.All.ToHashSet(StringComparer.Ordinal);
+        var checkedActions = 0;
+        foreach (Match list in ActionInRx().Matches(analyticsBicep))
+        {
+            foreach (Match item in QuotedStringRx().Matches(list.Groups[1].Value))
+            {
+                checkedActions++;
+                var action = item.Groups[1].Value;
+                Assert.True(validActions.Contains(action), $"sentinelAnalyticsRules.bicep references unknown Action '{action}'.");
+            }
+        }
+
+        Assert.True(checkedActions >= 2, $"Expected at least 2 Action references in sentinelAnalyticsRules.bicep, found {checkedActions}.");
+
+        // SoarAudit_CL Result values must exist in ActionStatus.
+        var validStatuses = Enum.GetNames<ActionStatus>().ToHashSet(StringComparer.Ordinal);
+        var checkedStatuses = 0;
+        foreach (Match eq in ResultEqualsRx().Matches(analyticsBicep))
+        {
+            checkedStatuses++;
+            var status = eq.Groups[1].Value;
+            Assert.True(validStatuses.Contains(status), $"sentinelAnalyticsRules.bicep references unknown ActionStatus '{status}'.");
+        }
+
+        foreach (Match list in ResultInRx().Matches(analyticsBicep))
+        {
+            foreach (Match item in QuotedStringRx().Matches(list.Groups[1].Value))
+            {
+                checkedStatuses++;
+                var status = item.Groups[1].Value;
+                Assert.True(validStatuses.Contains(status), $"sentinelAnalyticsRules.bicep references unknown ActionStatus '{status}'.");
+            }
+        }
+
+        Assert.True(checkedStatuses >= 3, $"Expected at least 3 ActionStatus references in sentinelAnalyticsRules.bicep, found {checkedStatuses}.");
+
+        // Dev testIncidents.bicep SoarTest_CL schema and routing stay aligned with Send-SoarTestIncident.ps1.
+        var testIncidentsBicep = ReadRepoFile("infra", "dev", "testIncidents.bicep")
+            .Replace("\r\n", "\n", StringComparison.Ordinal);
+        var sendTestScript = ReadRepoFile("scripts", "dev", "Send-SoarTestIncident.ps1")
+            .Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        Assert.Contains("description: '#DONT_CORR# ", testIncidentsBicep, StringComparison.Ordinal);
+
+        var colBlock = AuditColumnsRx().Match(testIncidentsBicep);
+        Assert.True(colBlock.Success, "Could not locate var columns in infra/dev/testIncidents.bicep.");
+        var tableColumns = AuditColumnEntryRx().Matches(colBlock.Groups[1].Value)
+            .Select(m => m.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var rowBlock = TestIncidentRowRx().Match(sendTestScript);
+        Assert.True(rowBlock.Success, "Could not locate $row hashtable in scripts/dev/Send-SoarTestIncident.ps1.");
+        var scriptColumns = RowKeyRx().Matches(rowBlock.Groups[1].Value)
+            .Select(m => m.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.True(tableColumns.SetEquals(scriptColumns),
+            $"Send-SoarTestIncident.ps1 $row keys [{string.Join(", ", scriptColumns.Order(StringComparer.Ordinal))}] " +
+            $"drifted from testIncidents.bicep SoarTest_CL columns [{string.Join(", ", tableColumns.Order(StringComparer.Ordinal))}].");
+
+        var labelRoutesBlock = LabelRoutesRx().Match(testIncidentsBicep);
+        Assert.True(labelRoutesBlock.Success, "Could not locate var labelRoutes in infra/dev/testIncidents.bicep.");
+        var devLabelRoutes = LabelRouteEntryRx().Matches(labelRoutesBlock.Groups[1].Value)
+            .ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value, StringComparer.Ordinal);
+        Assert.Equal(3, devLabelRoutes.Count);
+
+        var validInputLabels = new HashSet<string>(StringComparer.Ordinal)
+        {
+            IncidentLabels.BreakGlass,
+            IncidentLabels.PrivilegedRole,
+            IncidentLabels.OAuthConsent,
+        };
+        Assert.True(validInputLabels.SetEquals(devLabelRoutes.Values),
+            "infra/dev/testIncidents.bicep labelRoutes labels drifted from IncidentLabels.");
+
+        var playbookRoutesBlock = PlaybookRoutesRx().Match(testIncidentsBicep);
+        Assert.True(playbookRoutesBlock.Success, "Could not locate var playbookRoutes in infra/dev/testIncidents.bicep.");
+        var devPlaybookRoutes = SingleQuotedStringRx().Matches(playbookRoutesBlock.Groups[1].Value)
+            .Select(m => m.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
+        Assert.NotEmpty(devPlaybookRoutes);
+        foreach (var pb in devPlaybookRoutes)
+        {
+            Assert.True(PlaybookTypes.All.Contains(pb), $"testIncidents.bicep playbookRoutes references unknown playbook '{pb}'.");
+        }
+
+        var knownDevTags = devLabelRoutes.Keys
+            .Concat(devPlaybookRoutes.Select(p => $"[{p}]"))
+            .Append($"[{PlaybookTypes.RespondIoc}]")
+            .ToHashSet(StringComparer.Ordinal);
+        var scriptTags = ScenarioTagRx().Matches(sendTestScript)
+            .Select(m => m.Groups[1].Value)
+            .Where(t => !string.IsNullOrEmpty(t))
+            .ToHashSet(StringComparer.Ordinal);
+        Assert.True(knownDevTags.SetEquals(scriptTags),
+            $"Send-SoarTestIncident.ps1 routing tags [{string.Join(", ", scriptTags.Order(StringComparer.Ordinal))}] " +
+            $"drifted from testIncidents.bicep routes [{string.Join(", ", knownDevTags.Order(StringComparer.Ordinal))}].");
+    }
+
+    [Fact]
+    public void Sentinel_automation_rules_match_IncidentLabels_PlaybookTypes_and_QuickWins()
+    {
+        var autoBicep = ReadRepoFile("infra", "modules", "sentinelAutomationRules.bicep")
+            .Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        // 1. Order-1 soar-* labels match IncidentLabels input/audit labels.
+        var bicepLabels = SoarLabelCallRx().Matches(autoBicep)
+            .Select(m => m.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
+        var expectedLabels = new HashSet<string>(StringComparer.Ordinal)
+        {
+            IncidentLabels.BreakGlass,
+            IncidentLabels.PrivilegedRole,
+            IncidentLabels.OAuthConsent,
+            IncidentLabels.RaisedByKit,
+        };
+        Assert.True(expectedLabels.SetEquals(bicepLabels),
+            $"sentinelAutomationRules.bicep soar-* labels [{string.Join(", ", bicepLabels.Order(StringComparer.Ordinal))}] " +
+            $"drifted from IncidentLabels [{string.Join(", ", expectedLabels.Order(StringComparer.Ordinal))}].");
+
+        // 2. Playbook targets match PlaybookTypes.All + RespondPlaybooks (and never RespondUndo).
+        var bicepPlaybooks = PlaybookCallRx().Matches(autoBicep)
+            .Select(m => m.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
+        var expectedPlaybooks = PlaybookTypes.All
+            .Append(PlaybookTypes.RespondPlaybooks)
+            .ToHashSet(StringComparer.Ordinal);
+        Assert.True(expectedPlaybooks.SetEquals(bicepPlaybooks),
+            $"sentinelAutomationRules.bicep playbook targets [{string.Join(", ", bicepPlaybooks.Order(StringComparer.Ordinal))}] " +
+            $"drifted from expected [{string.Join(", ", expectedPlaybooks.Order(StringComparer.Ordinal))}].");
+        Assert.DoesNotContain(PlaybookTypes.RespondUndo, bicepPlaybooks);
+
+        // 3. Every qw(quickWins, '...') key exists in QuickWins.All.
+        var validQuickWins = QuickWins.All.ToHashSet(StringComparer.Ordinal);
+        var qwKeys = QwCallRx().Matches(autoBicep).Select(m => m.Groups[1].Value).ToList();
+        Assert.NotEmpty(qwKeys);
+        foreach (var key in qwKeys)
+        {
+            Assert.True(validQuickWins.Contains(key), $"sentinelAutomationRules.bicep references unknown quick win '{key}'.");
+        }
+
+        // 4. Every respondRules entry's quick-win gate matches QuickWins.ForPlaybook.
+        var respondBlock = RespondRulesArrayRx().Match(autoBicep);
+        Assert.True(respondBlock.Success, "Could not locate var respondRules in infra/modules/sentinelAutomationRules.bicep.");
+        var ruleItems = IndentedObjectBlockRx().Matches(respondBlock.Groups[1].Value);
+        Assert.Equal(7, ruleItems.Count);
+
+        foreach (Match item in ruleItems)
+        {
+            var body = item.Groups[1].Value;
+            var name = RulePropStringRx("name").Match(body).Groups[1].Value;
+            var enabledExpr = RuleEnabledRx().Match(body).Groups[1].Value.Trim();
+            var playbookTarget = PlaybookCallRx().Match(body).Groups[1].Value;
+
+            Assert.Equal(playbookTarget, name);
+            var expectedQw = QuickWins.ForPlaybook(playbookTarget);
+            if (expectedQw is null)
+            {
+                Assert.Equal("true", enabledExpr);
+            }
+            else
+            {
+                Assert.Equal($"qw(quickWins, '{expectedQw}')", enabledExpr);
+            }
+        }
+    }
+
+    [Fact]
+    public void Runner_cloud_init_bicep_version_matches_GitHub_workflows()
+    {
+        var files = new[]
+        {
+            ("infra/modules/runner.cloud-init.yaml", ReadRepoFile("infra", "modules", "runner.cloud-init.yaml")),
+            (".github/workflows/ci.yml", ReadRepoFile(".github", "workflows", "ci.yml")),
+            (".github/workflows/deploy-client.yml", ReadRepoFile(".github", "workflows", "deploy-client.yml")),
+            (".github/workflows/release.yml", ReadRepoFile(".github", "workflows", "release.yml")),
+        };
+
+        var versions = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (label, content) in files)
+        {
+            var matches = BicepInstallVersionRx().Matches(content)
+                .Select(m => m.Groups[1].Value)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            var version = Assert.Single(matches);
+            versions[label] = version;
+        }
+
+        var distinctVersions = versions.Values.Distinct(StringComparer.Ordinal).ToList();
+        Assert.True(distinctVersions.Count == 1,
+            $"Pinned Bicep CLI versions drifted across runner and workflows: {string.Join(", ", versions.Select(kv => $"{kv.Key}={kv.Value}"))}.");
+
+        // Runner bootstrap hardening invariants.
+        var cloudInit = files[0].Item2;
+        Assert.Contains("--proto '=https' --tlsv1.2", cloudInit, StringComparison.Ordinal);
+        Assert.Contains("sha256sum -c -", cloudInit, StringComparison.Ordinal);
+        Assert.Contains("shred -u", cloudInit, StringComparison.Ordinal);
+    }
+
     // ----- Issue template, PowerShell scripts, and config schema contracts -----
 
     [Fact]
@@ -619,6 +962,42 @@ public sealed partial class InfraContractTests
 
     // ----- Helpers -----
 
+    private static void AssertSoarOptionPathExists(string setting, string[] segments)
+    {
+        var current = typeof(SoarOptions);
+        for (var i = 1; i < segments.Length; i++)
+        {
+            var segment = segments[i];
+            if (current.IsGenericType && current.GetGenericTypeDefinition() == typeof(Dictionary<,>))
+            {
+                if (i == 2 && string.Equals(segments[1], "quickWins", StringComparison.OrdinalIgnoreCase))
+                {
+                    Assert.True(QuickWins.All.Contains(segment, StringComparer.Ordinal),
+                        $"infra/main.bicep setting '{setting}' references unknown quick win '{segment}'.");
+                }
+
+                current = current.GetGenericArguments()[1];
+                continue;
+            }
+
+            if (current.IsGenericType && current.GetGenericTypeDefinition() == typeof(List<>))
+            {
+                Assert.True(int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out _),
+                    $"infra/main.bicep setting '{setting}' uses non-numeric list index '{segment}'.");
+                current = current.GetGenericArguments()[0];
+                continue;
+            }
+
+            var prop = current.GetProperty(segment, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+            Assert.True(prop is not null && prop.CanWrite,
+                $"infra/main.bicep setting '{setting}' segment '{segment}' does not match a writable property on {current.Name}.");
+            current = prop!.PropertyType;
+        }
+    }
+
+    private static Regex RulePropStringRx(string propName) =>
+        new($@"(?m)^\s+{Regex.Escape(propName)}:\s*'([^']+)'", RegexOptions.CultureInvariant);
+
     private static List<string> ExtractDropdownOptions(string yaml, string fieldId)
     {
         var lines = yaml.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
@@ -823,4 +1202,76 @@ public sealed partial class InfraContractTests
 
     [GeneratedRegex(@"^(\s*)(?:-\s*)?run:\s*(.*)$")]
     private static partial Regex RunLineRx();
+
+    [GeneratedRegex(@"public\s+[\w?<>]+\s+(\w+)\s*\{\s*get;\s*set;\s*\}", RegexOptions.CultureInvariant)]
+    private static partial Regex PublicPropertyRx();
+
+    [GeneratedRegex(@"(?m)(?:^|[{,])\s*(Soar__[A-Za-z0-9_]+)\s*:", RegexOptions.CultureInvariant)]
+    private static partial Regex MainBicepSoarSettingRx();
+
+    [GeneratedRegex(@"Soar__Report__Schedule:\s*'([^']+)'", RegexOptions.CultureInvariant)]
+    private static partial Regex DefaultReportScheduleRx();
+
+    [GeneratedRegex(@"quickWinOn\(quickWins,\s*'([^']+)'\)", RegexOptions.CultureInvariant)]
+    private static partial Regex MainQuickWinOnRx();
+
+    [GeneratedRegex(@"\$Exclude\s*=\s*@\(([^)]+)\)", RegexOptions.CultureInvariant)]
+    private static partial Regex ConvertExcludeRx();
+
+    [GeneratedRegex(@"(?ms)^resource (\w+) 'Microsoft\.SecurityInsights/alertRules@[^']+' = \{(.*?)\n\}", RegexOptions.CultureInvariant)]
+    private static partial Regex AlertRuleBlockRx();
+
+    [GeneratedRegex(@"(?m)^\s+description:\s*'\$\{uncorrelated\}", RegexOptions.CultureInvariant)]
+    private static partial Regex UncorrelatedDescriptionRx();
+
+    [GeneratedRegex(@"(?m)^\s+displayName:\s*'\$\{displayPrefix\}:\s*([^']+)'", RegexOptions.CultureInvariant)]
+    private static partial Regex RuleDisplayNameRx();
+
+    [GeneratedRegex(@"Action\s+in\s+\(([^)]+)\)", RegexOptions.CultureInvariant)]
+    private static partial Regex ActionInRx();
+
+    [GeneratedRegex(@"Result\s*==\s*""([^""]+)""", RegexOptions.CultureInvariant)]
+    private static partial Regex ResultEqualsRx();
+
+    [GeneratedRegex(@"Result\s+in\s+\(([^)]+)\)", RegexOptions.CultureInvariant)]
+    private static partial Regex ResultInRx();
+
+    [GeneratedRegex(@"\$row\s*=\s*\[ordered\]@\{(.*?)\n\}", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    private static partial Regex TestIncidentRowRx();
+
+    [GeneratedRegex(@"(?m)^\s+([A-Za-z][A-Za-z0-9]*)\s*=", RegexOptions.CultureInvariant)]
+    private static partial Regex RowKeyRx();
+
+    [GeneratedRegex(@"var labelRoutes = \[(.*?)\n\]", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    private static partial Regex LabelRoutesRx();
+
+    [GeneratedRegex(@"\{\s*tag:\s*'([^']+)',\s*label:\s*'([^']+)'\s*\}", RegexOptions.CultureInvariant)]
+    private static partial Regex LabelRouteEntryRx();
+
+    [GeneratedRegex(@"var playbookRoutes = \[([^\]]+)\]", RegexOptions.CultureInvariant)]
+    private static partial Regex PlaybookRoutesRx();
+
+    [GeneratedRegex(@"Tag\s*=\s*'([^']*)'", RegexOptions.CultureInvariant)]
+    private static partial Regex ScenarioTagRx();
+
+    [GeneratedRegex(@"label\(\d+,\s*'(soar-[^']+)'\)", RegexOptions.CultureInvariant)]
+    private static partial Regex SoarLabelCallRx();
+
+    [GeneratedRegex(@"playbook\([^,]+,\s*[^,]+,\s*'([^']+)'\)", RegexOptions.CultureInvariant)]
+    private static partial Regex PlaybookCallRx();
+
+    [GeneratedRegex(@"qw\(quickWins,\s*'([^']+)'\)", RegexOptions.CultureInvariant)]
+    private static partial Regex QwCallRx();
+
+    [GeneratedRegex(@"var respondRules = \[(.*?)\n\]", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    private static partial Regex RespondRulesArrayRx();
+
+    [GeneratedRegex(@"(?ms)^  \{(.*?)^  \}", RegexOptions.CultureInvariant)]
+    private static partial Regex IndentedObjectBlockRx();
+
+    [GeneratedRegex(@"(?m)^\s+enabled:\s*([^\n]+)", RegexOptions.CultureInvariant)]
+    private static partial Regex RuleEnabledRx();
+
+    [GeneratedRegex(@"az bicep install --version (v\d+\.\d+\.\d+)", RegexOptions.CultureInvariant)]
+    private static partial Regex BicepInstallVersionRx();
 }

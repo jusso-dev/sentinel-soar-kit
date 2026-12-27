@@ -11,23 +11,38 @@
 //           exempts this account from the shared-key deny.
 // Both: public network access off (private tiers), TLS 1.2, no anonymous blob access, soft delete on.
 
+@minLength(1)
 param location string
+
+@minLength(3)
+@maxLength(24)
 param funcStorageName string
+
+@minLength(3)
+@maxLength(24)
 param logicStorageName string
 
 @description('False only for tier none (test and demo): accounts stay reachable publicly, still without anonymous access.')
 param isPrivate bool
 
 @description('Blob container for the Flex Consumption deployment package.')
+@minLength(3)
+@maxLength(63)
 param deploymentContainerName string = 'app-package'
 
 @description('Blob container for JSON playbooks (Soar:Clients:PlaybookBundleUrl). GitOps writes one file here; the responder reads it.')
+@minLength(3)
+@maxLength(63)
 param contentContainerName string = 'soar-content'
 
 @description('Idempotency table (Soar:Clients:IdempotencyTableName).')
+@minLength(3)
+@maxLength(63)
 param idempotencyTableName string = 'SoarIdempotency'
 
 @description('Azure Files share for the Logic App content (WEBSITE_CONTENTSHARE).')
+@minLength(3)
+@maxLength(63)
 param logicContentShareName string
 
 param tags object = {}

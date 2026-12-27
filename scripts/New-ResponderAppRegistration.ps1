@@ -140,6 +140,9 @@ if ($role.Count -eq 1) {
         throw "App role $roleValue exists but isn't an enabled Application role. Fix it by hand; the script won't change an existing role."
     }
 }
+elseif ($role.Count -gt 1) {
+    throw "Application '$DisplayName' has $($role.Count) app roles with value $roleValue. Remove the duplicates by hand."
+}
 else {
     $roleId = [guid]::NewGuid().ToString()
     $newRole = @{

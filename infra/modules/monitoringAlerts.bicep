@@ -9,13 +9,20 @@
 // private only. 3 and 4 are log search alerts on the client's Sentinel workspace (whose query access stays public),
 // reading the Function app's diagnostic logs that diagnostics.bicep sends there.
 
+@minLength(1)
 param location string
+@minLength(1)
 param namePrefix string
+@minLength(2)
+@maxLength(60)
 param functionAppName string
+@minLength(1)
 param logicAppId string
+@minLength(1)
 param appInsightsId string
 
 @description('Client Sentinel workspace resource ID (holds SecurityIncident and the Function app diagnostic logs).')
+@minLength(1)
 param sentinelWorkspaceResourceId string
 
 @description('Email receivers for the action group. Empty means alerts fire with no receiver (wire up later in the portal or here).')
@@ -25,6 +32,8 @@ param alertEmailAddresses array = []
 param handlesIncidents bool = true
 
 @description('Exceptions in one hour that count as "above a threshold".')
+@minValue(1)
+@maxValue(10000)
 param exceptionThreshold int = 5
 
 param tags object = {}
