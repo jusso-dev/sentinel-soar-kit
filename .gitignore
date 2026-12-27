@@ -15,3 +15,6 @@ __queuestorage__/
 
 # Aspire CLI writes this next to the AppHost on first run.
 aspire.config.json
+
+# Local dev-tenant config (created from clients/_template; never committed to the public repo).
+clients/dev/

@@ -1,6 +1,6 @@
 # Dev tenant testing (no Defender licences)
 
-How the kit is tested end to end in a tenant without Defender or Entra P2 licences, using real Sentinel incidents the kit raises itself. **Dev only, never for clients.** First used in a dev tenant on 18-11-2026 (`clients/dev`).
+How the kit is tested end to end in a tenant without Defender or Entra P2 licences, using real Sentinel incidents the kit raises itself. **Dev only, never for clients.** Copy `clients/_template` to `clients/dev` locally (it is git-ignored so tenant IDs stay out of the repository).
 
 ## What this proves, and what it doesn't
 
@@ -36,7 +36,7 @@ Scenarios: `user`, `device`, `ioc`, `email`, `inbox-rule`, `oauth-consent`, `bre
 
 - Every real user is in `SOAR-Protected-Identities`, and `*@contoso.example` is a protected UPN pattern. Test users are `soar-test-*@contoso.onmicrosoft.com`, unlicensed, with random passwords nobody holds.
 - Mode starts at `DryRun`. Move to `ApprovalOnly`, then `Enforce`, only for the test users.
-- Licence flags in `clients/dev/soar.config.json` are all off, so P2-only steps are skipped with a note.
+- Licence flags in your local `clients/dev/soar.config.json` are all off, so P2-only steps are skipped with a note.
 
 ## Deploy and tear down
 

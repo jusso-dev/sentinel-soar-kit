@@ -71,7 +71,7 @@ The kit's own dependencies are kept up to date by Dependabot: GitHub Actions, an
 
 ## What it needs from GitHub
 
-This repository should be private, and GitHub limits what a private one gets ([environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments), checked 24 December 2026):
+The kit itself can live in a public repository, but your deployment repository holding live client configurations (`clients/<client>/`) should be private. GitHub limits what a private repository gets ([environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments), checked 24 December 2026):
 
 | The kit relies on | For | In a private repository |
 |---|---|---|
@@ -109,7 +109,7 @@ Nothing here runs until you do this. Until then the new workflows skip themselve
 4. Add a federated credential for each new environment to the client's `gh-deploy-<client>` app registration, with the subject `repo:<owner>/<repo>:environment:<environment name>`.
 5. The deploy identity gives itself **Storage Blob Data Contributor** on the playbook container during the deployment. If its Role Based Access Control Administrator role has a condition listing the roles it can assign, add that one.
 
-`clients/dev` has no `release.json`, so GitOps leaves it alone.
+A local `clients/dev` folder is git-ignored and has no `release.json`, so GitOps leaves it alone.
 
 ### Permissions
 
