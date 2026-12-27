@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Options;
@@ -27,7 +28,8 @@ internal sealed class PlaybookTester(string root)
     private readonly PlaybookPlanner _planner = new(new FixedOptions(new SoarOptions { Mode = SoarMode.Enforce }));
 
     public string SamplesFolder => Path.Combine(root, "tests", "fixtures", "incidents");
-    public IEnumerable<string> Samples => !Directory.Exists(SamplesFolder) ? [] : Directory.EnumerateFiles(SamplesFolder, "*.json").Select(p => Path.GetFileNameWithoutExtension(p)).Order(StringComparer.Ordinal);
+    public IEnumerable<string> Samples => !Directory.Exists(SamplesFolder) || PlaybookRepo.IsSymlink(SamplesFolder) ? []
+        : Directory.EnumerateFiles(SamplesFolder, "*.json").Where(p => !PlaybookRepo.IsSymlink(p)).Select(p => Path.GetFileNameWithoutExtension(p)).Order(StringComparer.Ordinal);
 
     public TestOutcome Run(PlaybookDefinition playbook, PlaybookTest test)
     {
@@ -35,7 +37,18 @@ internal sealed class PlaybookTester(string root)
         IncidentContext incident;
         try
         {
-            incident = test.Incident is { } described ? Build(described) : Sample(test.Sample!);
+            if (test.Incident is { } described)
+            {
+                incident = Build(described);
+            }
+            else if (!string.IsNullOrWhiteSpace(test.Sample))
+            {
+                incident = Sample(test.Sample);
+            }
+            else
+            {
+                throw new CliException("Test has neither an inline incident nor a sample name.");
+            }
         }
         catch (CliException ex)
         {
@@ -75,15 +88,31 @@ internal sealed class PlaybookTester(string root)
 
     public IncidentContext Sample(string name)
     {
-        var folder = Path.GetFullPath(SamplesFolder) + Path.DirectorySeparatorChar;
-        var path = Path.GetFullPath(Path.Combine(SamplesFolder, name + ".json"));
-        if (name.Contains('/', StringComparison.Ordinal) || name.Contains('\\', StringComparison.Ordinal)
-            || !path.StartsWith(folder, StringComparison.Ordinal) || !File.Exists(path))
+        if (string.IsNullOrWhiteSpace(name) || name is "." or ".."
+            || name.Contains('/', StringComparison.Ordinal) || name.Contains('\\', StringComparison.Ordinal)
+            || name.Contains('\0', StringComparison.Ordinal) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
         {
             throw new CliException($"There's no sample incident called \"{name}\". Samples: {string.Join(", ", Samples)}.");
         }
 
-        return SentinelIncidentParser.TryParse(File.ReadAllText(path), out var incident, out var error) ? incident! : throw new CliException($"Sample {name}: {error}");
+        if (!Directory.Exists(SamplesFolder) || PlaybookRepo.IsSymlink(SamplesFolder))
+        {
+            throw new CliException($"There's no sample incident called \"{name}\". Samples: {string.Join(", ", Samples)}.");
+        }
+
+        var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(SamplesFolder)) + Path.DirectorySeparatorChar;
+        var path = Path.GetFullPath(Path.Combine(SamplesFolder, name + ".json"));
+        if (!path.StartsWith(folder, StringComparison.Ordinal) || !File.Exists(path))
+        {
+            throw new CliException($"There's no sample incident called \"{name}\". Samples: {string.Join(", ", Samples)}.");
+        }
+
+        if (!PlaybookRepo.TryReadTextSafe(path, out var json, out var readError))
+        {
+            throw new CliException($"Sample {name}: {readError}");
+        }
+
+        return SentinelIncidentParser.TryParse(json, out var incident, out var error) ? incident! : throw new CliException($"Sample {name}: {error}");
     }
 
     private static void Compare(List<string> problems, string how, IReadOnlyList<string> expected, IEnumerable<PlannedStep> planned)
@@ -128,7 +157,8 @@ internal sealed class PlaybookTester(string root)
     /// </summary>
     private static IncidentContext Pretend(IncidentContext incident, IReadOnlyDictionary<string, FactValue> given)
     {
-        var clicked = given.TryGetValue("incident.usersWhoClickedCount", out var c) && c.Items.Count == 1 && int.TryParse(c.Items[0], out var n) ? Math.Clamp(n, 0, 1000) : 0;
+        var clicked = given.TryGetValue("incident.usersWhoClickedCount", out var c) && c.Items.Count == 1
+            && int.TryParse(c.Items[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? Math.Clamp(n, 0, 1000) : 0;
         return incident with
         {
             Enrichment = new IncidentEnrichment

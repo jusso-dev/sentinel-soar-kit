@@ -33,6 +33,16 @@
       "incident": "identity-high",
       "given": { "user.jobTitle": "Analyst" },
       "expect": { "automatic": [] }
+    },
+    {
+      "name": "Stays quiet when job title isn't known",
+      "incident": "identity-high",
+      "expect": { "automatic": [] }
+    },
+    {
+      "name": "Ignores low severity incidents",
+      "incident": { "alertName": "Atypical travel", "severity": "Low", "accounts": ["alice@contoso.com"] },
+      "expect": { "runs": false }
     }
   ]
 }

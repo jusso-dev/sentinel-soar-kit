@@ -1,0 +1,200 @@
+using System.Diagnostics;
+
+namespace Soar.Cli.Tests;
+
+public sealed class ReviewerTests : IDisposable
+{
+    private const string Tenant = "12345678-aaaa-bbbb-cccc-1234567890ab";
+    private readonly string _root = Directory.CreateTempSubdirectory("soar-review-").FullName;
+
+    private static string Playbook(string id, string trigger = """{ "alertNameContains": ["travel"] }""", string steps = """{ "do": "revoke-sessions" }""", string tests = "") =>
+        $$"""{ "$schema": "x", "id": "{{id}}", "name": "{{id}}", "description": "D", "owner": "O", "trigger": {{trigger}}, "steps": [ {{steps}} ]{{tests}} }""";
+
+    private static string Client(string playbooks, string mode = "DryRun", string extra = "") =>
+        $$"""{ "client": "acme", "tenantId": "{{Tenant}}", "mode": "{{mode}}", "playbooks": { {{playbooks}} }{{extra}} }""";
+
+    private PlaybookRepo SetupRepo(Dictionary<string, string> files)
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "playbooks"));
+        foreach (var (path, content) in files)
+        {
+            var full = Path.Combine(_root, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, content);
+        }
+
+        return PlaybookRepo.Load(_root);
+    }
+
+    [Theory]
+    [InlineData("playbooks/a.json", true)]
+    [InlineData("clients/acme/playbooks/a.json", true)]
+    [InlineData("playbooks/catalog.json", false)]
+    [InlineData("playbooks/.json", false)]
+    [InlineData("playbooks/../a.json", false)]
+    [InlineData("clients/../playbooks/a.json", false)]
+    [InlineData("clients/./playbooks/a.json", false)]
+    [InlineData("clients//playbooks/a.json", false)]
+    [InlineData("playbooks\\a.json", false)]
+    [InlineData("", false)]
+    public void IsPlaybook_rejects_traversal_and_malformed_paths(string path, bool expected) =>
+        Assert.Equal(expected, Reviewer.IsPlaybook(path));
+
+    [Theory]
+    [InlineData("clients/acme/release.json", true)]
+    [InlineData("clients/_template/release.json", false)]
+    [InlineData("clients/../release.json", false)]
+    [InlineData("clients/./release.json", false)]
+    [InlineData("clients//release.json", false)]
+    [InlineData("clients\\acme\\release.json", false)]
+    [InlineData("release.json", false)]
+    public void IsRelease_rejects_template_and_traversal_paths(string path, bool expected) =>
+        Assert.Equal(expected, Reviewer.IsRelease(path));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("-a")]
+    [InlineData("--output=/tmp/x")]
+    [InlineData("--all")]
+    [InlineData("main..HEAD")]
+    [InlineData("main:file")]
+    [InlineData("main HEAD")]
+    [InlineData("main\nHEAD")]
+    public void ValidateGitRef_rejects_flag_injection_and_invalid_refs(string badRef)
+    {
+        Assert.Throws<CliException>(() => Reviewer.ValidateGitRef(badRef, "base ref"));
+        Assert.Throws<CliException>(() => Reviewer.MergeBase(_root, badRef));
+        Assert.Throws<CliException>(() => Reviewer.ChangedFiles(_root, badRef));
+        Assert.Throws<CliException>(() => Reviewer.FileAt(_root, badRef, "playbooks/a.json"));
+    }
+
+    [Fact]
+    public void FileAt_rejects_invalid_paths()
+    {
+        Assert.Throws<CliException>(() => Reviewer.FileAt(_root, "HEAD", ""));
+        Assert.Throws<CliException>(() => Reviewer.FileAt(_root, "HEAD", "--flag"));
+        Assert.Throws<CliException>(() => Reviewer.FileAt(_root, "HEAD", "a\nb"));
+    }
+
+    [Fact]
+    public void Review_handles_no_relevant_changes_and_every_incident_warning_and_failing_tests()
+    {
+        var repo = SetupRepo(new() { ["playbooks/a-a.json"] = Playbook("a-a") });
+        var empty = Reviewer.Review(repo, ["docs/readme.md"], _ => null, new PlaybookTester(_root));
+        Assert.Contains("No playbooks or client settings.", empty, StringComparison.Ordinal);
+
+        var everyRepo = SetupRepo(new()
+        {
+            ["playbooks/all.json"] = Playbook("all", """{ "everyIncident": true }""",
+                tests: """, "tests": [ { "name": "bad", "incident": { "alertName": "x", "accounts": ["a@contoso.com"] }, "expect": { "automatic": [] } } ]"""),
+        });
+        var text = Reviewer.Review(everyRepo, ["playbooks/all.json", "playbooks/all.json"], _ => null, new PlaybookTester(_root));
+        Assert.Contains("runs on every incident", text, StringComparison.Ordinal);
+        Assert.Contains("0 of 1 pass", text, StringComparison.Ordinal);
+        Assert.Contains("❌ bad:", text, StringComparison.Ordinal);
+        // Duplicate changed path should not emit duplicate sections.
+        Assert.Equal(1, text.Split("### New playbook: all", StringSplitOptions.None).Length - 1);
+    }
+
+    [Fact]
+    public void Review_handles_removed_broken_non_object_and_unchanged_release_files()
+    {
+        var repo = SetupRepo(new()
+        {
+            ["clients/broken/release.json"] = "{ not json",
+            ["clients/array/release.json"] = "[]",
+            ["clients/weird/release.json"] = """{ "updates": { "merge": 123, "allow": true }, "environments": { "prod": "bad-env", "pilot": { "version": 42 } } }""",
+            ["clients/same/release.json"] = """{ "updates": { "automatic": true }, "environments": { "prod": { "version": "v1.0.0" } } }""",
+            ["clients/newrel/release.json"] = """{ "updates": { "automatic": true }, "environments": { "prod": { "version": "v1.0.0" } } }""",
+        });
+
+        var changed = new[]
+        {
+            "clients/gone/release.json",
+            "clients/broken/release.json",
+            "clients/array/release.json",
+            "clients/weird/release.json",
+            "clients/same/release.json",
+            "clients/newrel/release.json",
+        };
+        var before = new Dictionary<string, string?>
+        {
+            ["clients/broken/release.json"] = "{ invalid before",
+            ["clients/weird/release.json"] = """{ "updates": { "merge": "review" }, "environments": { "prod": { "version": "v1.0.0" } } }""",
+            ["clients/same/release.json"] = """{ "updates": { "automatic": true }, "environments": { "prod": { "version": "v1.0.0" } } }""",
+        };
+
+        var text = Reviewer.Review(repo, changed, p => before.GetValueOrDefault(p), new PlaybookTester(_root));
+        Assert.Contains("### Removed release file: gone", text, StringComparison.Ordinal);
+        Assert.Contains("The release file isn't valid JSON.", text, StringComparison.Ordinal);
+        Assert.Contains("empty or isn't a JSON object", text, StringComparison.Ordinal);
+        Assert.Contains("### Release: weird", text, StringComparison.Ordinal);
+        Assert.Contains("No release or update policy changes.", text, StringComparison.Ordinal);
+        Assert.Contains("### New release: newrel", text, StringComparison.Ordinal);
+        Assert.Contains("Environment `prod`: (unset) → **v1.0.0**", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Review_handles_new_client_capped_playbook_mode_and_non_object_previous_client()
+    {
+        var repo = SetupRepo(new()
+        {
+            ["playbooks/a-a.json"] = Playbook("a-a", tests: """, "tests": [ { "name": "t", "incident": { "alertName": "Odd travel", "accounts": ["a@contoso.com"] }, "expect": { "automatic": ["revoke-sessions"] } } ]"""),
+            ["clients/acme/soar.config.json"] = Client("\"a-a\": \"Enforce\", \"missing\": \"DryRun\"", mode: "DryRun"),
+        });
+
+        var newClientText = Reviewer.Review(repo, ["clients/acme/soar.config.json"], _ => null, new PlaybookTester(_root));
+        Assert.Contains("### New client: acme", newClientText, StringComparison.Ordinal);
+        Assert.Contains("runs as DryRun, because the client is in DryRun", newClientText, StringComparison.Ordinal);
+        Assert.Contains("❌ error:", newClientText, StringComparison.Ordinal);
+
+        // Non-object previous JSON shouldn't crash ChangedSettings.
+        var weirdBeforeText = Reviewer.Review(repo, ["clients/acme/soar.config.json"], _ => "[]", new PlaybookTester(_root));
+        Assert.Contains("### Client: acme", weirdBeforeText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Git_helpers_read_merge_base_changed_files_and_file_at_commit()
+    {
+        RunGit("init", "-b", "main");
+        RunGit("config", "user.name", "Test");
+        RunGit("config", "user.email", "test@example.com");
+
+        Directory.CreateDirectory(Path.Combine(_root, "playbooks"));
+        File.WriteAllText(Path.Combine(_root, "playbooks", "a-a.json"), Playbook("a-a"));
+        RunGit("add", ".");
+        RunGit("commit", "-m", "base");
+        var baseSha = RunGit("rev-parse", "HEAD").Trim();
+
+        File.WriteAllText(Path.Combine(_root, "playbooks", "a-a.json"), Playbook("a-a", steps: """{ "do": "revoke-sessions", "because": "updated" }"""));
+        File.WriteAllText(Path.Combine(_root, "playbooks", "b-b.json"), Playbook("b-b"));
+        RunGit("add", ".");
+        RunGit("commit", "-m", "change");
+
+        Assert.Equal(baseSha, Reviewer.MergeBase(_root, baseSha));
+        var changed = Reviewer.ChangedFiles(_root, baseSha);
+        Assert.Equal(["playbooks/a-a.json", "playbooks/b-b.json"], changed);
+        Assert.Contains("\"a-a\"", Reviewer.FileAt(_root, baseSha, "playbooks/a-a.json"), StringComparison.Ordinal);
+        Assert.Null(Reviewer.FileAt(_root, baseSha, "playbooks/b-b.json"));
+        Assert.Throws<CliException>(() => Reviewer.MergeBase(_root, "nonexistent-ref-xyz"));
+    }
+
+    private string RunGit(params string[] args)
+    {
+        var psi = new ProcessStartInfo("git") { WorkingDirectory = _root, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in args)
+        {
+            psi.ArgumentList.Add(a);
+        }
+
+        using var p = Process.Start(psi)!;
+        var err = p.StandardError.ReadToEndAsync();
+        var stdout = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        Assert.True(p.ExitCode == 0, $"git {string.Join(' ', args)} failed: {err.GetAwaiter().GetResult()}");
+        return stdout;
+    }
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+}

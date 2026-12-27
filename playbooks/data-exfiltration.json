@@ -32,6 +32,16 @@
       "name": "Doesn't touch the account without a person",
       "incident": { "alertName": "Mass download by a single user", "products": ["Microsoft Defender for Cloud Apps"], "accounts": ["alice@contoso.com"] },
       "expect": { "automatic": ["tag-incident", "add-incident-task", "notify-teams"], "approval": ["revoke-sessions"] }
+    },
+    {
+      "name": "Needs an account on the incident",
+      "incident": { "alertName": "Mass download by a single user", "products": ["Microsoft Defender for Cloud Apps"] },
+      "expect": { "runs": false }
+    },
+    {
+      "name": "Ignores unrelated alerts",
+      "incident": "identity-high",
+      "expect": { "runs": false }
     }
   ]
 }

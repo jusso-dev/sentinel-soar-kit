@@ -42,6 +42,22 @@
       "name": "Never when the checks fail",
       "incident": { "alertName": "New app added", "severity": "Informational" },
       "expect": { "automatic": [] }
+    },
+    {
+      "name": "Never with a threat intelligence match",
+      "incident": { "alertName": "New app added", "severity": "Informational" },
+      "given": { "incident.threatIntelMatch": true, "incident.relatedCount": 0 },
+      "expect": { "automatic": [] }
+    },
+    {
+      "name": "Respects the keep tag",
+      "incident": { "alertName": "New app added", "severity": "Informational", "tags": ["keep"] },
+      "expect": { "runs": false }
+    },
+    {
+      "name": "Ignores higher severities",
+      "incident": { "alertName": "New app added", "severity": "Low" },
+      "expect": { "runs": false }
     }
   ]
 }

@@ -94,6 +94,160 @@ test('the GitHub link carries the file, and is not offered when it is too long',
   assert.equal(logic.newFileUrl('acme/soar', { ...library[0][1], description: 'x'.repeat(9000) }), null);
 });
 
+const basePlaybook = (overrides = {}) => ({
+  ...logic.blank(),
+  name: 'Test playbook',
+  id: 'test-playbook',
+  description: 'A test playbook.',
+  owner: 'SOC team',
+  trigger: { everyIncident: true },
+  steps: [{ do: 'revoke-sessions' }],
+  ...overrides,
+});
+
+const problemText = overrides => logic.problems(basePlaybook(overrides)).map(x => x.message).join(' | ');
+
+test('validates metadata length limits and reserved IDs matching C# PlaybookReader', () => {
+  assert.match(problemText({ name: 'a'.repeat(101) }), /most is 100/);
+  assert.match(problemText({ id: 'a'.repeat(51) }), /most is 50/);
+  assert.match(problemText({ description: 'a'.repeat(1001) }), /most is 1000/);
+  assert.match(problemText({ owner: 'a'.repeat(201) }), /most is 200/);
+  for (const reserved of ['respond-user', 'respond-custom', 'notify', 'rollback', 'catalog']) {
+    assert.match(problemText({ id: reserved }), /kit uses itself/, reserved);
+  }
+  assert.match(problemText({ name: '', id: 'BadId' }), /lower-case words/);
+});
+
+test('validates trigger severities, tactics, entities, alertNameContains length, and unknown keys', () => {
+  assert.match(problemText({ trigger: { alertNameContains: ['ab'] } }), /at least 3 characters/);
+  assert.match(problemText({ trigger: { severity: ['Critical'] } }), /severity is/);
+  assert.match(problemText({ trigger: { tactics: ['NotATactic'] } }), /MITRE tactic/);
+  assert.match(problemText({ trigger: { mustHave: ['user'] } }), /mustHave "user"/);
+  assert.match(problemText({ trigger: { unknownField: ['x'] } }), /isn't a trigger setting/);
+  assert.equal(problemText({ trigger: { everyIncident: true, notTagged: ['ignore'] } }), '');
+  assert.equal(problemText({ trigger: { severity: ['high'], tactics: ['credentialaccess'], mustHave: ['account'] } }), '');
+});
+
+test('validates KQL lookup rules and limits with C# LookupQuery.Check parity', () => {
+  const withQuery = query => problemText({ lookups: [{ name: 'q', source: 'sentinel', query }] });
+  assert.match(withQuery(''), /needs a query/);
+  assert.match(withQuery('// comment only'), /nothing to run/);
+  assert.match(withQuery('a'.repeat(8001)), /most is 8000/);
+  assert.match(withQuery('SigninLogs | take 5;'), /Remove the semicolon/);
+  assert.match(withQuery('let x = 1; .show tables'), /management command/);
+  assert.match(withQuery('set notruncation; SigninLogs'), /set, alias, declare, or restrict/);
+  assert.match(withQuery('alias database X = cluster("y").database("z"); SigninLogs'), /set, alias, declare, or restrict/);
+  assert.match(withQuery('declare query_parameters(x:string); SigninLogs'), /set, alias, declare, or restrict/);
+  assert.match(withQuery('restrict access to (SigninLogs); SigninLogs'), /set, alias, declare, or restrict/);
+  assert.match(withQuery('externaldata(x:string)["https://evil.example"]'), /externaldata/);
+  assert.match(withQuery('cluster("other").database("db").SigninLogs'), /cluster/);
+  assert.match(withQuery('workspace("other").SigninLogs'), /workspace/);
+  assert.match(withQuery('macro-expand isfuzzy=true X as T (T)'), /macro-expand/);
+  assert.match(withQuery('SigninLogs | evaluate'), /without one of the allowed plugins/);
+  assert.match(withQuery('SigninLogs | evaluate http_request("https://x")'), /http_request/);
+  assert.match(withQuery('SigninLogs | evaluate bag_unpack(d) | evaluate r("x")'), /r plugin/);
+  // Allowed plugins, strings containing forbidden words, multi-line & verbatim strings must pass:
+  assert.equal(withQuery('SigninLogs | where Msg != "cluster(\'x\'); .drop" | evaluate bag_unpack(Details)'), '');
+  assert.equal(withQuery('SigninLogs | where Msg != @"a""b; .drop" | where Raw != ```.show; cluster("x")``` | where T != ~~~workspace("y")~~~'), '');
+  assert.equal(withQuery('let cutoff = ago(1h); SigninLogs | where TimeGenerated > cutoff'), '');
+  assert.equal(withQuery(['SigninLogs', '| where tolower(UserPrincipalName) in (accounts)', '| count']), '');
+  // Lookup count, duplicate name, invalid name, invalid source:
+  assert.match(problemText({ lookups: Array.from({ length: 6 }, (_, i) => ({ name: `q${i}`, source: 'sentinel', query: 'SigninLogs' })) }), /At most 5 lookups/);
+  assert.match(problemText({ lookups: [{ name: 'q', source: 'sentinel', query: 'SigninLogs' }, { name: 'q', source: 'defender', query: 'DeviceEvents' }] }), /Two lookups are called "q"/);
+  assert.match(problemText({ lookups: [{ name: 'BadName', source: 'sentinel', query: 'SigninLogs' }] }), /starting with a small letter/);
+  assert.match(problemText({ lookups: [{ name: 'q', source: 'kusto', query: 'SigninLogs' }] }), /defender or sentinel/);
+});
+
+test('validates step limits, targets, approvals, parameters, tags, emails, owners and placeholders', () => {
+  assert.match(problemText({ steps: Array.from({ length: 21 }, () => ({ do: 'revoke-sessions' })) }), /At most 20 steps/);
+  assert.match(problemText({ steps: [{ do: 'revoke-sessions', to: 'devices' }] }), /isn't a valid target/);
+  assert.match(problemText({ steps: [{ do: 'notify-teams', approval: 'required', with: { message: 'hi' } }] }), /never waits for approval/);
+  assert.match(problemText({ steps: [{ do: 'notify-teams', when: { fact: 'user.isAdmin', is: true }, ifUnknown: 'ask', with: { message: 'hi' } }] }), /"ifUnknown" can't be "ask"/);
+  assert.match(problemText({ steps: [{ do: 'revoke-sessions', to: 'usersWhoClicked', when: { fact: 'user.riskLevel', is: 'high' } }] }), /not for usersWhoClicked/);
+  assert.match(problemText({ steps: [{ do: 'set-incident-severity', with: { severity: 'Critical' } }] }), /"severity" must be/);
+  assert.match(problemText({ steps: [{ do: 'notify-teams', with: { message: 'hi', emailTo: ['not-an-email'] } }] }), /isn't an email address/);
+  assert.equal(problemText({ steps: [{ do: 'notify-teams', with: { message: 'hi', emailTo: ['soc@example.org'] } }] }), '');
+  assert.match(problemText({ steps: [{ do: 'assign-incident', with: { owner: 'not-a-user' } }] }), /sign-in name/);
+  assert.match(problemText({ steps: [{ do: 'assign-incident', with: { owner: '{{user.name}}' } }] }), /placeholders like/);
+  assert.equal(problemText({ steps: [{ do: 'assign-incident', with: { owner: 'soc@example.org' } }] }), '');
+  assert.equal(problemText({ steps: [{ do: 'assign-incident', with: { owner: '11111111-2222-3333-4444-555555555555' } }] }), '');
+  assert.match(problemText({ steps: [{ do: 'tag-incident', with: { tags: ['bad,tag'] } }] }), /no commas/);
+  assert.match(problemText({ steps: [{ do: 'tag-incident', with: { tags: ['a'.repeat(101)] } }] }), /1 to 100 characters/);
+  assert.match(problemText({ steps: [{ do: 'tag-incident', with: { tags: ['bad\ntag'] } }] }), /control characters/);
+  assert.match(problemText({ steps: [{ do: 'revoke-sessions', because: 'x'.repeat(501) }] }), /most is 500/);
+  assert.match(problemText({ steps: [{ do: 'notify-teams', with: { message: 'x'.repeat(1001) } }] }), /most is 1000/);
+  assert.equal(problemText({ steps: [{ do: 'add-incident-task', with: { title: 't', description: 'x'.repeat(2500) } }] }), '');
+  assert.match(problemText({ steps: [{ do: 'add-incident-task', with: { title: 't', description: 'x'.repeat(3001) } }] }), /most is 3000/);
+});
+
+test('validates condition operators, types, structure, and nesting depth', () => {
+  const withWhen = (when, lookups = []) => problemText({ lookups, steps: [{ do: 'revoke-sessions', when }] });
+  assert.match(withWhen({ fact: 'user.roles', is: 'Admin' }), /doesn't work with user\.roles/);
+  assert.match(withWhen({ fact: 'user.enabled', contains: 'true' }), /doesn't work with user\.enabled/);
+  assert.match(withWhen({ fact: 'user.jobTitle', atLeast: 'a' }), /doesn't work with user\.jobTitle/);
+  assert.match(withWhen({ fact: 'signIns.count', atLeast: [1, 2] }), /takes one value/);
+  assert.match(withWhen({ fact: 'signIns.count', atLeast: 1, atMost: 5 }), /Use only one of/);
+  assert.match(withWhen({ fact: 'user.enabled', is: 'true' }), /without quotes|no quotes/);
+  assert.match(withWhen({ fact: 'signIns.count', atLeast: Number.NaN }), /is a number/);
+  assert.match(withWhen({ fact: 'indicator.type', is: 'hash' }), /ip, domain, url or file/);
+  assert.equal(withWhen({ fact: 'indicator.type', is: 'file' }), '');
+  assert.match(withWhen({ fact: 'lookup.q.Col', atLeast: 'abc' }, [{ name: 'q', source: 'sentinel', query: 'SigninLogs' }]), /is a number/);
+  assert.equal(withWhen({ fact: 'lookup.q.Col', doesNotContain: 'test' }, [{ name: 'q', source: 'sentinel', query: 'SigninLogs' }]), '');
+  assert.match(withWhen({ anyOf: [] }), /list of conditions is empty/);
+  assert.match(withWhen({}), /needs "fact"/);
+  assert.match(withWhen({ is: 'high' }), /needs "fact"/);
+  assert.match(withWhen([{}]), /needs "fact"/);
+  assert.match(withWhen({ fact: 'user.isAdmin', not: { fact: 'user.enabled', is: true }, is: true }), /Use only one of/);
+  assert.match(withWhen({ not: { fact: 'user.isAdmin', is: true }, is: true }), /goes next to a "fact"/);
+  // Nesting depth > 4:
+  const tooDeep = { not: { not: { not: { not: { fact: 'user.isAdmin', is: true } } } } };
+  assert.match(withWhen(tooDeep), /nested too deeply/);
+  const maxDepthOk = { not: { not: { not: { fact: 'user.isAdmin', is: true } } } };
+  assert.equal(withWhen(maxDepthOk), '');
+});
+
+test('handles malformed and adversarial inputs without crashing', () => {
+  assert.equal(logic.readWhen(null), null);
+  assert.equal(logic.readWhen('bad'), null);
+  assert.equal(logic.readWhen(42), null);
+  assert.equal(logic.readWhen([null]), null);
+  assert.equal(logic.operatorOf(null), undefined);
+  assert.equal(logic.factInfo(null), null);
+  assert.equal(logic.factInfo('lookup.' + 'a'.repeat(35) + '.rows'), null);
+  assert.equal(logic.slug(null), '');
+  assert.equal(logic.slug(123), '');
+  assert.deepEqual(logic.explainTrigger(null), []);
+  assert.equal(logic.explainStep(null), 'Unknown action ""');
+  assert.match(logic.explainStep({ do: 'revoke-sessions', when: null }), /if \?/);
+  assert.ok(logic.problems(null).length > 0);
+  assert.ok(logic.problems([]).length > 0);
+  assert.ok(logic.problems({ ...basePlaybook(), trigger: 'bad', lookups: 'bad', limits: [], steps: [null, { do: 'revoke-sessions', when: null, with: 'bad' }] }).length > 0);
+  assert.equal(logic.parseValue('user.enabled', 'is', ''), '');
+  assert.equal(logic.parseValue('signIns.count', 'atLeast', '0x10'), '0x10');
+});
+
+test('lookup column operators include doesNotContain and writeTest handles edge cases', () => {
+  assert.ok(logic.operatorsFor('lookup.q.Col').includes('doesNotContain'));
+  assert.equal(logic.writeTest(basePlaybook({ trigger: { mustHave: ['app'] } })), null);
+  assert.equal(logic.writeTest(basePlaybook({ steps: [{ do: 'revoke-sessions', when: { not: { fact: 'user.isAdmin', is: true } } }] })), null);
+  const ipBlock = logic.writeTest(basePlaybook({ trigger: { mustHave: ['ip'] }, steps: [{ do: 'block-indicator' }] }));
+  assert.ok(ipBlock.expect.approval.includes('block-indicator'));
+  const clickers = logic.writeTest(basePlaybook({ steps: [{ do: 'revoke-sessions', to: 'usersWhoClicked' }] }));
+  assert.equal(clickers.given['incident.usersWhoClickedCount'], 1);
+  assert.ok(clickers.expect.automatic.includes('revoke-sessions'));
+});
+
+test('studio page has strict CSP and never uses unsafe HTML sinks', () => {
+  const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const logicJs = fs.readFileSync(path.join(__dirname, 'logic.js'), 'utf8');
+  assert.match(html, /Content-Security-Policy[^>]*default-src 'none'/);
+  assert.match(html, /referrer[^>]*no-referrer/);
+  for (const [name, src] of [['app.js', appJs], ['logic.js', logicJs]]) {
+    assert.doesNotMatch(src, /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval)\b/, name);
+  }
+});
+
 // The page's own idea of what will happen, checked against the real engine.
 test('the tests it writes pass in the real engine', { skip: !fs.existsSync(path.join(root, 'tools/soar/bin/Release/net10.0/soar.dll')) && 'build tools/soar in Release first' }, () => {
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'studio-'));

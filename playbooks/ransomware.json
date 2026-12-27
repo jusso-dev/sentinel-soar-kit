@@ -60,6 +60,19 @@
         "automatic": ["set-incident-severity", "collect-package", "add-incident-task", "notify-teams"],
         "approval": ["isolate-device", "restrict-app-execution", "block-indicator"]
       }
+    },
+    {
+      "name": "Device without file hash still isolates and collects evidence",
+      "incident": { "alertName": "Shadow copies deleted", "severity": "High", "devices": ["ws-0042"] },
+      "expect": {
+        "automatic": ["set-incident-severity", "collect-package", "add-incident-task", "notify-teams"],
+        "approval": ["isolate-device", "restrict-app-execution"]
+      }
+    },
+    {
+      "name": "Ignores low severity alerts",
+      "incident": { "alertName": "Possible ransomware", "severity": "Low", "devices": ["ws-0042"] },
+      "expect": { "runs": false }
     }
   ]
 }

@@ -65,6 +65,12 @@
       "expect": { "automatic": ["revoke-sessions", "add-incident-task"], "approval": ["force-password-change", "confirm-compromised"] }
     },
     {
+      "name": "Exact threshold asks to confirm compromised",
+      "incident": { "alertName": "Possible MFA fatigue attack", "accounts": ["alice@contoso.com"] },
+      "given": { "lookup.refused.Prompts": 10 },
+      "expect": { "automatic": ["revoke-sessions", "add-incident-task"], "approval": ["force-password-change", "confirm-compromised"] }
+    },
+    {
       "name": "Ignores other sign-in alerts",
       "incident": "identity-high",
       "expect": { "runs": false }

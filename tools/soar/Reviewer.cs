@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -21,18 +22,20 @@ internal static class Reviewer
         var sb = new StringBuilder().AppendLine(Marker).AppendLine("## What this pull request changes").AppendLine();
         var warnings = new List<string>();
         var body = new StringBuilder();
+        var distinctChanged = changed.Distinct(StringComparer.Ordinal).ToList();
+        var changedSet = distinctChanged.ToHashSet(StringComparer.Ordinal);
 
-        foreach (var path in changed.Where(IsPlaybook).Order(StringComparer.Ordinal))
+        foreach (var path in distinctChanged.Where(IsPlaybook).Order(StringComparer.Ordinal))
         {
             Playbook(repo, path, readBase, tester, body, warnings);
         }
 
-        foreach (var client in repo.Clients.Where(c => changed.Contains(c.Path)))
+        foreach (var client in repo.Clients.Where(c => changedSet.Contains(c.Path)))
         {
             Client(repo, client, readBase(client.Path), body, warnings);
         }
 
-        foreach (var path in changed.Where(IsRelease).Order(StringComparer.Ordinal))
+        foreach (var path in distinctChanged.Where(IsRelease).Order(StringComparer.Ordinal))
         {
             Release(repo, path, readBase(path), body, warnings);
         }
@@ -56,19 +59,37 @@ internal static class Reviewer
         return sb.Append(body).ToString();
     }
 
+    private static bool IsSafeSegment(string segment) =>
+        segment.Length > 0 && segment is not "." and not ".."
+        && !segment.Contains('\\', StringComparison.Ordinal) && !segment.Contains('\0', StringComparison.Ordinal);
+
     public static bool IsPlaybook(string path)
     {
+        if (string.IsNullOrEmpty(path) || path.Contains('\\', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
         var parts = path.Split('/');
-        return path.EndsWith(".json", StringComparison.Ordinal) && parts[^1] != PlaybookRepo.CatalogFile
-            && (parts is ["playbooks", _] || parts is ["clients", _, "playbooks", _]);
+        var file = parts[^1];
+        if (!file.EndsWith(".json", StringComparison.Ordinal) || file.Length <= ".json".Length
+            || file == PlaybookRepo.CatalogFile || !IsSafeSegment(file))
+        {
+            return false;
+        }
+
+        return parts is ["playbooks", _] || (parts is ["clients", var client, "playbooks", _] && IsSafeSegment(client));
     }
 
     public static bool IsRelease(string path) =>
-        path.Split('/') is ["clients", var client, "release.json"] && client != "_template";
+        !string.IsNullOrEmpty(path) && !path.Contains('\\', StringComparison.Ordinal)
+        && path.Split('/') is ["clients", var client, "release.json"]
+        && IsSafeSegment(client) && client != "_template";
 
     private static void Playbook(PlaybookRepo repo, string path, Func<string, string?> readBase, PlaybookTester tester, StringBuilder body, List<string> warnings)
     {
-        var before = readBase(path) is { } old ? PlaybookReader.Read(old).Playbook : null;
+        var beforeJson = readBase(path);
+        var before = beforeJson is { } old ? PlaybookReader.Read(old).Playbook : null;
         var file = repo.All.FirstOrDefault(p => p.Path == path);
         if (file is null)
         {
@@ -77,7 +98,7 @@ internal static class Reviewer
         }
 
         var name = file.Playbook?.Name ?? file.Id;
-        body.AppendLine(CultureInfo.InvariantCulture, $"### {(readBase(path) is null ? "New" : "Changed")} playbook: {name}").AppendLine();
+        body.AppendLine(CultureInfo.InvariantCulture, $"### {(beforeJson is null ? "New" : "Changed")} playbook: {name}").AppendLine();
         if (file.Playbook is not { } playbook)
         {
             body.AppendLine("It has mistakes, so it can't be used yet:").AppendLine();
@@ -102,8 +123,9 @@ internal static class Reviewer
             body.AppendLine(CultureInfo.InvariantCulture, $"- ❌ {r.Test}: {string.Join(" ", r.Problems)}");
         }
 
-        var matches = tester.Samples.Where(s => playbook.Trigger.Matches(tester.Sample(s))).ToList();
-        body.AppendLine(CultureInfo.InvariantCulture, $"Of the {tester.Samples.Count()} sample incidents, it would run for: {(matches.Count == 0 ? "none" : string.Join(", ", matches))}.").AppendLine();
+        var samples = tester.Samples.ToList();
+        var matches = samples.Where(s => playbook.Trigger.Matches(tester.Sample(s))).ToList();
+        body.AppendLine(CultureInfo.InvariantCulture, $"Of the {samples.Count} sample incidents, it would run for: {(matches.Count == 0 ? "none" : string.Join(", ", matches))}.").AppendLine();
 
         var live = clients.Where(c => ModePolicy.Cap(c.Mode, c.Playbooks[file.Id]) == SoarMode.Enforce).Select(c => c.Name).ToList();
         if (live.Count > 0)
@@ -191,7 +213,9 @@ internal static class Reviewer
             }
         }
 
-        foreach (var key in ChangedSettings(oldJson, File.ReadAllText(Path.Combine(repo.Root, client.Path))))
+        var currentJson = client.Json.Length > 0 ? client.Json
+            : PlaybookRepo.TryReadTextSafe(Path.Combine(repo.Root, client.Path), out var read, out _) ? read : "";
+        foreach (var key in ChangedSettings(oldJson, currentJson))
         {
             lines.Add($"Setting `{key}` changed");
             if (key is "protectedIdentities" or "protectedDevices" or "allowlist" or "approvals" or "fanOut" or "callers" or "pilot" or "actions" or "noiseReduction")
@@ -210,20 +234,38 @@ internal static class Reviewer
     private static void Release(PlaybookRepo repo, string path, string? oldJson, StringBuilder body, List<string> warnings)
     {
         var client = path.Split('/')[1];
-        var full = Path.Combine(repo.Root, path);
-        if (!File.Exists(full))
+        var clientsRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(repo.Root, "clients"))) + Path.DirectorySeparatorChar;
+        var full = Path.GetFullPath(Path.Combine(repo.Root, path));
+        if (!full.StartsWith(clientsRoot, StringComparison.Ordinal) || !File.Exists(full))
         {
             body.AppendLine(CultureInfo.InvariantCulture, $"### Removed release file: {client}").AppendLine();
             return;
         }
 
         body.AppendLine(CultureInfo.InvariantCulture, $"### {(oldJson is null ? "New release" : "Release")}: {client}").AppendLine();
+        if (!PlaybookRepo.TryReadTextSafe(full, out var afterJson, out var readError))
+        {
+            body.AppendLine(CultureInfo.InvariantCulture, $"The release file couldn't be read: {readError}").AppendLine();
+            return;
+        }
+
         JsonObject? before = null;
-        JsonObject? after = null;
+        if (oldJson is not null)
+        {
+            try
+            {
+                before = JsonNode.Parse(oldJson) as JsonObject;
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                before = null;
+            }
+        }
+
+        JsonNode? parsedAfter;
         try
         {
-            before = oldJson is null ? null : JsonNode.Parse(oldJson)?.AsObject();
-            after = JsonNode.Parse(File.ReadAllText(full))?.AsObject();
+            parsedAfter = JsonNode.Parse(afterJson);
         }
         catch (System.Text.Json.JsonException)
         {
@@ -231,9 +273,9 @@ internal static class Reviewer
             return;
         }
 
-        if (after is null)
+        if (parsedAfter is not JsonObject after)
         {
-            body.AppendLine("The release file is empty.").AppendLine();
+            body.AppendLine("The release file is empty or isn't a JSON object.").AppendLine();
             return;
         }
 
@@ -242,8 +284,8 @@ internal static class Reviewer
         var afterEnvs = after["environments"] as JsonObject;
         foreach (var env in (beforeEnvs?.Select(p => p.Key) ?? []).Concat(afterEnvs?.Select(p => p.Key) ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
-            var was = (string?)beforeEnvs?[env]?["version"] ?? "";
-            var now = (string?)afterEnvs?[env]?["version"] ?? "";
+            var was = TryString((beforeEnvs?[env] as JsonObject)?["version"]) ?? "";
+            var now = TryString((afterEnvs?[env] as JsonObject)?["version"]) ?? "";
             if (!string.Equals(was, now, StringComparison.Ordinal))
             {
                 lines.Add($"Environment `{env}`: {(string.IsNullOrEmpty(was) ? "(unset)" : was)} → **{(string.IsNullOrEmpty(now) ? "(unset)" : now)}**");
@@ -266,11 +308,12 @@ internal static class Reviewer
             var was = beforeUpdates?[key]?.ToJsonString() ?? "(unset)";
             var now = afterUpdates?[key]?.ToJsonString() ?? "(unset)";
             lines.Add($"Update setting `{key}`: {was} → **{now}**");
-            if (key == "merge" && string.Equals((string?)afterUpdates?[key], "automatic", StringComparison.OrdinalIgnoreCase))
+            var nowText = TryString(afterUpdates?[key]);
+            if (key == "merge" && string.Equals(nowText, "automatic", StringComparison.OrdinalIgnoreCase))
             {
                 warnings.Add($"**{client}** sets automatic update PRs to merge without review (`updates.merge: automatic`).");
             }
-            else if (key == "allow" && string.Equals((string?)afterUpdates?[key], "major", StringComparison.OrdinalIgnoreCase))
+            else if (key == "allow" && string.Equals(nowText, "major", StringComparison.OrdinalIgnoreCase))
             {
                 warnings.Add($"**{client}** allows automatic major version updates (`updates.allow: major`).");
             }
@@ -278,6 +321,8 @@ internal static class Reviewer
 
         body.AppendLine(lines.Count == 0 ? "No release or update policy changes." : string.Join("\n", lines.Select(l => $"- {l}"))).AppendLine();
     }
+
+    private static string? TryString(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     private static bool TryMajor(string version, out int major)
     {
@@ -293,14 +338,18 @@ internal static class Reviewer
 
     private static List<string> ChangedSettings(string? before, string after)
     {
-        if (before is null)
+        if (before is null || string.IsNullOrWhiteSpace(after))
         {
             return [];
         }
 
         try
         {
-            var (a, b) = (JsonNode.Parse(before)!.AsObject(), JsonNode.Parse(after)!.AsObject());
+            if (JsonNode.Parse(before) is not JsonObject a || JsonNode.Parse(after) is not JsonObject b)
+            {
+                return [];
+            }
+
             return a.Select(p => p.Key).Concat(b.Select(p => p.Key)).Distinct(StringComparer.Ordinal)
                 .Where(k => k is not ("$schema" or "mode" or "playbooks") && !JsonNode.DeepEquals(a[k], b[k])).Order(StringComparer.Ordinal).ToList();
         }
@@ -312,13 +361,40 @@ internal static class Reviewer
 
     // ----- git -----
 
-    public static IReadOnlyList<string> ChangedFiles(string root, string baseRef) =>
-        [.. Git(root, "diff", "--name-only", $"{baseRef}...HEAD", "--", "playbooks", "clients")!.Split('\n', StringSplitOptions.RemoveEmptyEntries)];
+    internal static void ValidateGitRef(string value, string name)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.StartsWith('-')
+            || value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+            || value.Contains("..", StringComparison.Ordinal) || value.Contains(':', StringComparison.Ordinal))
+        {
+            throw new CliException($"Invalid git {name}: \"{value}\".");
+        }
+    }
+
+    public static IReadOnlyList<string> ChangedFiles(string root, string baseRef)
+    {
+        ValidateGitRef(baseRef, "base ref");
+        return [.. Git(root, "-c", "core.quotepath=false", "diff", "--name-only", $"{baseRef}...HEAD", "--", "playbooks", "clients")!
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)];
+    }
 
     /// <summary>The commit the branch started from, so changes made on main since don't show up as this pull request's.</summary>
-    public static string MergeBase(string root, string baseRef) => Git(root, "merge-base", baseRef, "HEAD")!.Trim();
+    public static string MergeBase(string root, string baseRef)
+    {
+        ValidateGitRef(baseRef, "base ref");
+        return Git(root, "merge-base", baseRef, "HEAD")!.Trim();
+    }
 
-    public static string? FileAt(string root, string commit, string path) => Git(root, allowFailure: true, "show", $"{commit}:{path}");
+    public static string? FileAt(string root, string commit, string path)
+    {
+        ValidateGitRef(commit, "commit");
+        if (string.IsNullOrWhiteSpace(path) || path.StartsWith('-') || path.Any(char.IsControl))
+        {
+            throw new CliException($"Invalid git path: \"{path}\".");
+        }
+
+        return Git(root, allowFailure: true, "show", $"{commit}:{path}");
+    }
 
     private static string? Git(string root, params string[] args) => Git(root, allowFailure: false, args);
 
@@ -330,10 +406,27 @@ internal static class Reviewer
             start.ArgumentList.Add(a);
         }
 
-        using var process = Process.Start(start) ?? throw new CliException("git isn't installed.");
-        var error = process.StandardError.ReadToEndAsync();
-        var output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        return process.ExitCode == 0 ? output : allowFailure ? null : throw new CliException($"git {args[0]} failed: {error.GetAwaiter().GetResult().Trim()}");
+        Process? process;
+        try
+        {
+            process = Process.Start(start);
+        }
+        catch (Win32Exception)
+        {
+            throw new CliException("git isn't installed.");
+        }
+
+        using (process)
+        {
+            if (process is null)
+            {
+                throw new CliException("git isn't installed.");
+            }
+
+            var error = process.StandardError.ReadToEndAsync();
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            return process.ExitCode == 0 ? output : allowFailure ? null : throw new CliException($"git {args[0]} failed: {error.GetAwaiter().GetResult().Trim()}");
+        }
     }
 }

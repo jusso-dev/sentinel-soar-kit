@@ -9,12 +9,13 @@ namespace Soar.Cli;
 /// <summary>A playbook file: what's in it, and everything wrong with it.</summary>
 internal sealed record PlaybookFile(string Path, string Id, string Json, PlaybookDefinition? Playbook, IReadOnlyList<PlaybookIssue> Issues);
 
-internal sealed record ClientFile(string Path, string Name, string TenantId, SoarMode Mode, IReadOnlyDictionary<string, SoarMode> Playbooks, IReadOnlyList<PlaybookFile> Own, IReadOnlyList<PlaybookIssue> Issues);
+internal sealed record ClientFile(string Path, string Name, string TenantId, SoarMode Mode, IReadOnlyDictionary<string, SoarMode> Playbooks, IReadOnlyList<PlaybookFile> Own, IReadOnlyList<PlaybookIssue> Issues, string Json = "");
 
 /// <summary>The playbooks and client settings in a checkout of this repository.</summary>
 internal sealed class PlaybookRepo
 {
     public const string CatalogFile = "catalog.json";
+    public const long MaxFileBytes = 1024 * 1024;
 
     public required string Root { get; init; }
     public required IReadOnlyList<PlaybookFile> Library { get; init; }
@@ -22,18 +23,90 @@ internal sealed class PlaybookRepo
 
     public static PlaybookRepo Load(string root)
     {
-        root = System.IO.Path.GetFullPath(root);
-        if (!Directory.Exists(System.IO.Path.Combine(root, "playbooks")))
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            throw new CliException("Repository root path is empty. Run this from the repository, or pass --root.");
+        }
+
+        try
+        {
+            root = System.IO.Path.GetFullPath(root);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new CliException($"Invalid repository path \"{root}\": {ex.Message}");
+        }
+
+        var playbooksDir = System.IO.Path.Combine(root, "playbooks");
+        if (!Directory.Exists(playbooksDir))
         {
             throw new CliException($"No playbooks folder in {root}. Run this from the repository, or pass --root.");
         }
 
-        var library = ReadFolder(root, System.IO.Path.Combine(root, "playbooks"));
+        if (IsSymlink(playbooksDir))
+        {
+            throw new CliException($"Refusing to read playbooks from symlinked folder {playbooksDir}.");
+        }
+
+        var library = ReadFolder(root, playbooksDir);
         var clientsDir = System.IO.Path.Combine(root, "clients");
-        var clients = !Directory.Exists(clientsDir) ? [] : Directory.EnumerateDirectories(clientsDir).Order(StringComparer.Ordinal)
-            .Where(d => File.Exists(System.IO.Path.Combine(d, "soar.config.json")))
-            .Select(d => ReadClient(root, d, library)).ToList();
+        var clients = !Directory.Exists(clientsDir) || IsSymlink(clientsDir) ? []
+            : Directory.EnumerateDirectories(clientsDir).Order(StringComparer.Ordinal)
+                .Where(d => !IsSymlink(d) && Path.Exists(System.IO.Path.Combine(d, "soar.config.json")))
+                .Select(d => ReadClient(root, d, library)).ToList();
         return new PlaybookRepo { Root = root, Library = library, Clients = clients };
+    }
+
+    internal static bool IsSymlink(string path)
+    {
+        try
+        {
+            FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+            return info.LinkTarget is not null || (info.Exists && info.Attributes.HasFlag(FileAttributes.ReparsePoint));
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool TryReadTextSafe(string path, out string content, out string? error)
+    {
+        content = "";
+        error = null;
+        try
+        {
+            var info = new FileInfo(path);
+            if (info.LinkTarget is not null || (info.Exists && info.Attributes.HasFlag(FileAttributes.ReparsePoint)))
+            {
+                error = "Symlinks aren't allowed for repository files.";
+                return false;
+            }
+
+            if (!info.Exists)
+            {
+                error = "File not found.";
+                return false;
+            }
+
+            if (info.Length > MaxFileBytes)
+            {
+                error = $"File is {info.Length} bytes, which exceeds the {MaxFileBytes} byte limit.";
+                return false;
+            }
+
+            content = File.ReadAllText(path);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = $"Couldn't read file: {ex.Message}";
+            return false;
+        }
     }
 
     /// <summary>The playbook a client runs under this ID: its own copy if it has one, otherwise the library's.</summary>
@@ -43,9 +116,35 @@ internal sealed class PlaybookRepo
 
     public IEnumerable<PlaybookFile> All => Library.Concat(Clients.SelectMany(c => c.Own));
 
-    private static List<PlaybookFile> ReadFolder(string root, string folder) => !Directory.Exists(folder) ? [] :
-        [.. Directory.EnumerateFiles(folder, "*.json").Where(p => System.IO.Path.GetFileName(p) != CatalogFile).Order(StringComparer.Ordinal)
-            .Select(p => ReadPlaybook(System.IO.Path.GetRelativePath(root, p).Replace('\\', '/'), File.ReadAllText(p)))];
+    private static List<PlaybookFile> ReadFolder(string root, string folder)
+    {
+        if (!Directory.Exists(folder))
+        {
+            return [];
+        }
+
+        if (IsSymlink(folder))
+        {
+            var relFolder = System.IO.Path.GetRelativePath(root, folder).Replace('\\', '/');
+            return [new PlaybookFile(relFolder, System.IO.Path.GetFileName(folder), "", null, [new("", "Symlinks aren't allowed for playbook folders.")])];
+        }
+
+        var files = new List<PlaybookFile>();
+        foreach (var p in Directory.EnumerateFiles(folder, "*.json").Where(p => System.IO.Path.GetFileName(p) != CatalogFile).Order(StringComparer.Ordinal))
+        {
+            var rel = System.IO.Path.GetRelativePath(root, p).Replace('\\', '/');
+            if (!TryReadTextSafe(p, out var json, out var error))
+            {
+                files.Add(new PlaybookFile(rel, System.IO.Path.GetFileNameWithoutExtension(p), "", null, [new("", error!)]));
+            }
+            else
+            {
+                files.Add(ReadPlaybook(rel, json));
+            }
+        }
+
+        return files;
+    }
 
     /// <summary>Everything the responder checks, plus what can only be checked here: the file name and the KQL syntax.</summary>
     public static PlaybookFile ReadPlaybook(string path, string json)
@@ -81,8 +180,17 @@ internal sealed class PlaybookRepo
 
         var query = LookupQuery.Build(lookup.Query, NoIncident);
         var code = KustoCode.Parse(query);
-        // Everything before the author's text is ours: one let per line, then a blank or the last let.
-        var start = query.IndexOf(lookup.Query, StringComparison.Ordinal);
+        // LookupQuery.Build appends "\n| take {MaxRows}" directly after the author's query.
+        var suffixLength = $"\n| take {LookupQuery.MaxRows}".Length;
+        var expectedStart = query.Length - lookup.Query.Length - suffixLength;
+        var start = expectedStart >= 0 && query.AsSpan(expectedStart, lookup.Query.Length).SequenceEqual(lookup.Query)
+            ? expectedStart
+            : query.LastIndexOf(lookup.Query, StringComparison.Ordinal);
+        if (start < 0)
+        {
+            start = 0;
+        }
+
         var lines = new HashSet<int>();
         foreach (var d in code.GetDiagnostics().Where(d => d.Severity == "Error"))
         {
@@ -93,7 +201,7 @@ internal sealed class PlaybookRepo
                 continue; // One mistake often confuses the parser for the rest of the line.
             }
 
-            var near = lookup.Query[at..Math.Min(lookup.Query.Length, at + 30)].Split('\n')[0];
+            var near = lookup.Query[at..Math.Min(lookup.Query.Length, at + 30)].Split('\n')[0].TrimEnd('\r');
             yield return $"The KQL has a mistake on line {line}{(near.Length > 0 ? $", near \"{near}\"" : "")}: {d.Message}";
         }
     }
@@ -102,7 +210,14 @@ internal sealed class PlaybookRepo
     {
         var path = System.IO.Path.Combine(folder, "soar.config.json");
         var relative = System.IO.Path.GetRelativePath(root, path).Replace('\\', '/');
-        return ParseClient(relative, System.IO.Path.GetFileName(folder), File.ReadAllText(path), ReadFolder(root, System.IO.Path.Combine(folder, "playbooks")), library);
+        var name = System.IO.Path.GetFileName(folder);
+        var own = ReadFolder(root, System.IO.Path.Combine(folder, "playbooks"));
+        if (!TryReadTextSafe(path, out var json, out var error))
+        {
+            return new ClientFile(relative, name, "", SoarMode.DryRun, new Dictionary<string, SoarMode>(StringComparer.Ordinal), own, [new("", error!)]);
+        }
+
+        return ParseClient(relative, name, json, own, library);
     }
 
     internal static ClientFile ParseClient(string path, string name, string json, List<PlaybookFile> own, List<PlaybookFile> library)
@@ -112,7 +227,12 @@ internal sealed class PlaybookRepo
         var (tenant, mode) = ("", SoarMode.DryRun);
         try
         {
-            var config = JsonNode.Parse(json, documentOptions: new() { AllowDuplicateProperties = false }) as JsonObject ?? [];
+            if (JsonNode.Parse(json, documentOptions: new() { AllowDuplicateProperties = false }) is not JsonObject config)
+            {
+                issues.Add(new("", "soar.config.json must be a JSON object."));
+                return new ClientFile(path, name, tenant, mode, modes, own, issues, json);
+            }
+
             tenant = StringOf(config["tenantId"]) ?? "";
             mode = Mode(StringOf(config["mode"])) ?? SoarMode.DryRun;
             if (config["playbooks"] is { } rawPlaybooks && rawPlaybooks is not JsonObject)
@@ -151,7 +271,7 @@ internal sealed class PlaybookRepo
             issues.Add(new("", $"This isn't valid JSON: {ex.Message}"));
         }
 
-        return new ClientFile(path, name, tenant, mode, modes, own, issues);
+        return new ClientFile(path, name, tenant, mode, modes, own, issues, json);
     }
 
     private static string? StringOf(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;

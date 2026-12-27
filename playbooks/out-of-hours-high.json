@@ -27,6 +27,11 @@
       "incident": "identity-high",
       "given": { "time.businessHours": true },
       "expect": { "automatic": [] }
+    },
+    {
+      "name": "Ignores medium severity incidents",
+      "incident": "identity-medium",
+      "expect": { "runs": false }
     }
   ]
 }

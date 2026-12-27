@@ -31,6 +31,28 @@
       "incident": "known-benign",
       "given": { "incident.repeatCount": 0 },
       "expect": { "automatic": [] }
+    },
+    {
+      "name": "Four repeats is below threshold",
+      "incident": "known-benign",
+      "given": { "incident.repeatCount": 4 },
+      "expect": { "automatic": [] }
+    },
+    {
+      "name": "Five repeats meets threshold",
+      "incident": "known-benign",
+      "given": { "incident.repeatCount": 5 },
+      "expect": { "automatic": ["tag-incident", "add-incident-task"] }
+    },
+    {
+      "name": "Stays quiet when repeat count isn't known",
+      "incident": "known-benign",
+      "expect": { "automatic": [] }
+    },
+    {
+      "name": "Ignores high severity incidents",
+      "incident": "identity-high",
+      "expect": { "runs": false }
     }
   ]
 }

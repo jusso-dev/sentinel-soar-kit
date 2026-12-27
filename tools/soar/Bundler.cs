@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -16,6 +17,11 @@ internal static class Bundler
 
     public static string Build(PlaybookRepo repo, string clientName, string commit)
     {
+        if (string.IsNullOrWhiteSpace(commit))
+        {
+            throw new CliException("A commit SHA is required to build a bundle.");
+        }
+
         var client = repo.Clients.FirstOrDefault(c => c.Name == clientName)
             ?? throw new CliException($"There's no clients/{clientName}/soar.config.json.");
         var problems = client.Issues.Where(i => !i.IsWarning).Select(i => $"{client.Path}: {i}").ToList();
@@ -34,7 +40,12 @@ internal static class Bundler
                 continue;
             }
 
-            var definition = JsonNode.Parse(file.Json)!.AsObject();
+            if (JsonNode.Parse(file.Json, documentOptions: new() { AllowDuplicateProperties = false }) is not JsonObject definition)
+            {
+                problems.Add($"{file.Path}: Playbook JSON must be an object.");
+                continue;
+            }
+
             // Only CI needs these.
             definition.Remove("$schema");
             definition.Remove("tests");
@@ -51,9 +62,15 @@ internal static class Bundler
             ["formatVersion"] = PlaybookBundle.FormatVersion,
             ["client"] = client.Name,
             ["tenantId"] = client.TenantId,
-            ["commit"] = commit,
+            ["commit"] = commit.Trim(),
             ["playbooks"] = playbooks,
         }.ToJsonString(Options) + "\n";
+
+        var byteCount = Encoding.UTF8.GetByteCount(json);
+        if (byteCount > PlaybookBundle.MaxBytes)
+        {
+            throw new CliException($"The bundle is {byteCount} bytes, which exceeds the {PlaybookBundle.MaxBytes} byte limit.");
+        }
 
         // Read it back the way the responder will. A bundle that would be refused must never be published.
         var read = PlaybookBundle.Read(json, client.TenantId, out var error);

@@ -41,6 +41,16 @@
       "incident": "identity-high",
       "given": { "user.isAdmin": false },
       "expect": { "automatic": [] }
+    },
+    {
+      "name": "Stays quiet when admin status isn't known",
+      "incident": "identity-high",
+      "expect": { "automatic": [] }
+    },
+    {
+      "name": "Ignores low severity identity alerts",
+      "incident": { "alertName": "Atypical travel", "severity": "Low", "products": ["Microsoft Entra ID Protection"], "accounts": ["alice@contoso.com"] },
+      "expect": { "runs": false }
     }
   ]
 }

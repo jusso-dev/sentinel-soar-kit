@@ -40,9 +40,19 @@
       "expect": { "automatic": ["revoke-sessions", "confirm-compromised", "add-incident-task", "notify-teams"], "approval": ["disable-user", "delete-inbox-rule"] }
     },
     {
+      "name": "Medium severity marks compromised without asking to disable",
+      "incident": { "alertName": "Anomalous Token involving one user", "severity": "Medium", "accounts": ["alice@contoso.com"] },
+      "expect": { "automatic": ["revoke-sessions", "confirm-compromised", "add-incident-task", "notify-teams"], "approval": ["delete-inbox-rule"] }
+    },
+    {
       "name": "Low severity only signs out and checks",
       "incident": { "alertName": "Token issuer anomaly", "severity": "Low", "accounts": ["alice@contoso.com"] },
       "expect": { "automatic": ["revoke-sessions", "add-incident-task", "notify-teams"], "approval": ["delete-inbox-rule"] }
+    },
+    {
+      "name": "Ignores unrelated alerts",
+      "incident": "identity-high",
+      "expect": { "runs": false }
     }
   ]
 }

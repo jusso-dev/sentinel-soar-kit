@@ -21,8 +21,19 @@
       "expect": { "automatic": ["block-indicator", "run-av-scan"], "approval": ["quarantine-file"] }
     },
     {
+      "name": "Unknown file asks before blocking",
+      "incident": { "alertName": "Malware was detected on a device", "devices": ["ws-0042"], "files": ["87662bc3d60e4200ceaf7aae249d1c343f4b83c9"] },
+      "given": { "indicator.threatIntelMatch": false },
+      "expect": { "automatic": ["run-av-scan"], "approval": ["quarantine-file", "block-indicator"] }
+    },
+    {
       "name": "Needs a file on the incident",
       "incident": { "alertName": "Malware was detected on a device", "devices": ["ws-0042"] },
+      "expect": { "runs": false }
+    },
+    {
+      "name": "Needs a device on the incident",
+      "incident": { "alertName": "Malware was detected on a device", "files": ["87662bc3d60e4200ceaf7aae249d1c343f4b83c9"] },
       "expect": { "runs": false }
     }
   ]

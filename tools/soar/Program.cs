@@ -3,264 +3,377 @@
 //
 //   dotnet run --project tools/soar -- <command>
 
-using System.Globalization;
-using Soar.Cli;
+using System.Text.RegularExpressions;
+using Soar.Core.Cards;
+using Soar.Core.Model;
+using Soar.Core.Playbooks;
 
-const string Usage = """
-    usage: soar <command> [--root <repository folder>]
+namespace Soar.Cli;
 
-      check                     Check every playbook and client, and run every playbook's tests
-      explain <playbook>        Say in plain English what a playbook does
-      try <playbook> [--sample <name>]
-                                Show what it would do for the sample incidents, or for one of them
-      new <id> [--from <playbook>]
-                                Start a playbook from a copy of another
-      review --base <commit>    Describe what changed since a commit, for a pull request comment
-      bundle --client <name> --commit <sha> --out <file>
-                                Build the file a client's responder reads
-      catalog [--check]         Rewrite the generated files (schema, catalogue, builder data), or check they're current
-    """;
-
-try
+internal static class Program
 {
-    var (command, name, options) = Parse(args);
-    var root = options.GetValueOrDefault("root") ?? FindRoot();
-    return command switch
+    internal const string Usage = """
+        usage: soar <command> [--root <repository folder>]
+
+          check                     Check every playbook and client, and run every playbook's tests
+          explain <playbook>        Say in plain English what a playbook does
+          try <playbook> [--sample <name>]
+                                    Show what it would do for the sample incidents, or for one of them
+          new <id> [--from <playbook>]
+                                    Start a playbook from a copy of another
+          review --base <commit>    Describe what changed since a commit, for a pull request comment
+          bundle --client <name> --commit <sha> --out <file>
+                                    Build the file a client's responder reads
+          catalog [--check]         Rewrite the generated files (schema, catalogue, builder data), or check they're current
+        """;
+
+    private static int Main(string[] args) => Run(args, Console.Out, Console.Error);
+
+    internal static int Run(string[] args, TextWriter output, TextWriter error, Func<string, string?>? getEnv = null, string? currentDirectory = null)
     {
-        "check" => Check(PlaybookRepo.Load(root)),
-        "explain" => Explain(PlaybookRepo.Load(root), Need(name, "which playbook?")),
-        "try" => Try(PlaybookRepo.Load(root), Need(name, "which playbook?"), options.GetValueOrDefault("sample")),
-        "new" => New(PlaybookRepo.Load(root), Need(name, "what's the new playbook's id?"), options.GetValueOrDefault("from")),
-        "review" => Review(PlaybookRepo.Load(root), Need(options.GetValueOrDefault("base"), "--base is missing.")),
-        "bundle" => Bundle(PlaybookRepo.Load(root), options),
-        "catalog" => Catalog(root, options.ContainsKey("check")),
-        _ => Fail(Usage),
-    };
-}
-catch (CliException ex)
-{
-    return Fail(ex.Message);
-}
-
-static int Check(PlaybookRepo repo)
-{
-    var tester = new PlaybookTester(repo.Root);
-    var failed = false;
-    foreach (var file in repo.All)
-    {
-        var tests = file.Playbook is { } p ? p.Tests.Select(t => tester.Run(p, t)).ToList() : [];
-        var bad = file.Playbook is null || tests.Any(t => !t.Passed);
-        failed |= bad;
-        Console.WriteLine($"{(bad ? "FAIL" : "ok  ")}  {file.Path}{(tests.Count > 0 ? $"  ({tests.Count(t => t.Passed)}/{tests.Count} tests)" : "")}");
-        Print(file.Path, file.Issues);
-        foreach (var t in tests.Where(t => !t.Passed))
+        getEnv ??= Environment.GetEnvironmentVariable;
+        try
         {
-            Console.WriteLine($"      test \"{t.Test}\"");
-            t.Problems.ToList().ForEach(x => Console.WriteLine($"        {x}"));
-            Annotate(file.Path, $"Test \"{t.Test}\": {string.Join(" ", t.Problems)}", false);
+            if (args.Length == 1 && args[0] is "--help" or "-h" or "help")
+            {
+                output.WriteLine(Usage);
+                return 0;
+            }
+
+            var (command, name, options) = Parse(args);
+            ValidateCommandArguments(command, name, options);
+            var root = options.TryGetValue("root", out var explicitRoot)
+                ? Need(explicitRoot, "--root is empty.")
+                : FindRoot(currentDirectory ?? Directory.GetCurrentDirectory());
+            return command switch
+            {
+                "check" => Check(PlaybookRepo.Load(root), output, getEnv),
+                "explain" => Explain(PlaybookRepo.Load(root), Need(name, "which playbook?"), output),
+                "try" => Try(PlaybookRepo.Load(root), Need(name, "which playbook?"), options.GetValueOrDefault("sample"), output),
+                "new" => New(PlaybookRepo.Load(root), Need(name, "what's the new playbook's id?"), options.GetValueOrDefault("from"), output),
+                "review" => Review(PlaybookRepo.Load(root), Need(options.GetValueOrDefault("base"), "--base is missing."), output),
+                "bundle" => Bundle(PlaybookRepo.Load(root), options, output),
+                "catalog" => Catalog(root, options.ContainsKey("check"), output),
+                _ => Fail(Usage, error),
+            };
+        }
+        catch (CliException ex)
+        {
+            return Fail(ex.Message, error);
         }
     }
 
-    foreach (var client in repo.Clients)
+    private static void ValidateCommandArguments(string command, string? name, Dictionary<string, string> options)
     {
-        var bad = client.Issues.Any(i => !i.IsWarning);
-        failed |= bad;
-        var running = client.Playbooks.Where(m => m.Value != Soar.Core.Model.SoarMode.Off).Select(m => $"{m.Key} ({m.Value})").ToList();
-        Console.WriteLine($"{(bad ? "FAIL" : "ok  ")}  {client.Path}  {(running.Count == 0 ? "no JSON playbooks" : string.Join(", ", running))}");
-        Print(client.Path, client.Issues);
-    }
-
-    Console.WriteLine(failed ? "\nFix the lines marked FAIL." : "\nAll good.");
-    return failed ? 1 : 0;
-
-    static void Print(string path, IReadOnlyList<Soar.Core.Playbooks.PlaybookIssue> issues)
-    {
-        foreach (var i in issues)
+        string[] allowedOptions = command switch
         {
-            Console.WriteLine($"      {i}");
-            Annotate(path, i.ToString(), i.IsWarning);
-        }
-    }
-}
+            "check" => ["root"],
+            "explain" => ["root"],
+            "try" => ["root", "sample"],
+            "new" => ["root", "from"],
+            "review" => ["root", "base"],
+            "bundle" => ["root", "client", "commit", "out"],
+            "catalog" => ["root", "check"],
+            _ => throw new CliException(Usage),
+        };
 
-// Shows the message on the file in the pull request.
-static void Annotate(string path, string message, bool warning)
-{
-    if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
-    {
-        var file = path.Replace("%", "%25", StringComparison.Ordinal).Replace("\r", "%0D", StringComparison.Ordinal)
-            .Replace("\n", "%0A", StringComparison.Ordinal).Replace(":", "%3A", StringComparison.Ordinal).Replace(",", "%2C", StringComparison.Ordinal);
-        var text = message.Replace("%", "%25", StringComparison.Ordinal).Replace("\r", "%0D", StringComparison.Ordinal).Replace("\n", "%0A", StringComparison.Ordinal);
-        Console.WriteLine($"::{(warning ? "warning" : "error")} file={file}::{text}");
-    }
-}
-
-static int Explain(PlaybookRepo repo, string id)
-{
-    Console.WriteLine(Explainer.Explain(Valid(repo, id)));
-    return 0;
-}
-
-static int Try(PlaybookRepo repo, string id, string? sample)
-{
-    var playbook = Valid(repo, id);
-    var tester = new PlaybookTester(repo.Root);
-    foreach (var name in sample is null ? tester.Samples : [sample])
-    {
-        var incident = tester.Sample(name);
-        if (!playbook.Trigger.Matches(incident))
+        var takesName = command is "explain" or "try" or "new";
+        if (!takesName && name is not null)
         {
-            Console.WriteLine($"{name}: doesn't run (\"{string.Join("\", \"", incident.AlertKinds)}\", {incident.Severity})");
-            continue;
+            throw new CliException($"Unexpected argument \"{name}\" for {command}.\n\n{Usage}");
         }
 
-        var plan = tester.Plan(playbook, incident);
-        Console.WriteLine($"{name}: runs (\"{string.Join("\", \"", incident.AlertKinds)}\", {incident.Severity})");
-        plan.Steps.ToList().ForEach(s => Console.WriteLine($"    {(s.Mode == Soar.Core.Model.ActionMode.RequiresApproval ? "asks to " : "does    ")} {Soar.Core.Cards.SoarCards.DescribeStep(s)}"));
-        plan.Notes.ToList().ForEach(n => Console.WriteLine($"    note     {n}"));
-    }
-
-    Console.WriteLine("\nNothing was looked up, so anything that needs a lookup counts as unknown here. Use a test with \"given\" to try values.");
-    return 0;
-}
-
-static int New(PlaybookRepo repo, string id, string? from)
-{
-    if (!Soar.Core.Playbooks.PlaybookReader.IsValidId(id))
-    {
-        throw new CliException($"\"{id}\" isn't a valid playbook ID: use 1 to 50 lower-case words joined with hyphens, and don't use a reserved name.");
-    }
-
-    var source = from is null ? repo.Library.FirstOrDefault(p => p.Playbook is not null) : repo.Find(from);
-    if (source is null)
-    {
-        throw new CliException(from is null ? "There's no playbook to copy." : $"There's no playbook called \"{from}\".");
-    }
-
-    var path = Path.Combine(repo.Root, "playbooks", id + ".json");
-    if (File.Exists(path))
-    {
-        throw new CliException($"playbooks/{id}.json already exists.");
-    }
-
-    var json = System.Text.RegularExpressions.Regex.Replace(
-        source.Json,
-        $"(\"id\"\\s*:\\s*)\"{System.Text.RegularExpressions.Regex.Escape(source.Id)}\"",
-        m => $"{m.Groups[1].Value}\"{id}\"");
-    if (PlaybookRepo.ReadPlaybook($"playbooks/{id}.json", json).Issues.FirstOrDefault(i => !i.IsWarning) is { } problem)
-    {
-        throw new CliException(problem.ToString());
-    }
-
-    File.WriteAllText(path, json);
-    Console.WriteLine($"Created playbooks/{id}.json from {source.Id}. Edit it, then run: soar check");
-    return 0;
-}
-
-static int Review(PlaybookRepo repo, string baseRef)
-{
-    var start = Reviewer.MergeBase(repo.Root, baseRef);
-    var changed = Reviewer.ChangedFiles(repo.Root, baseRef);
-    Console.Write(Reviewer.Review(repo, changed, p => Reviewer.FileAt(repo.Root, start, p), new PlaybookTester(repo.Root)));
-    return 0;
-}
-
-static int Bundle(PlaybookRepo repo, Dictionary<string, string> options)
-{
-    var json = Bundler.Build(repo, Need(options.GetValueOrDefault("client"), "--client is missing."), Need(options.GetValueOrDefault("commit"), "--commit is missing."));
-    var output = Need(options.GetValueOrDefault("out"), "--out is missing.");
-    File.WriteAllText(output, json);
-    Console.WriteLine($"Wrote {output} ({json.Length} characters).");
-    return 0;
-}
-
-static int Catalog(string root, bool check)
-{
-    var stale = 0;
-    foreach (var (path, content) in Generated.Files())
-    {
-        var full = Path.Combine(root, path);
-        if (File.Exists(full) && File.ReadAllText(full) == content)
+        foreach (var opt in options.Keys)
         {
-            continue;
-        }
-
-        stale++;
-        if (check)
-        {
-            Console.WriteLine($"FAIL  {path} is out of date. Run: dotnet run --project tools/soar -- catalog");
-            continue;
-        }
-
-        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-        File.WriteAllText(full, content);
-        Console.WriteLine($"Wrote {path}");
-    }
-
-    if (stale == 0)
-    {
-        Console.WriteLine("The generated files are current.");
-    }
-
-    return check && stale > 0 ? 1 : 0;
-}
-
-static Soar.Core.Playbooks.PlaybookDefinition Valid(PlaybookRepo repo, string id)
-{
-    var file = repo.Find(id);
-    if (file is null)
-    {
-        var near = Soar.Core.Playbooks.PlaybookReader.Nearest(id, repo.All.Select(p => p.Id));
-        throw new CliException($"There's no playbook called \"{id}\".{(near is null ? "" : $" Did you mean \"{near}\"?")}");
-    }
-
-    return file.Playbook ?? throw new CliException($"{file.Path} has mistakes:\n  {string.Join("\n  ", file.Issues)}");
-}
-
-static (string Command, string? Name, Dictionary<string, string> Options) Parse(string[] args)
-{
-    var options = new Dictionary<string, string>(StringComparer.Ordinal);
-    var words = new List<string>();
-    for (var i = 0; i < args.Length; i++)
-    {
-        if (!args[i].StartsWith("--", StringComparison.Ordinal))
-        {
-            words.Add(args[i]);
-        }
-        else if (args[i] == "--check")
-        {
-            options["check"] = "true";
-        }
-        else if (args[i] is "--root" or "--sample" or "--from" or "--base" or "--client" or "--commit" or "--out" && i + 1 < args.Length)
-        {
-            options[args[i][2..]] = args[++i];
-        }
-        else
-        {
-            throw new CliException($"{args[i]} isn't an option, or has no value.\n\n{Usage}");
+            if (!allowedOptions.Contains(opt, StringComparer.Ordinal))
+            {
+                throw new CliException($"--{opt} can't be used with {command}.\n\n{Usage}");
+            }
         }
     }
 
-    return words.Count is 1 or 2 ? (words[0], words.ElementAtOrDefault(1), options) : throw new CliException(Usage);
-}
-
-static string FindRoot()
-{
-    for (var dir = new DirectoryInfo(Directory.GetCurrentDirectory()); dir is not null; dir = dir.Parent)
+    private static int Check(PlaybookRepo repo, TextWriter output, Func<string, string?> getEnv)
     {
-        if (File.Exists(Path.Combine(dir.FullName, "SentinelSoarKit.slnx")))
+        var tester = new PlaybookTester(repo.Root);
+        var failed = false;
+        foreach (var file in repo.All)
         {
-            return dir.FullName;
+            var tests = file.Playbook is { } p ? p.Tests.Select(t => tester.Run(p, t)).ToList() : [];
+            var bad = file.Playbook is null || tests.Any(t => !t.Passed);
+            failed |= bad;
+            output.WriteLine($"{(bad ? "FAIL" : "ok  ")}  {file.Path}{(tests.Count > 0 ? $"  ({tests.Count(t => t.Passed)}/{tests.Count} tests)" : "")}");
+            Print(file.Path, file.Issues);
+            foreach (var t in tests.Where(t => !t.Passed))
+            {
+                output.WriteLine($"      test \"{t.Test}\"");
+                foreach (var x in t.Problems)
+                {
+                    output.WriteLine($"        {x}");
+                }
+
+                Annotate(file.Path, $"Test \"{t.Test}\": {string.Join(" ", t.Problems)}", false, output, getEnv);
+            }
+        }
+
+        foreach (var client in repo.Clients)
+        {
+            var bad = client.Issues.Any(i => !i.IsWarning);
+            failed |= bad;
+            var running = client.Playbooks.Where(m => m.Value != SoarMode.Off).Select(m => $"{m.Key} ({m.Value})").ToList();
+            output.WriteLine($"{(bad ? "FAIL" : "ok  ")}  {client.Path}  {(running.Count == 0 ? "no JSON playbooks" : string.Join(", ", running))}");
+            Print(client.Path, client.Issues);
+        }
+
+        output.WriteLine(failed ? "\nFix the lines marked FAIL." : "\nAll good.");
+        return failed ? 1 : 0;
+
+        void Print(string path, IReadOnlyList<PlaybookIssue> issues)
+        {
+            foreach (var i in issues)
+            {
+                output.WriteLine($"      {i}");
+                Annotate(path, i.ToString(), i.IsWarning, output, getEnv);
+            }
         }
     }
 
-    throw new CliException("Run this from inside the repository, or pass --root.");
-}
+    // Shows the message on the file in the pull request.
+    internal static void Annotate(string path, string message, bool warning, TextWriter output, Func<string, string?> getEnv)
+    {
+        if (getEnv("GITHUB_ACTIONS") == "true")
+        {
+            var file = path.Replace("%", "%25", StringComparison.Ordinal).Replace("\r", "%0D", StringComparison.Ordinal)
+                .Replace("\n", "%0A", StringComparison.Ordinal).Replace(":", "%3A", StringComparison.Ordinal).Replace(",", "%2C", StringComparison.Ordinal);
+            var text = message.Replace("%", "%25", StringComparison.Ordinal).Replace("\r", "%0D", StringComparison.Ordinal).Replace("\n", "%0A", StringComparison.Ordinal);
+            output.WriteLine($"::{(warning ? "warning" : "error")} file={file}::{text}");
+        }
+    }
 
-static string Need(string? value, string problem) => string.IsNullOrWhiteSpace(value) ? throw new CliException($"{problem}\n\n{Usage}") : value;
+    private static int Explain(PlaybookRepo repo, string id, TextWriter output)
+    {
+        output.WriteLine(Explainer.Explain(Valid(repo, id)));
+        return 0;
+    }
 
-static int Fail(string message)
-{
-    Console.Error.WriteLine(message);
-    return 2;
+    private static int Try(PlaybookRepo repo, string id, string? sample, TextWriter output)
+    {
+        var playbook = Valid(repo, id);
+        var tester = new PlaybookTester(repo.Root);
+        var names = sample is null ? tester.Samples.ToList() : [sample];
+        foreach (var name in names)
+        {
+            var incident = tester.Sample(name);
+            if (!playbook.Trigger.Matches(incident))
+            {
+                output.WriteLine($"{name}: doesn't run (\"{string.Join("\", \"", incident.AlertKinds)}\", {incident.Severity})");
+                continue;
+            }
+
+            var plan = tester.Plan(playbook, incident);
+            output.WriteLine($"{name}: runs (\"{string.Join("\", \"", incident.AlertKinds)}\", {incident.Severity})");
+            foreach (var s in plan.Steps)
+            {
+                output.WriteLine($"    {(s.Mode == ActionMode.RequiresApproval ? "asks to " : "does    ")} {SoarCards.DescribeStep(s)}");
+            }
+
+            foreach (var n in plan.Notes)
+            {
+                output.WriteLine($"    note     {n}");
+            }
+        }
+
+        output.WriteLine("\nNothing was looked up, so anything that needs a lookup counts as unknown here. Use a test with \"given\" to try values.");
+        return 0;
+    }
+
+    private static int New(PlaybookRepo repo, string id, string? from, TextWriter output)
+    {
+        if (!PlaybookReader.IsValidId(id))
+        {
+            throw new CliException($"\"{id}\" isn't a valid playbook ID: use 1 to 50 lower-case words joined with hyphens, and don't use a reserved name.");
+        }
+
+        var source = from is null ? repo.Library.FirstOrDefault(p => p.Playbook is not null) : repo.Find(from);
+        if (source is null)
+        {
+            throw new CliException(from is null ? "There's no playbook to copy." : $"There's no playbook called \"{from}\".");
+        }
+
+        if (source.Playbook is null)
+        {
+            throw new CliException($"{source.Path} has mistakes, so it can't be copied:\n  {string.Join("\n  ", source.Issues)}");
+        }
+
+        var path = Path.Combine(repo.Root, "playbooks", id + ".json");
+        if (Path.Exists(path) || PlaybookRepo.IsSymlink(path))
+        {
+            throw new CliException($"playbooks/{id}.json already exists.");
+        }
+
+        var idRegex = new Regex($"(\"id\"\\s*:\\s*)\"{Regex.Escape(source.Id)}\"", RegexOptions.CultureInvariant);
+        var json = idRegex.Replace(source.Json, m => $"{m.Groups[1].Value}\"{id}\"", count: 1);
+        if (PlaybookRepo.ReadPlaybook($"playbooks/{id}.json", json).Issues.FirstOrDefault(i => !i.IsWarning) is { } problem)
+        {
+            throw new CliException(problem.ToString());
+        }
+
+        WriteTextSafe(path, json);
+        output.WriteLine($"Created playbooks/{id}.json from {source.Id}. Edit it, then run: soar check");
+        return 0;
+    }
+
+    private static int Review(PlaybookRepo repo, string baseRef, TextWriter output)
+    {
+        var start = Reviewer.MergeBase(repo.Root, baseRef);
+        var changed = Reviewer.ChangedFiles(repo.Root, baseRef);
+        output.Write(Reviewer.Review(repo, changed, p => Reviewer.FileAt(repo.Root, start, p), new PlaybookTester(repo.Root)));
+        return 0;
+    }
+
+    private static int Bundle(PlaybookRepo repo, Dictionary<string, string> options, TextWriter output)
+    {
+        var json = Bundler.Build(repo, Need(options.GetValueOrDefault("client"), "--client is missing."), Need(options.GetValueOrDefault("commit"), "--commit is missing."));
+        var outPath = Need(options.GetValueOrDefault("out"), "--out is missing.");
+        WriteTextSafe(outPath, json);
+        output.WriteLine($"Wrote {outPath} ({json.Length} characters).");
+        return 0;
+    }
+
+    private static int Catalog(string root, bool check, TextWriter output)
+    {
+        string fullRoot;
+        try
+        {
+            fullRoot = Path.GetFullPath(root);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new CliException($"Invalid repository path \"{root}\": {ex.Message}");
+        }
+
+        if (!Directory.Exists(fullRoot))
+        {
+            throw new CliException($"Repository folder not found: {fullRoot}");
+        }
+
+        var stale = 0;
+        foreach (var (path, content) in Generated.Files())
+        {
+            var full = Path.Combine(fullRoot, path);
+            if (PlaybookRepo.IsSymlink(full))
+            {
+                throw new CliException($"Refusing to read or write symlinked generated file: {path}");
+            }
+
+            if (File.Exists(full) && PlaybookRepo.TryReadTextSafe(full, out var existing, out _) && existing == content)
+            {
+                continue;
+            }
+
+            stale++;
+            if (check)
+            {
+                output.WriteLine($"FAIL  {path} is out of date. Run: dotnet run --project tools/soar -- catalog");
+                continue;
+            }
+
+            WriteTextSafe(full, content);
+            output.WriteLine($"Wrote {path}");
+        }
+
+        if (stale == 0)
+        {
+            output.WriteLine("The generated files are current.");
+        }
+
+        return check && stale > 0 ? 1 : 0;
+    }
+
+    private static void WriteTextSafe(string path, string content)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path);
+            if (PlaybookRepo.IsSymlink(full))
+            {
+                throw new CliException($"Refusing to write through symlink: {path}");
+            }
+
+            if (Directory.Exists(full))
+            {
+                throw new CliException($"Output path is a directory: {path}");
+            }
+
+            if (Path.GetDirectoryName(full) is { Length: > 0 } dir)
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            File.WriteAllText(full, content);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new CliException($"Couldn't write {path}: {ex.Message}");
+        }
+    }
+
+    private static PlaybookDefinition Valid(PlaybookRepo repo, string id)
+    {
+        var file = repo.Find(id);
+        if (file is null)
+        {
+            var near = PlaybookReader.Nearest(id, repo.All.Select(p => p.Id));
+            throw new CliException($"There's no playbook called \"{id}\".{(near is null ? "" : $" Did you mean \"{near}\"?")}");
+        }
+
+        return file.Playbook ?? throw new CliException($"{file.Path} has mistakes:\n  {string.Join("\n  ", file.Issues)}");
+    }
+
+    internal static (string Command, string? Name, Dictionary<string, string> Options) Parse(string[] args)
+    {
+        var options = new Dictionary<string, string>(StringComparer.Ordinal);
+        var words = new List<string>();
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (!args[i].StartsWith("--", StringComparison.Ordinal))
+            {
+                words.Add(args[i]);
+            }
+            else if (args[i] == "--check")
+            {
+                options["check"] = "true";
+            }
+            else if (args[i] is "--root" or "--sample" or "--from" or "--base" or "--client" or "--commit" or "--out" && i + 1 < args.Length)
+            {
+                options[args[i][2..]] = args[++i];
+            }
+            else
+            {
+                throw new CliException($"{args[i]} isn't an option, or has no value.\n\n{Usage}");
+            }
+        }
+
+        return words.Count is 1 or 2 ? (words[0], words.ElementAtOrDefault(1), options) : throw new CliException(Usage);
+    }
+
+    internal static string FindRoot(string startDirectory)
+    {
+        for (var dir = new DirectoryInfo(startDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "SentinelSoarKit.slnx")))
+            {
+                return dir.FullName;
+            }
+        }
+
+        throw new CliException("Run this from inside the repository, or pass --root.");
+    }
+
+    private static string Need(string? value, string problem) => string.IsNullOrWhiteSpace(value) ? throw new CliException($"{problem}\n\n{Usage}") : value;
+
+    private static int Fail(string message, TextWriter error)
+    {
+        error.WriteLine(message);
+        return 2;
+    }
 }

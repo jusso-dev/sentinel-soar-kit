@@ -89,9 +89,10 @@ internal static class Explainer
 
     public static string Step(PlaybookStep s)
     {
-        PlaybookActions.TryGet(s.Do, out var action);
-        var how = action.NotifyOnly ? "" : s.Approval == StepApproval.Required ? "**After approval**: " : "**Automatically**: ";
-        var what = $"{action.Verb} {s.To.Phrase}{Settings(s)}";
+        var known = PlaybookActions.TryGet(s.Do, out var action);
+        var how = known && action.NotifyOnly ? "" : s.Approval == StepApproval.Required ? "**After approval**: " : "**Automatically**: ";
+        var verb = known ? action.Verb : s.Do;
+        var what = $"{verb} {s.To.Phrase}{Settings(s)}";
         var when = s.When is null ? "" : $", if {Condition(s.When, top: true)}";
         var unknown = s.When is null ? "" : s.IfUnknown == WhenUnknown.Ask ? " If that can't be checked, ask." : " If that can't be checked, skip it.";
         return $"{how}{what}{when}.{unknown}";
@@ -102,14 +103,15 @@ internal static class Explainer
         string? One(string name) => s.With.TryGetValue(name, out var v) && v.Count > 0 ? string.Join(", ", v) : null;
         return s.Do switch
         {
-            ActionNames.NotifyTeams => $" saying {Quote(One(NotifyTeamsAction.MessageParameter)!)}" + (One(NotifyTeamsAction.PriorityParameter) == "true" ? " in the priority channel" : "")
+            ActionNames.NotifyTeams => $" saying {Quote(One(NotifyTeamsAction.MessageParameter) ?? "")}"
+                + (string.Equals(One(NotifyTeamsAction.PriorityParameter), "true", StringComparison.OrdinalIgnoreCase) ? " in the priority channel" : "")
                 + (One(NotifyTeamsAction.EmailToParameter) is { } to ? $", and email {to}" : ""),
-            ActionNames.AddIncidentTask => $": {Quote(One(AddIncidentTaskAction.TitleParameter)!)}",
+            ActionNames.AddIncidentTask => $": {Quote(One(AddIncidentTaskAction.TitleParameter) ?? "")}",
             ActionNames.TagIncident => $" with {One(TagIncidentAction.TagsParameter)}",
             ActionNames.AssignIncident => $" to {One(AssignIncidentAction.OwnerParameter)}",
             ActionNames.SetIncidentSeverity => $" to {One(SetIncidentSeverityAction.SeverityParameter)}",
             ActionNames.CloseIncident => $" as {One(CloseIncidentAction.ClassificationParameter)}",
-            _ => s.With.Count == 0 ? "" : $" ({string.Join(", ", s.With.Select(w => $"{w.Key}: {string.Join(", ", w.Value)}"))})",
+            _ => s.With.Count == 0 ? "" : $" ({string.Join(", ", s.With.OrderBy(w => w.Key, StringComparer.Ordinal).Select(w => $"{w.Key}: {string.Join(", ", w.Value)}"))})",
         };
     }
 
@@ -133,17 +135,20 @@ internal static class Explainer
         var values = Or(f.Values);
         return f.Operator switch
         {
-            ConditionOperator.Is when f.Kind == FactKind.YesNo => f.Values[0] == "true" ? "is true" : "is false",
+            ConditionOperator.Is when f.Kind == FactKind.YesNo => f.Values.Count > 0 && string.Equals(f.Values[0], "true", StringComparison.OrdinalIgnoreCase) ? "is true" : "is false",
             ConditionOperator.Is => $"is {values}",
             ConditionOperator.IsNot => $"isn't {values}",
             ConditionOperator.Contains => $"contains {values}",
             ConditionOperator.DoesNotContain => $"doesn't contain {values}",
             ConditionOperator.AtLeast => $"is {values} or more",
-            _ => $"is {values} or less",
+            ConditionOperator.AtMost => $"is {values} or less",
+            _ => values,
         };
     }
 
-    private static string Hours(TimeSpan t) => t.TotalHours % 24 == 0 && t.TotalHours >= 48 ? $"{t.TotalDays:0} days" : $"{t.TotalHours:0} hours";
+    private static string Hours(TimeSpan t) => t.TotalHours % 24 == 0 && t.TotalHours >= 48
+        ? string.Create(CultureInfo.InvariantCulture, $"{t.TotalDays:0} days")
+        : string.Create(CultureInfo.InvariantCulture, $"{t.TotalHours:0} {(Math.Abs(t.TotalHours - 1) < 0.001 ? "hour" : "hours")}");
     private static string Quote(string s) => $"\"{s}\"";
 
     internal static string Or(IEnumerable<string> values)

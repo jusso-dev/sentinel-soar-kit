@@ -154,7 +154,7 @@ internal static class Generated
         ["query"] = new JsonObject
         {
             ["description"] = "KQL, as one string or a list of lines. Filled in from the incident: " + string.Join(", ", LookupQuery.Variables.Select(v => v.Name)) + ".",
-            ["anyOf"] = new JsonArray(new JsonObject { ["type"] = "string", ["minLength"] = 1 }, new JsonObject { ["type"] = "array", ["minItems"] = 1, ["items"] = new JsonObject { ["type"] = "string" } }),
+            ["anyOf"] = new JsonArray(new JsonObject { ["type"] = "string", ["minLength"] = 1, ["maxLength"] = LookupQuery.MaxLength }, new JsonObject { ["type"] = "array", ["minItems"] = 1, ["items"] = new JsonObject { ["type"] = "string" } }),
         },
         ["lookbackHours"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 720, ["default"] = 24, ["description"] = "How far back to look." },
         ["show"] = new JsonObject { ["type"] = "boolean", ["default"] = true, ["description"] = "Show the first rows in the incident comment." },
@@ -223,6 +223,11 @@ internal static class Generated
         {
             properties["approval"] = new JsonObject { ["enum"] = Array(["required"]) };
         }
+        else if (a.NotifyOnly)
+        {
+            properties["approval"] = new JsonObject { ["enum"] = Array(["automatic"]) };
+            properties["ifUnknown"] = new JsonObject { ["enum"] = Array(["skip"]) };
+        }
 
         var then = new JsonObject { ["properties"] = properties };
         if (a.Parameters.Any(p => p.Required))
@@ -240,7 +245,7 @@ internal static class Generated
         ParameterKind.List => List(p.Name == TagIncidentAction.TagsParameter
             ? new JsonObject { ["type"] = "string", ["pattern"] = "^(?![sS][oO][aA][rR]-)[^,]{1,100}$" }
             : new JsonObject { ["type"] = "string", ["minLength"] = 1 }, p.Description),
-        _ => Text(p.Description + (p.Template ? " Can use {{facts}}." : "")),
+        _ => Text(p.Description + (p.Template ? " Can use {{facts}}." : ""), p.Name == AddIncidentTaskAction.DescriptionParameter ? AddIncidentTaskAction.MaxDescription : 1000),
     };
 
     private static JsonObject Test()
@@ -255,7 +260,7 @@ internal static class Generated
                 ["description"] = "The incident, or the name of a sample in tests/fixtures/incidents.",
                 ["anyOf"] = new JsonArray(new JsonObject { ["type"] = "string", ["minLength"] = 1 }, Object("A made-up incident.", new JsonObject
                 {
-                    ["alertName"] = Text("Name of the alert."),
+                    ["alertName"] = Text("Name of the alert.", 300),
                     ["severity"] = Enum(PlaybookFacts.Severities, "Default Medium."),
                     ["products"] = Values("Products that raised it."),
                     ["tactics"] = Values("MITRE tactics."),
@@ -272,7 +277,7 @@ internal static class Generated
                         ["description"] = "Reported emails.",
                         ["items"] = Object("An email.", new JsonObject
                         {
-                            ["from"] = Text("Sender."), ["to"] = Text("Recipient."), ["subject"] = Text("Subject."), ["verdict"] = Values("Defender's verdict, for example Phish."),
+                            ["from"] = Text("Sender.", 256), ["to"] = Text("Recipient.", 256), ["subject"] = Text("Subject.", 256), ["verdict"] = Values("Defender's verdict, for example Phish."),
                         }, "from", "to"),
                     },
                 }, "alertName")),

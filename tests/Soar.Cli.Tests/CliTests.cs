@@ -50,7 +50,10 @@ public sealed class CliTests : IDisposable
         foreach (var file in repo.Library)
         {
             Assert.True(file.Issues.Count == 0, $"{file.Path}: {string.Join(" ", file.Issues)}");
-            Assert.All(file.Playbook!.Tests, t => Assert.Empty(tester.Run(file.Playbook, t).Problems));
+            Assert.True(file.Playbook!.Tests.Count >= 3, $"{file.Path}: expected at least 3 tests, found {file.Playbook.Tests.Count}");
+            Assert.Contains(file.Playbook.Tests, t => t.Runs);
+            Assert.Contains(file.Playbook.Tests, t => !t.Runs);
+            Assert.All(file.Playbook.Tests, t => Assert.Empty(tester.Run(file.Playbook, t).Problems));
             Assert.NotEmpty(Explainer.Explain(file.Playbook));
         }
 

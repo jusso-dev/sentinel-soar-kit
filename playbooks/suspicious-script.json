@@ -34,10 +34,26 @@
       "expect": { "automatic": ["run-av-scan", "collect-package"], "approval": ["restrict-app-execution"] }
     },
     {
+      "name": "Medium risk collects evidence without restricting apps",
+      "incident": "device-low",
+      "given": { "device.riskScore": "Medium", "device.os": "Windows11" },
+      "expect": { "automatic": ["run-av-scan", "collect-package"], "approval": [] }
+    },
+    {
       "name": "Never restricts a server",
       "incident": "device-low",
       "given": { "device.riskScore": "High", "device.os": "WindowsServer2022" },
       "expect": { "automatic": ["run-av-scan", "collect-package"], "approval": [] }
+    },
+    {
+      "name": "Unknown risk score only scans",
+      "incident": "device-low",
+      "expect": { "automatic": ["run-av-scan"], "approval": [] }
+    },
+    {
+      "name": "Ignores unrelated alerts",
+      "incident": "identity-high",
+      "expect": { "runs": false }
     }
   ]
 }

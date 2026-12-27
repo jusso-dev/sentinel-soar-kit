@@ -548,7 +548,7 @@
         },
         "sentinelWorkspaceResourceId": {
           "type": "string",
-          "pattern": "^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]+/providers/Microsoft\\.OperationalInsights/workspaces/[^/]+$",
+          "pattern": "^/subscriptions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/resourceGroups/[^/]+/providers/Microsoft\\.OperationalInsights/workspaces/[^/]+$",
           "description": "Resource ID of the client's Sentinel (Log Analytics) workspace."
         },
         "responderAppClientId": {

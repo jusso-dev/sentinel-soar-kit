@@ -48,7 +48,18 @@
 
   const asOptions = values => values.map(v => ({ value: v, text: v }));
   const words = text => text.split(',').map(t => t.trim()).filter(Boolean);
-  const toggle = (list = [], value, on) => (on ? [...list, value] : list.filter(v => v !== value));
+  const toggle = (list = [], value, on) => (on ? [...new Set([...list, value])] : list.filter(v => v !== value));
+  const isPlainObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  const MAX_OPEN_BYTES = 1024 * 1024;
+
+  function validateOpened(raw) {
+    if (!isPlainObject(raw) || !Array.isArray(raw.steps)) throw new Error('it has no steps');
+    if (raw.steps.some(s => !isPlainObject(s))) throw new Error('a step is not an object');
+    if (raw.trigger !== undefined && !isPlainObject(raw.trigger)) throw new Error('trigger must be an object');
+    if (raw.lookups !== undefined && (!Array.isArray(raw.lookups) || raw.lookups.some(l => !isPlainObject(l)))) throw new Error('lookups must be a list of objects');
+    if (raw.limits !== undefined && !isPlainObject(raw.limits)) throw new Error('limits must be an object');
+    return raw;
+  }
 
   // ----- Sections -----
 
@@ -172,13 +183,18 @@
         ? select(key(`v${n}`), String(c[op]).toLowerCase() === 'true' ? 'true' : fixed.find(f => f.toLowerCase() === String(c[op]).toLowerCase()) || '', [{ value: '', text: 'Choose…' }, ...fixed.map(f => ({ value: f, text: f === 'true' ? 'yes' : f === 'false' ? 'no' : f }))], change)
         : input(key(`v${n}`), L.showValue(c[op]), change, { placeholder: info?.levels?.length ? info.levels.join(', ') : info?.example || '' });
       value.setAttribute('aria-label', 'Value');
-      const factBox = select(key(`f${n}`), c.fact, factOptions(), v => {
+      const baseFactOptions = factOptions();
+      const factList = !c.fact || L.factInfo(c.fact) ? baseFactOptions : [...baseFactOptions, { value: c.fact, text: c.fact }];
+      const factBox = select(key(`f${n}`), c.fact, factList, v => {
         const first = L.operatorsFor(v)[0];
         replace(v ? { fact: v, [first]: L.factInfo(v).kind === 'YesNo' ? true : '' } : { fact: '' });
       });
       factBox.setAttribute('aria-label', 'What to check');
       factBox.title = info?.description || '';
-      const opBox = select(key(`o${n}`), op, L.operatorsFor(c.fact).map(o => ({ value: o, text: L.OPERATORS[o] })), v => replace({ fact: c.fact, [v]: c[op] }));
+      const opBox = select(key(`o${n}`), op, L.operatorsFor(c.fact).map(o => ({ value: o, text: L.OPERATORS[o] })), v => {
+        const nextVal = (v === 'atLeast' || v === 'atMost') && Array.isArray(c[op]) ? (c[op][0] ?? '') : c[op];
+        replace({ fact: c.fact, [v]: nextVal });
+      });
       opBox.setAttribute('aria-label', 'Comparison');
       return el('div', { className: 'condition' }, factBox, opBox, value,
         el('button', { type: 'button', className: 'small', textContent: 'Remove', 'aria-label': `Remove condition ${n + 1}`, onclick: () => { when.items.splice(n, 1); save(); redraw(); } }));
@@ -247,7 +263,7 @@
   const say = message => { $('send-status').textContent = message; };
 
   $('add-step').addEventListener('click', () => { playbook.steps.push({ do: '' }); redraw(); $('steps').lastElementChild.querySelector('select').focus(); });
-  $('add-lookup').addEventListener('click', () => { playbook.lookups.push({ name: '', source: 'sentinel', query: '', lookbackHours: 24 }); redraw(); });
+  $('add-lookup').addEventListener('click', () => { (playbook.lookups ||= []).push({ name: '', source: 'sentinel', query: '', lookbackHours: 24 }); redraw(); });
   $('write-test').addEventListener('click', () => {
     const test = L.writeTest(playbook);
     if (!test) { $('test-status').textContent = 'These conditions are too involved to write a test for. Add one by hand (docs/playbooks.md).'; return; }
@@ -261,7 +277,7 @@
     if (!/^[\w.-]+\/[\w.-]+$/.test($('repo').value.trim())) { say('Fill in the repository first, as owner/repository.'); $('repo').focus(); return; }
     const url = L.newFileUrl($('repo').value.trim(), playbook);
     if (!url) { say('This playbook is too long for a link. Use Copy, then on GitHub: playbooks > Add file > Create new file, and paste.'); return; }
-    window.open(url, '_blank', 'noopener');
+    window.open(url, '_blank', 'noopener,noreferrer');
     say('On GitHub, choose "Create a new branch and start a pull request". To change a playbook that already exists, open its file there and paste a copy instead.');
   });
   $('copy').addEventListener('click', async () => {
@@ -269,13 +285,14 @@
     catch { say('Your browser blocked copying. Open "The file" below, select the text and copy it.'); }
   });
   $('download').addEventListener('click', () => {
+    const id = L.clean(playbook).id || 'playbook';
     const url = URL.createObjectURL(new Blob([L.toJson(playbook)], { type: 'application/json' }));
-    el('a', { href: url, download: `${playbook.id}.json` }).click();
-    URL.revokeObjectURL(url);
-    say(`Downloaded ${playbook.id}.json. Put it in the playbooks folder.`);
+    el('a', { href: url, download: `${id}.json` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    say(`Downloaded ${id}.json. Put it in the playbooks folder.`);
   });
   $('reset').addEventListener('click', () => {
-    if (playbook.name && !confirm('Start again? What you have here will be cleared.')) return;
+    if ((playbook.name || playbook.steps.length || playbook.lookups?.length) && !confirm('Start again? What you have here will be cleared.')) return;
     playbook = L.blank(); idTouched = false; redraw();
   });
   $('open').addEventListener('click', () => $('file').click());
@@ -284,8 +301,8 @@
     e.target.value = '';
     if (!file) return;
     try {
-      const opened = JSON.parse(await file.text());
-      if (!opened || typeof opened !== 'object' || !Array.isArray(opened.steps)) throw new Error('it has no steps');
+      if (file.size > MAX_OPEN_BYTES) throw new Error('file is too large (max 1 MB)');
+      const opened = validateOpened(JSON.parse(await file.text()));
       playbook = opened; idTouched = true; redraw(); say(`Opened ${file.name}.`);
     } catch (error) { alert(`${file.name} isn't a playbook: ${error.message}`); }
   });
@@ -293,8 +310,8 @@
 
   try {
     const saved = JSON.parse(localStorage.getItem(SAVE) || 'null');
-    if (Array.isArray(saved?.playbook?.steps)) { playbook = saved.playbook; idTouched = !!saved.idTouched; }
-    $('repo').value = saved?.repo || '';
+    if (saved?.playbook) { playbook = validateOpened(saved.playbook); idTouched = !!saved.idTouched; }
+    $('repo').value = typeof saved?.repo === 'string' ? saved.repo : '';
   } catch { /* Nothing usable saved: start blank. */ }
   redraw();
 })();

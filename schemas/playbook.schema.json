@@ -182,7 +182,8 @@
             "anyOf": [
               {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 8000
               },
               {
                 "type": "array",
@@ -271,7 +272,8 @@
                   "alertName": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Name of the alert."
+                    "description": "Name of the alert.",
+                    "maxLength": 300
                   },
                   "severity": {
                     "enum": [
@@ -356,17 +358,20 @@
                         "from": {
                           "type": "string",
                           "minLength": 1,
-                          "description": "Sender."
+                          "description": "Sender.",
+                          "maxLength": 256
                         },
                         "to": {
                           "type": "string",
                           "minLength": 1,
-                          "description": "Recipient."
+                          "description": "Recipient.",
+                          "maxLength": 256
                         },
                         "subject": {
                           "type": "string",
                           "minLength": 1,
-                          "description": "Subject."
+                          "description": "Subject.",
+                          "maxLength": 256
                         },
                         "verdict": {
                           "type": "array",
@@ -1185,7 +1190,8 @@
                   "message": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "What to say. Can use {{facts}}."
+                    "description": "What to say. Can use {{facts}}.",
+                    "maxLength": 1000
                   },
                   "priority": {
                     "type": "boolean",
@@ -1203,6 +1209,16 @@
                 },
                 "required": [
                   "message"
+                ]
+              },
+              "approval": {
+                "enum": [
+                  "automatic"
+                ]
+              },
+              "ifUnknown": {
+                "enum": [
+                  "skip"
                 ]
               }
             },
@@ -1237,12 +1253,14 @@
                   "title": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Short name for the task. Can use {{facts}}."
+                    "description": "Short name for the task. Can use {{facts}}.",
+                    "maxLength": 1000
                   },
                   "description": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "What to do, in full sentences. Can use {{facts}}."
+                    "description": "What to do, in full sentences. Can use {{facts}}.",
+                    "maxLength": 3000
                   }
                 },
                 "required": [
@@ -1324,7 +1342,8 @@
                   "owner": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Sign-in name or object ID of the owner."
+                    "description": "Sign-in name or object ID of the owner.",
+                    "maxLength": 1000
                   }
                 },
                 "required": [
@@ -1413,7 +1432,8 @@
                   "comment": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "The closing comment. Can use {{facts}}."
+                    "description": "The closing comment. Can use {{facts}}.",
+                    "maxLength": 1000
                   }
                 },
                 "required": [
