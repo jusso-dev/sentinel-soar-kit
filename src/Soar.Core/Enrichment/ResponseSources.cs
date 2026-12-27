@@ -60,7 +60,8 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
             })
             .Where(c => EntityValidator.IsNetworkMessageId(c.NetworkMessageId) && EntityValidator.IsEmailAddress(c.Recipient))
             .ToList();
-        var truncated = copies.Count > config.Phishing.MaxCopies;
+        // Detect truncation from raw rows before filtering invalid entries so a dropped row can't hide a capped query.
+        var truncated = rows.Count > config.Phishing.MaxCopies;
         if (truncated)
         {
             notes.Add($"More than {config.Phishing.MaxCopies} copies found; only the first {config.Phishing.MaxCopies} are listed.");
@@ -162,7 +163,7 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
                     folders[folderId] = folder;
                 }
 
-                findings.Add(Assess(account.TargetId, rule, folder, OwnDomain(account), config.Allowlist.Domains));
+                findings.Add(Assess(account.TargetId, rule, folder, OwnDomain(account, incident), config.Allowlist.Domains));
             }
         }
 
@@ -229,8 +230,18 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
         return !AllowlistGuard.IsAllowedDomain(domain, allowed);
     }
 
-    private static string? OwnDomain(AccountEntity account) =>
-        account.Upn is { } upn ? upn[(upn.IndexOf('@', StringComparison.Ordinal) + 1)..] : null;
+    private static string? OwnDomain(AccountEntity account, IncidentContext incident)
+    {
+        var upn = account.Upn
+            ?? incident.Enrichment?.Users.FirstOrDefault(u => string.Equals(u.TargetId, account.TargetId, StringComparison.OrdinalIgnoreCase))?.UserPrincipalName;
+        if (upn is null)
+        {
+            return null;
+        }
+
+        var at = upn.IndexOf('@', StringComparison.Ordinal);
+        return at >= 0 && at < upn.Length - 1 ? upn[(at + 1)..] : null;
+    }
 }
 
 /// <summary>

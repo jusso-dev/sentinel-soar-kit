@@ -7,10 +7,25 @@ namespace Soar.Clients.Graph;
 /// <summary>Inbox rules (DESIGN.md 7.6). List: MailboxSettings.Read. Delete: MailboxSettings.ReadWrite.</summary>
 public sealed class GraphMailboxRuleClient(HttpClient http) : JsonApiClient(http, "Graph"), IMailboxRuleClient
 {
+    private const int MaxPages = 50;
+
     public async Task<IReadOnlyList<InboxRule>> ListInboxRulesAsync(string userId, CancellationToken ct)
     {
-        var node = await GetOrNullAsync($"users/{Segment(userId)}/mailFolders/inbox/messageRules", ct).ConfigureAwait(false);
-        return [.. (node?["value"]?.AsArray() ?? []).OfType<JsonObject>().Select(Map)];
+        var rules = new List<InboxRule>();
+        string? next = $"users/{Segment(userId)}/mailFolders/inbox/messageRules";
+        for (var pageNumber = 0; next is not null && pageNumber < MaxPages; pageNumber++)
+        {
+            var page = await GetOrNullAsync(next, ct).ConfigureAwait(false);
+            if (page is null)
+            {
+                break;
+            }
+
+            rules.AddRange((page["value"]?.AsArray() ?? []).OfType<JsonObject>().Select(Map));
+            next = NextLink(page);
+        }
+
+        return rules;
     }
 
     public async Task<string?> GetFolderNameAsync(string userId, string folderId, CancellationToken ct)

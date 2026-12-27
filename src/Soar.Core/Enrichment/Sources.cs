@@ -148,12 +148,12 @@ public sealed class SignInEnrichmentSource(IHuntingClient hunting, Microsoft.Ext
     public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
         config.EnrichmentCommentOn() && CanRun(incident, config);
 
-    public bool CanRun(IncidentContext incident, SoarOptions config) => Upns(incident).Count > 0;
+    public bool CanRun(IncidentContext incident, SoarOptions config) => Upns(incident, config.Enrichment.MaxEntities).Count > 0;
 
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
         var config = options.CurrentValue.Enrichment;
-        var query = HuntingQueries.SignIns(config.SignInTable, Upns(incident), config.SignInLookback);
+        var query = HuntingQueries.SignIns(config.SignInTable, Upns(incident, config.MaxEntities), config.SignInLookback);
         var rows = await hunting.QueryAsync(query, config.SignInLookback, ct).ConfigureAwait(false);
         var summaries = rows.Select(r => new SignInSummary(
             r.Str("upn") ?? "", r.Int("SignIns"), r.Int("Failures"),
@@ -163,10 +163,10 @@ public sealed class SignInEnrichmentSource(IHuntingClient hunting, Microsoft.Ext
         return incident.With(e => e with { SignIns = summaries });
     }
 
-    private static List<string> Upns(IncidentContext incident) =>
+    private static List<string> Upns(IncidentContext incident, int max) =>
         [.. incident.Accounts.Select(a => a.Upn)
             .Concat(incident.Enrichment?.Users.Select(u => u.UserPrincipalName) ?? [])
-            .OfType<string>().Where(EntityValidator.IsUpn).Distinct(StringComparer.OrdinalIgnoreCase).Take(10)];
+            .OfType<string>().Where(EntityValidator.IsUpn).Distinct(StringComparer.OrdinalIgnoreCase).Take(Math.Max(1, max))];
 }
 
 /// <summary>Device details from Defender for Endpoint (Machine.Read.All).</summary>

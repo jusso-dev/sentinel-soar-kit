@@ -568,6 +568,18 @@ jobs:
             DryRun|Off) ;;
             *) echo "::notice::Smoke test skipped: mode is $mode. It only posts fixtures in DryRun or Off."; exit 0 ;;
           esac
+          # Scope the fixture's incident ARM ID to this client's workspace so AllowedWorkspaceResourceId accepts it.
+          # shellcheck disable=SC2016 # $env:CLIENT is PowerShell, expanded by pwsh.
+          workspace=$(pwsh -NoProfile -Command '(Get-Content "clients/$env:CLIENT/soar.config.json" -Raw | ConvertFrom-Json).deployment.sentinelWorkspaceResourceId')
+          smoke_body=$(mktemp "$RUNNER_TEMP/smoke-body.XXXXXX.json")
+          WORKSPACE="$workspace" python3 -I -c '
+          import json, os, sys
+          doc = json.load(open(sys.argv[1]))
+          ws = os.environ["WORKSPACE"].rstrip("/")
+          inc = doc["object"]["id"].rsplit("/providers/Microsoft.SecurityInsights/Incidents/", 1)[1]
+          doc["object"]["id"] = f"{ws}/providers/Microsoft.SecurityInsights/Incidents/{inc}"
+          json.dump(doc, open(sys.argv[2], "w"))
+          ' tests/fixtures/incidents/identity-high.json "$smoke_body"
           token=$(az account get-access-token --scope "$RESPONDER_APP_ID_URI/.default" --query accessToken -o tsv)
           echo "::add-mask::$token"
           header=$(mktemp "$RUNNER_TEMP/hdr.XXXXXX")
@@ -578,11 +590,11 @@ jobs:
           for attempt in 1 2 3 4 5 6; do
             code=$(curl -sS -o "$RUNNER_TEMP/smoke.txt" -w '%{http_code}' --max-time 60 -X POST \
               -H @"$header" -H 'Content-Type: application/json' \
-              --data-binary @tests/fixtures/incidents/identity-high.json \
+              --data-binary @"$smoke_body" \
               "https://$FUNCTION_HOST/api/incidents/notify" || echo 000)
             case "$code" in 202) break ;; 000|5*) echo "Responder not ready (HTTP $code, attempt $attempt), retrying..."; sleep 20 ;; *) break ;; esac
           done
-          rm -f "$header"
+          rm -f "$header" "$smoke_body"
           if [ "$code" != "202" ]; then
             echo "::error::Smoke test got HTTP $code, expected 202."
             head -c 2000 "$RUNNER_TEMP/smoke.txt" || true
@@ -612,4 +624,4 @@ jobs:
           az logout >/dev/null 2>&1 || true
           az account clear >/dev/null 2>&1 || true
           if [ -n "${AZURE_CONFIG_DIR:-}" ]; then rm -rf "$AZURE_CONFIG_DIR"; fi
-          rm -f "$RUNNER_TEMP"/cb.* "$RUNNER_TEMP"/hdr.* || true
+          rm -f "$RUNNER_TEMP"/cb.* "$RUNNER_TEMP"/hdr.* "$RUNNER_TEMP"/smoke-body.* || true

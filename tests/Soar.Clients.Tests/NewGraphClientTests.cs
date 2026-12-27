@@ -53,6 +53,18 @@ public class NewGraphClientTests
     }
 
     [Fact]
+    public async Task Inbox_rules_follow_every_page()
+    {
+        _stub.Respond(HttpStatusCode.OK, $$"""{"value":[{"id":"r1","displayName":"First","isEnabled":true}],"@odata.nextLink":"{{Base}}users/u1/mailFolders/inbox/messageRules?$skip=10"}""")
+            .Respond(HttpStatusCode.OK, """{"value":[{"id":"r2","displayName":"Second","isEnabled":true}]}""");
+
+        var rules = await new GraphMailboxRuleClient(_stub.Client(Base)).ListInboxRulesAsync("u1", default);
+
+        Assert.Equal(["r1", "r2"], rules.Select(r => r.Id));
+        Assert.Equal($"{Base}users/u1/mailFolders/inbox/messageRules?$skip=10", _stub.Requests[1].Url);
+    }
+
+    [Fact]
     public async Task Inbox_rule_delete_escapes_the_rule_id()
     {
         _stub.Respond(HttpStatusCode.NoContent);

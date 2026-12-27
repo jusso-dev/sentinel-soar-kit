@@ -133,6 +133,39 @@ public class EnrichmentServiceTests
         var incident = await Enrich("breakglass", PlaybookTypes.Notify);
         Assert.Contains(incident.Enrichment!.ProtectedAccounts, a => a.Contains("protected", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task Sign_ins_respect_configured_max_entities()
+    {
+        _kit.Config.Enrichment.MaxEntities = 2;
+        var incident = Fixtures.Incident("identity-high") with
+        {
+            Accounts = [new("u1@contoso.com", null), new("u2@contoso.com", null), new("u3@contoso.com", null)],
+        };
+        await _kit.Enrichment.EnrichAsync(incident, PlaybookTypes.Notify, default);
+
+        var query = Assert.Single(_kit.Hunting.Queries).Query;
+        var b64 = query.Split('"')[1];
+        var decoded = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(b64));
+        Assert.Contains("u1@contoso.com", decoded, StringComparison.Ordinal);
+        Assert.Contains("u2@contoso.com", decoded, StringComparison.Ordinal);
+        Assert.DoesNotContain("u3@contoso.com", decoded, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Inbox_rules_use_enriched_upn_domain_when_account_only_has_object_id()
+    {
+        _kit.Config.QuickWins[QuickWins.InboxRules] = true;
+        _kit.MailboxRules.Rules[Kit.AliceId] = [FakeMailboxRules.Rule("r1", "Colleague", forwardTo: ["colleague@contoso.com"])];
+        var incident = Fixtures.Incident("identity-high") with
+        {
+            Accounts = [new(null, Kit.AliceId)],
+        };
+
+        var enriched = await _kit.Enrichment.EnrichAsync(incident, PlaybookTypes.RespondInboxRule, default);
+        var finding = Assert.Single(enriched.Enrichment!.InboxRules);
+        Assert.False(finding.Suspicious);
+    }
 }
 
 public class EmailEnrichmentTests
@@ -189,6 +222,17 @@ public class EmailEnrichmentTests
         var copyQuery = _kit.Hunting.Queries.Single(q => q.Query.Contains("EmailEvents\n", StringComparison.Ordinal) || q.Query.Contains("\nEmailEvents", StringComparison.Ordinal)).Query;
         Assert.Contains("EmailPostDeliveryEvents", copyQuery, StringComparison.Ordinal);
         Assert.DoesNotContain("evil-invoices", copyQuery, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Truncation_flag_is_preserved_even_when_an_invalid_row_is_dropped()
+    {
+        _kit.Config.Phishing.MaxCopies = 2;
+        Script(); // Returns 3 raw rows (2 valid + 1 invalid), matching MaxCopies + 1.
+
+        var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
+        Assert.True(incident.Enrichment!.Email!.CopiesTruncated);
+        Assert.Contains(incident.Enrichment.Notes, n => n.Contains("More than 2 copies", StringComparison.Ordinal));
     }
 
     [Fact]

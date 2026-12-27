@@ -25,7 +25,8 @@ public sealed class ApprovalWorkflowClient(HttpClient http, Uri workflowUrl) : I
             request.Playbook,
             request.Steps,
             request.Notes,
-            TimeoutMinutes = (int)request.Timeout.TotalMinutes,
+            // Never send PT0M when less than a minute remains (e.g. a later approval round near the deadline).
+            TimeoutMinutes = Math.Max(1, (int)Math.Ceiling(request.Timeout.TotalMinutes)),
             request.CorrelationId,
             Card = card,
         };

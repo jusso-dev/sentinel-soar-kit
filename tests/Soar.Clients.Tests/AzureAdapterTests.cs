@@ -114,6 +114,46 @@ public partial class AzureAdapterTests
         Assert.Equal(["inputs", "outputs"], props);
     }
 
+    [Fact]
+    public void Log_analytics_to_node_handles_empty_and_non_json_binary_data()
+    {
+        Assert.Null(Soar.Clients.Sentinel.LogAnalyticsClient.ToNode(BinaryData.FromString("")));
+        Assert.Null(Soar.Clients.Sentinel.LogAnalyticsClient.ToNode(BinaryData.FromString("   ")));
+        Assert.Equal("raw-text", (string?)Soar.Clients.Sentinel.LogAnalyticsClient.ToNode(BinaryData.FromString("raw-text")));
+        Assert.Equal("a", (string?)Soar.Clients.Sentinel.LogAnalyticsClient.ToNode(BinaryData.FromString("[\"a\"]"))![0]);
+    }
+
+    [Fact]
+    public async Task Log_analytics_client_throws_on_partial_failure_and_handles_empty_and_normal_tables()
+    {
+        var transport = new global::Azure.Core.Pipeline.HttpClientTransport(new HttpClient(new StubHandler()
+            .Respond(System.Net.HttpStatusCode.OK, """{"tables":[{"name":"PrimaryResult","columns":[{"name":"Title","type":"string"}],"rows":[["Hi"]]}],"error":{"code":"PartialError","message":"query timed out"}}""")
+            .Respond(System.Net.HttpStatusCode.OK, """{"tables":[]}""")
+            .Respond(System.Net.HttpStatusCode.OK, """{"tables":[{"name":"PrimaryResult","columns":[{"name":"Title","type":"string"},{"name":"Tags","type":"dynamic"}],"rows":[["Ok","[\"a\"]"]]}]}""")));
+        var logs = new global::Azure.Monitor.Query.LogsQueryClient(
+            new FakeCredential(),
+            new global::Azure.Monitor.Query.LogsQueryClientOptions { Transport = transport });
+        var client = new Soar.Clients.Sentinel.LogAnalyticsClient(logs, "ws");
+
+        var ex = await Assert.ThrowsAsync<RequestFailedException>(() => client.QueryAsync("T", TimeSpan.FromHours(1), default));
+        Assert.Contains("query timed out", ex.Message, StringComparison.Ordinal);
+
+        Assert.Empty(await client.QueryAsync("T", TimeSpan.FromHours(1), default));
+
+        var row = Assert.Single(await client.QueryAsync("T", TimeSpan.FromHours(1), default));
+        Assert.Equal("Ok", (string?)row["Title"]);
+        Assert.Equal("a", (string?)row["Tags"]![0]);
+    }
+
+    private sealed class FakeCredential : global::Azure.Core.TokenCredential
+    {
+        public override global::Azure.Core.AccessToken GetToken(global::Azure.Core.TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            new("tok", DateTimeOffset.UtcNow.AddHours(1));
+
+        public override ValueTask<global::Azure.Core.AccessToken> GetTokenAsync(global::Azure.Core.TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(new global::Azure.Core.AccessToken("tok", DateTimeOffset.UtcNow.AddHours(1)));
+    }
+
     private static string RepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

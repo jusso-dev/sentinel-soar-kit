@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Azure.Monitor.Query;
 using Azure.Monitor.Query.Models;
+using Soar.Clients.Http;
 using Soar.Core.Abstractions;
 
 namespace Soar.Clients.Sentinel;
@@ -12,7 +13,18 @@ public sealed class LogAnalyticsClient(LogsQueryClient logs, string workspaceId)
     public async Task<IReadOnlyList<JsonObject>> QueryAsync(string query, TimeSpan timespan, CancellationToken ct)
     {
         var response = await logs.QueryWorkspaceAsync(workspaceId, query, new QueryTimeRange(timespan), cancellationToken: ct).ConfigureAwait(false);
-        var table = response.Value.Table;
+        var result = response.Value;
+        if (result.Status != LogsQueryResultStatus.Success)
+        {
+            throw new ApiException($"Log Analytics query failed ({result.Status}): {result.Error?.Message ?? "unknown error"}");
+        }
+
+        if (result.AllTables.Count == 0)
+        {
+            return [];
+        }
+
+        var table = result.Table;
         var rows = new List<JsonObject>(table.Rows.Count);
         foreach (var row in table.Rows)
         {
@@ -28,11 +40,29 @@ public sealed class LogAnalyticsClient(LogsQueryClient logs, string workspaceId)
         return rows;
     }
 
-    private static JsonNode? ToNode(object? value) => value switch
+    internal static JsonNode? ToNode(object? value) => value switch
     {
         null => null,
-        BinaryData b => JsonNode.Parse(b.ToString()),
+        BinaryData b => ParseBinaryData(b),
         DateTimeOffset d => JsonValue.Create(d),
         _ => JsonSerializer.SerializeToNode(value),
     };
+
+    private static JsonNode? ParseBinaryData(BinaryData data)
+    {
+        var text = data.ToString();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonNode.Parse(text);
+        }
+        catch (JsonException)
+        {
+            return JsonValue.Create(text);
+        }
+    }
 }

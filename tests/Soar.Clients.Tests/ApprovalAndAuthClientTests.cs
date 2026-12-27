@@ -55,6 +55,20 @@ public class ApprovalWorkflowClientTests
         Assert.DoesNotContain("SECRET", ex.Message, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Unauthorized, ex.StatusCode);
     }
+
+    [Theory]
+    [InlineData(20, 1)]
+    [InlineData(61, 2)]
+    [InlineData(0, 1)]
+    public async Task Sub_minute_or_fractional_timeout_rounds_up_to_at_least_one_minute(int seconds, int expectedMinutes)
+    {
+        var stub = new StubHandler().Respond(HttpStatusCode.Accepted);
+        var req = Request() with { Timeout = TimeSpan.FromSeconds(seconds) };
+        await new ApprovalWorkflowClient(new HttpClient(stub), Trigger).RequestAsync(req, new JsonObject(), default);
+
+        var json = JsonNode.Parse(Assert.Single(stub.Requests).Body!)!;
+        Assert.Equal(expectedMinutes, (int)json["timeoutMinutes"]!);
+    }
 }
 
 public class BearerTokenHandlerTests
