@@ -5,12 +5,20 @@
 // Contributor doesn't grant. The deploy identity needs Log Analytics Contributor on the workspace, or a client
 // admin deploys this once.
 
+@minLength(4)
+@maxLength(63)
 param workspaceName string
 
 @description('Columns, shared with the DCR stream declaration so the two can never drift.')
+@minLength(1)
 param columns array
 
+@minValue(4)
+@maxValue(730)
 param retentionInDays int
+
+@minValue(4)
+@maxValue(4383)
 param totalRetentionInDays int
 
 resource workspace 'Microsoft.OperationalInsights/workspaces@2025-02-01' existing = {

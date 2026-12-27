@@ -6,9 +6,14 @@
 // doesn't change its own public access settings, but AMPLS changes Azure Monitor DNS for the whole linked
 // VNet. To verify (DESIGN.md 19): no side effects for other VNets.
 
+@minLength(1)
+@maxLength(63)
 param name string
+@minLength(1)
 param telemetryWorkspaceId string
+@minLength(1)
 param appInsightsId string
+@minLength(1)
 param auditDceId string
 
 @description('Client Sentinel workspace resource ID. Empty to leave it out of the scope.')

@@ -12,7 +12,8 @@
 targetScope = 'subscription'
 
 @description('Plans to set to Standard. Names as in Microsoft.Security/pricings.')
-param plans array = [
+@minLength(1)
+param plans string[] = [
   'AppServices'
   'KeyVaults'
   'Arm'

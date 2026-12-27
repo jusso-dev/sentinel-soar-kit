@@ -45,7 +45,7 @@ function Invoke-GitHubApi {
 
 $invariant = [cultureinfo]::InvariantCulture
 $state = [ordered]@{}
-foreach ($name in $Environments | Sort-Object -Unique) {
+foreach ($name in $Environments | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique) {
     $deployments = @(Invoke-GitHubApi "repos/$Repository/deployments?environment=$([uri]::EscapeDataString($name))&per_page=$Last")
     $state[$name] = @($deployments | Sort-Object { [datetimeoffset]::Parse($_.created_at, $invariant) } -Descending | ForEach-Object {
             # The API doesn't promise an order, so take the latest by time, breaking same-second ties by status ID. No status yet means it's just been created.

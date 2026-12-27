@@ -35,6 +35,9 @@
               "severity": {
                 "type": "string"
               },
+              "playbook": {
+                "type": "string"
+              },
               "steps": {
                 "type": "array"
               },
@@ -46,7 +49,8 @@
                 ]
               },
               "timeoutMinutes": {
-                "type": "integer"
+                "type": "integer",
+                "minimum": 1
               },
               "correlationId": {
                 "type": "string"
@@ -91,7 +95,7 @@
           }
         },
         "limit": {
-          "timeout": "@{concat('PT', string(triggerBody()?['timeoutMinutes']), 'M')}"
+          "timeout": "@{concat('PT', string(coalesce(triggerBody()?['timeoutMinutes'], 240)), 'M')}"
         }
       },
       "Send_decision_to_responder": {
@@ -115,7 +119,17 @@
           "authentication": {
             "type": "ManagedServiceIdentity",
             "audience": "@parameters('responderAudience')"
+          },
+          "retryPolicy": {
+            "type": "exponential",
+            "count": 4,
+            "interval": "PT10S",
+            "minimumInterval": "PT5S",
+            "maximumInterval": "PT2M"
           }
+        },
+        "limit": {
+          "timeout": "PT5M"
         },
         "runtimeConfiguration": {
           "secureData": {

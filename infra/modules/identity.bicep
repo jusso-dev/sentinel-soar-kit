@@ -2,9 +2,12 @@
 // are granted by a client admin with scripts/Grant-AppRoles.ps1 (DESIGN.md 10.9), not here.
 
 @description('Azure region.')
+@minLength(1)
 param location string
 
 @description('Name of the responder identity.')
+@minLength(3)
+@maxLength(128)
 param name string
 
 param tags object = {}

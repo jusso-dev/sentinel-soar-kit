@@ -23,6 +23,7 @@ jobs:
   propose:
     if: vars.GITOPS_ENABLED == 'true' && github.ref == 'refs/heads/main'
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
     permissions:
       contents: write
       pull-requests: write
@@ -44,7 +45,7 @@ jobs:
             (Get-Content $file -Raw | ConvertFrom-Json -AsHashtable).environments.Keys | ForEach-Object { "$($file.Directory.Name)-$_" }
           }
           $state = Join-Path $env:RUNNER_TEMP 'deployments.json'
-          ./scripts/Get-DeploymentState.ps1 -Repository $env:GITHUB_REPOSITORY -Environments @($names) | Set-Content $state
+          ./scripts/Get-DeploymentState.ps1 -Repository $env:GITHUB_REPOSITORY -Environments @($names | Where-Object { $_ }) | Set-Content $state
 
           $plan = @(./scripts/Get-UpdatePlan.ps1 -ReleasesPath $releases -DeploymentsPath $state)
           ConvertTo-Json -InputObject @($plan | Where-Object To) | Set-Content (Join-Path $env:RUNNER_TEMP 'updates.json')

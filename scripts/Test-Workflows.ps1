@@ -7,6 +7,9 @@
       - every .json file parses;
       - every workflow.json has at least one trigger under definition.triggers;
       - every connection referenceName a workflow uses is defined in connections.json;
+      - every @parameters('...') reference a workflow uses is defined in parameters.json;
+      - every Request, Http, ApiConnection and ApiConnectionWebhook trigger or action obfuscates both inputs and outputs
+        in run history via runtimeConfiguration.secureData;
       - the trigger workflows (notify and respond-*) are identical except for their own folder name, so a fix
         made to one isn't missed in the others.
 .EXAMPLE
@@ -47,6 +50,45 @@ function Get-ReferenceName {
     }
 }
 
+# Every @parameters('...') name referenced anywhere in a parsed JSON document.
+function Get-ParameterReference {
+    param($Node)
+    if ($Node -is [System.Collections.IDictionary]) {
+        foreach ($val in $Node.Values) { Get-ParameterReference $val }
+    }
+    elseif ($Node -is [System.Collections.IList]) {
+        foreach ($item in $Node) { Get-ParameterReference $item }
+    }
+    elseif ($Node -is [string]) {
+        foreach ($match in [regex]::Matches($Node, "parameters\('([^']+)'\)")) {
+            $match.Groups[1].Value
+        }
+    }
+}
+
+# Walks a triggers or actions dictionary (including nested If/else/Scope actions) and yields each named operation.
+function Get-WorkflowOperation {
+    param([System.Collections.IDictionary] $Operations)
+    if (-not $Operations) { return }
+    foreach ($name in $Operations.Keys) {
+        $op = $Operations[$name]
+        if ($op -isnot [System.Collections.IDictionary]) { continue }
+        [pscustomobject]@{ Name = $name; Definition = $op }
+        if ($op.ContainsKey('actions') -and $op['actions'] -is [System.Collections.IDictionary]) {
+            Get-WorkflowOperation $op['actions']
+        }
+        if ($op.ContainsKey('else') -and $op['else'] -is [System.Collections.IDictionary] -and $op['else'].ContainsKey('actions')) {
+            Get-WorkflowOperation $op['else']['actions']
+        }
+    }
+}
+
+function Test-SecureData {
+    param([System.Collections.IDictionary] $Operation)
+    $props = @($Operation['runtimeConfiguration']?['secureData']?['properties'])
+    return ('inputs' -in $props) -and ('outputs' -in $props)
+}
+
 if (-not (Test-Path -LiteralPath $workflowsRoot)) {
     Write-Host "FAIL  $workflowsRoot not found"
     exit 1
@@ -75,7 +117,19 @@ if (Test-Path -LiteralPath $connectionsPath) {
     }
 }
 
-# 2 and 3. Triggers and connection references.
+# Parameter names from parameters.json.
+$parametersPath = Join-Path $workflowsRoot 'parameters.json'
+$parameterNames = @()
+if (Test-Path -LiteralPath $parametersPath) {
+    $parametersDoc = $parsed[(Resolve-Path -LiteralPath $parametersPath).Path]
+    if ($parametersDoc -is [System.Collections.IDictionary]) {
+        $parameterNames = @($parametersDoc.Keys)
+    }
+}
+
+$sensitiveOperationTypes = @('Request', 'Http', 'ApiConnection', 'ApiConnectionWebhook')
+
+# 2, 3, 4 and 5. Triggers, connection references, parameter references, and secureData.
 $workflowFiles = @(Get-ChildItem -Path $workflowsRoot -Filter 'workflow.json' -Recurse -File)
 foreach ($file in $workflowFiles) {
     $doc = $parsed[$file.FullName]
@@ -87,6 +141,16 @@ foreach ($file in $workflowFiles) {
     }
     foreach ($ref in @(Get-ReferenceName $doc | Sort-Object -Unique)) {
         if ($ref -notin $connectionNames) { $problems += "connection '$ref' isn't defined in connections.json" }
+    }
+    foreach ($paramRef in @(Get-ParameterReference $doc | Sort-Object -Unique)) {
+        if ($paramRef -notin $parameterNames) { $problems += "parameter '$paramRef' isn't defined in parameters.json" }
+    }
+    $actions = $doc['definition']?['actions']
+    foreach ($op in @(Get-WorkflowOperation $triggers) + @(Get-WorkflowOperation $actions)) {
+        $opType = $op.Definition['type']
+        if ($opType -in $sensitiveOperationTypes -and -not (Test-SecureData $op.Definition)) {
+            $problems += "operation '$($op.Name)' ($opType) must set runtimeConfiguration.secureData.properties to include inputs and outputs"
+        }
     }
     Write-Result $file.FullName $problems
 }

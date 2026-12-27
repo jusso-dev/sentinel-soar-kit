@@ -2,7 +2,8 @@
 // doesn't touch the client's other storage. Malware scanning and sensitive data discovery are off: the SOAR
 // accounts hold host state, not uploads. To verify current per-account pricing.
 
-param storageAccountNames array
+@minLength(1)
+param storageAccountNames string[]
 
 resource accounts 'Microsoft.Storage/storageAccounts@2024-01-01' existing = [for name in storageAccountNames: {
   name: name

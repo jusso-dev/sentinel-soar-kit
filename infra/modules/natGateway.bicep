@@ -1,6 +1,10 @@
 // Standard tier egress (DESIGN.md 10.5): fixed outbound IP for the integration and runner subnets.
 
+@minLength(1)
 param location string
+
+@minLength(1)
+@maxLength(76)
 param name string
 param tags object = {}
 

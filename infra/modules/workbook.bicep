@@ -5,10 +5,13 @@
 // It lives in the SOAR resource group, because the deploy identity's Sentinel role covers the workspace, not its
 // resource group. Open it from Azure Monitor > Workbooks, or the workbookId output.
 
+@minLength(1)
 param location string
+@minLength(1)
 param displayName string
 
 @description('Client Sentinel workspace resource ID.')
+@minLength(1)
 param sentinelWorkspaceResourceId string
 
 param tags object = {}

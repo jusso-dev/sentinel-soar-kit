@@ -60,9 +60,14 @@ Describe 'Set-SoarConfig' {
         @{ Change = 'allow-domain'; Value = 'com' }
         @{ Change = 'allow-domain'; Value = 'com.au' }
         @{ Change = 'allow-domain'; Value = '*.example.com' }
+        @{ Change = 'allow-domain'; Value = (('a' * 60 + '.') * 4 + 'example.com') }
         @{ Change = 'allow-ip'; Value = '0.0.0.0/0' }
         @{ Change = 'allow-ip'; Value = '10.0.0.0/8' }
         @{ Change = 'allow-ip'; Value = '::/0' }
+        @{ Change = 'allow-ip'; Value = '::ffff:0.0.0.0/96' }
+        @{ Change = 'allow-ip'; Value = '::ffff:10.0.0.0/104' }
+        @{ Change = 'allow-ip'; Value = '::ffff:0:0/96' }
+        @{ Change = 'allow-ip'; Value = '010.0.0.1/24' }
         @{ Change = 'allow-ip'; Value = '1.2.3.4/33' }
         @{ Change = 'allow-ip'; Value = '203.0.113.0/24/32' }
         @{ Change = 'allow-ip'; Value = '12345' }
@@ -73,6 +78,7 @@ Describe 'Set-SoarConfig' {
         @{ Change = 'protect-device'; Value = '../x' }
         @{ Change = 'known-benign'; Value = '*' }
         @{ Change = 'known-benign'; Value = '*malware*' }
+        @{ Change = 'known-benign'; Value = ('Backup job ' + ('x' * 300)) }
         @{ Change = 'playbook'; Value = 'nope' }
         @{ Change = 'playbook'; Value = '../clients/acme/soar.config' }
         @{ Change = 'playbook'; Value = 'catalog' }
@@ -80,6 +86,13 @@ Describe 'Set-SoarConfig' {
         $before = Get-Content "$script:Root/clients/acme/soar.config.json" -Raw
         { & $script:Set -Client acme -Change $Change -Value $Value -Mode DryRun -Owner a@contoso.com -Root $script:Root } | Should -Throw
         Get-Content "$script:Root/clients/acme/soar.config.json" -Raw | Should -BeExactly $before
+    }
+
+    It 'trims owner whitespace on known-benign and accepts narrow IPv4-mapped IPv6 ranges' {
+        (& $script:Set -Client acme -Change known-benign -Value 'Nightly scanner *' -Owner '  secops@contoso.com  ' -Root $script:Root).Changed | Should -BeTrue
+        (Get-Config $script:Root).noiseReduction.knownBenign[-1].owner | Should -Be 'secops@contoso.com'
+        (& $script:Set -Client acme -Change allow-ip -Value '::ffff:203.0.113.0/120' -Root $script:Root).Changed | Should -BeTrue
+        (Get-Config $script:Root).allowlist.ipRanges | Should -Contain '::ffff:203.0.113.0/120'
     }
 
     It 'needs an owner for a known-benign rule, a mode for a playbook, and a real client' {
@@ -114,6 +127,8 @@ Describe 'Read-ChangeRequest' {
         { & $script:Read -Body (New-Body -Change 'Delete everything') } | Should -Throw "*isn't a change*"
         { & $script:Read -Body (New-Body -Value "a`nb") } | Should -Throw '*one line*'
         { & $script:Read -Body (New-Body -Owner "a@contoso.com`nsecond line") } | Should -Throw '*one line*'
+        { & $script:Read -Body (New-Body -Mode "DryRun`nsecond line") } | Should -Throw '*one line*'
+        { & $script:Read -Body ((New-Body).Replace("acme", '_No response_')) } | Should -Throw '*no client*'
         { & $script:Read -Body ((New-Body).Replace("acme", "acme`rsecond")) } | Should -Throw '*one line*'
     }
 

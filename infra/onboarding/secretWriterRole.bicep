@@ -10,6 +10,8 @@
 targetScope = 'subscription'
 
 @description('The SOAR resource group. The role can only be assigned inside it.')
+@minLength(1)
+@maxLength(90)
 param soarResourceGroupName string
 
 var roleName = 'SOAR Key Vault Secret Writer (${soarResourceGroupName})'

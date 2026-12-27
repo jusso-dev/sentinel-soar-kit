@@ -1,6 +1,7 @@
 // CanNotDelete locks on the SOAR resource group and the VNet (DESIGN.md 10.8). The deploy pipeline never
 // removes locks; deleting resources is a manual, PIM-gated job.
 
+@maxLength(64)
 param vnetName string = ''
 
 resource groupLock 'Microsoft.Authorization/locks@2020-05-01' = {

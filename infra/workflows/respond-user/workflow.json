@@ -15,6 +15,14 @@
             "callback_url": "@{listCallbackUrl()}"
           },
           "path": "/incident-creation"
+        },
+        "runtimeConfiguration": {
+          "secureData": {
+            "properties": [
+              "inputs",
+              "outputs"
+            ]
+          }
         }
       }
     },
@@ -32,6 +40,24 @@
           "authentication": {
             "type": "ManagedServiceIdentity",
             "audience": "@parameters('responderAudience')"
+          },
+          "retryPolicy": {
+            "type": "exponential",
+            "count": 4,
+            "interval": "PT10S",
+            "minimumInterval": "PT5S",
+            "maximumInterval": "PT2M"
+          }
+        },
+        "limit": {
+          "timeout": "PT5M"
+        },
+        "runtimeConfiguration": {
+          "secureData": {
+            "properties": [
+              "inputs",
+              "outputs"
+            ]
           }
         },
         "operationOptions": "DisableAsyncPattern"

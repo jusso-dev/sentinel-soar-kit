@@ -66,6 +66,20 @@ Describe 'Test-Workflows' {
         $LASTEXITCODE | Should -Be 0
     }
 
+    It 'fails when a workflow references a parameter parameters.json doesn''t define' {
+        $root = Copy-WorkflowRoot
+        Edit-Workflow -Root $root -Name 'post-card' -Change { param($d) $d.definition.actions.Post_card_in_a_chat_or_channel.inputs.body.recipient.groupId = "@parameters('missingParam')" }
+        $null = & $script:Script -Root $root
+        $LASTEXITCODE | Should -Be 1
+    }
+
+    It 'fails when a sensitive action or trigger lacks secureData for inputs and outputs' {
+        $root = Copy-WorkflowRoot
+        Edit-Workflow -Root $root -Name 'approval' -Change { param($d) $d.definition.actions.Send_decision_to_responder.Remove('runtimeConfiguration') }
+        $null = & $script:Script -Root $root
+        $LASTEXITCODE | Should -Be 1
+    }
+
     It 'fails when notify/workflow.json is missing' {
         $root = Copy-WorkflowRoot
         Remove-Item -LiteralPath (Join-Path $root 'infra/workflows/notify') -Recurse

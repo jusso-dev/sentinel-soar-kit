@@ -5,16 +5,23 @@
 // Alerts live in monitoringAlerts.bicep: they need the Function and Logic App IDs, and those apps need the
 // connection string from here, so one module would make a dependency cycle.
 
+@minLength(1)
 param location string
 
 @description('Telemetry workspace name. DESIGN.md 10.6 calls it law-soar-telemetry.')
+@minLength(4)
+@maxLength(63)
 param workspaceName string
 
+@minLength(1)
+@maxLength(260)
 param appInsightsName string
 
 @description('False only for tier none.')
 param isPrivate bool
 
+@minValue(30)
+@maxValue(730)
 param retentionInDays int = 30
 
 param tags object = {}

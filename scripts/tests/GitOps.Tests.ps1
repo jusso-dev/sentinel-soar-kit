@@ -319,6 +319,23 @@ $global:LASTEXITCODE = 0
 }
 
 Describe 'Get-DeploymentState' {
+    It 'ignores null or whitespace environment entries without calling gh' {
+        $ghStub = Join-Path $TestDrive 'gh-empty'
+        Set-Content -LiteralPath $ghStub -Value "#!/bin/sh`nexit 99`n"
+        chmod +x $ghStub
+        $stubDir = Join-Path $TestDrive "empty-$([guid]::NewGuid())"
+        $null = New-Item -ItemType Directory -Path $stubDir
+        Copy-Item -LiteralPath $ghStub -Destination (Join-Path $stubDir 'gh')
+        $oldPath = $env:PATH
+        try {
+            $env:PATH = "$stubDir$([System.IO.Path]::PathSeparator)$oldPath"
+            $json = & (Join-Path $script:ScriptsRoot 'Get-DeploymentState.ps1') -Repository 'owner/repo' -Environments @($null, '', '   ')
+            $parsed = $json | ConvertFrom-Json -AsHashtable
+            $parsed.Count | Should -Be 0
+        }
+        finally { $env:PATH = $oldPath }
+    }
+
     It 'breaks same-second status ties using the numeric status ID' {
         $ghStub = Join-Path $TestDrive 'gh'
         Set-Content -LiteralPath $ghStub -Value @'

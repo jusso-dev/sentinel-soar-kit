@@ -69,6 +69,7 @@ $path = Join-Path $Root "clients/$Client/soar.config.json"
 if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "There's no client called '$Client'." }
 $config = Read-SoarJson -Path $path
 $Value = "$Value".Trim()
+$Owner = "$Owner".Trim()
 
 if ($Change -ne 'mode' -and -not $Value) { throw "'$Change' needs a value." }
 if ($Change -in 'mode', 'playbook' -and -not $Mode) { throw "'$Change' needs a mode: Off, DryRun, ApprovalOnly or Enforce." }
@@ -115,7 +116,7 @@ $summary = switch ($Change) {
     'allow-domain' {
         $Value = $Value.ToLowerInvariant()
         # A bare suffix such as com or com.au would switch blocking off for most of the internet.
-        if ($Value -notmatch '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$' -or $Value -match '^(com|co|net|org|gov|edu|ac)\.[a-z]{2}$') {
+        if ($Value.Length -gt 253 -or $Value -notmatch '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$' -or $Value -match '^(com|co|net|org|gov|edu|ac)\.[a-z]{2}$') {
             throw "'$Value' isn't a domain that can be allowed. Use the full name, for example partner.example."
         }
         $changed = Add-ToList -Section 'allowlist' -Name 'domains' -Item $Value
@@ -131,12 +132,15 @@ $summary = switch ($Change) {
             throw "'$Value' isn't an IP address or range."
         }
         $v4 = $ip.AddressFamily -eq 'InterNetwork'
-        if ($v4 -and $address -notmatch '^(\d{1,3}\.){3}\d{1,3}$') {
+        if ($v4 -and ($address -notmatch '^(\d{1,3}\.){3}\d{1,3}$' -or $address -match '(^|\.)0\d')) {
             throw "'$Value' isn't an IP address or range."
         }
         $size = $null -eq $bits ? ($v4 ? 32 : 128) : [int]$bits
         if ($size -gt ($v4 ? 32 : 128)) { throw "'$Value' isn't an IP address or range." }
-        if ($size -lt ($v4 ? 16 : 32)) { throw "$Value is too wide to allow. The widest is $($v4 ? '/16' : '/32')." }
+        if ($ip.IsIPv4MappedToIPv6) {
+            if ($size -lt 112) { throw "$Value is too wide to allow. IPv4-mapped ranges must be /112 or narrower (equivalent to IPv4 /16)." }
+        }
+        elseif ($size -lt ($v4 ? 16 : 32)) { throw "$Value is too wide to allow. The widest is $($v4 ? '/16' : '/32')." }
         $changed = Add-ToList -Section 'allowlist' -Name 'ipRanges' -Item $Value
         "Never block $Value for $Client"
     }
@@ -159,6 +163,7 @@ $summary = switch ($Change) {
         "Never act on device $Value for $Client"
     }
     'known-benign' {
+        if ($Value.Length -gt 300) { throw "'$Value' is too long (maximum 300 characters)." }
         if (($Value -replace '[*?\s]', '').Length -lt 6) { throw "'$Value' is too general. It must have at least 6 characters besides * and ?." }
         if ($Value.StartsWith('*') -and $Value.EndsWith('*')) { throw "'$Value' matches anywhere in an alert's name, which is too broad. Give the start or the end of the name exactly." }
         if ($Owner -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') { throw 'A known-benign rule needs an owner (an email address), who answers for it.' }

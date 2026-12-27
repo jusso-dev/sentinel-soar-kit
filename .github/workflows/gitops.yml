@@ -42,6 +42,7 @@ jobs:
       group: gitops-plan
       cancel-in-progress: false
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
     permissions:
       contents: read
       deployments: read
@@ -70,7 +71,7 @@ jobs:
             }
           }
           $state = Join-Path $env:RUNNER_TEMP 'deployments.json'
-          ./scripts/Get-DeploymentState.ps1 -Repository $env:GITHUB_REPOSITORY -Environments @($names) | Set-Content $state
+          ./scripts/Get-DeploymentState.ps1 -Repository $env:GITHUB_REPOSITORY -Environments @($names | Where-Object { $_ }) | Set-Content $state
 
           $plan = @(./scripts/Get-GitOpsPlan.ps1 -DeploymentsPath $state -Client $env:CLIENT -Force:($env:FORCE -eq 'true'))
           foreach ($action in 'deploy', 'playbooks') {

@@ -2,11 +2,14 @@
 // client's central DNS resource group when network.centralPrivateDnsResourceGroupId is set (onboarding
 // question 14). In the central case the zones must already exist; this module only adds the VNet links.
 
+@minLength(1)
 param vnetId string
 
 @description('Create the zones. False when linking to the client\'s existing central zones.')
 param createZones bool = true
 
+@minLength(1)
+@maxLength(80)
 param linkName string
 
 param tags object = {}

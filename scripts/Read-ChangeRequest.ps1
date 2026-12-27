@@ -51,6 +51,7 @@ $choice = Get-Answer 'What do you want to change?'
 if (-not $changes.ContainsKey($choice)) { throw "'$choice' isn't a change this form can make." }
 
 $client = Get-Answer 'Client'
+if (-not $client) { throw 'The form has no client. Fill in the Client field.' }
 if ($client.Contains("`n")) { throw 'The client must be one line.' }
 $result = @{ Client = $client; Change = $changes[$choice] }
 $value = Get-Answer 'Value'
@@ -60,6 +61,7 @@ if ($value) {
 }
 $mode = Get-Answer 'Mode'
 if ($mode -and $mode -ne 'Not needed') {
+    if ($mode.Contains("`n")) { throw 'The mode must be one line.' }
     # "DryRun: say what it would do" -> DryRun
     $result.Mode = ($mode -split ':', 2)[0].Trim()
 }

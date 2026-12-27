@@ -7,20 +7,31 @@
 // Columns are exactly 9.5 and match Soar.Core.Audit.AuditRecord. The stream name matches
 // Soar:Clients:AuditStreamName.
 
+@minLength(1)
 param location string
+@minLength(1)
 param dceName string
+@minLength(1)
 param dcrName string
 
 @description('Client Sentinel workspace resource ID.')
+@minLength(1)
 param sentinelWorkspaceResourceId string
 
 @description('Principal ID of id-soar-responder.')
+@minLength(36)
+@maxLength(36)
 param responderPrincipalId string
 
 @description('False only for tier none: the DCE stays public. Private tiers reach it through AMPLS.')
 param isPrivate bool
 
+@minValue(4)
+@maxValue(730)
 param retentionInDays int = 90
+
+@minValue(4)
+@maxValue(4383)
 param totalRetentionInDays int = 730
 
 param tags object = {}

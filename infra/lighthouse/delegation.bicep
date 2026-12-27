@@ -18,14 +18,24 @@
 targetScope = 'subscription'
 
 @description('MSP (managing) tenant ID.')
+@minLength(36)
+@maxLength(36)
 param managedByTenantId string
 
 @description('SOAR resource group in the client subscription, for example rg-soar-prod.')
+@minLength(1)
+@maxLength(90)
 param resourceGroupName string
 
 @description('Entra group object IDs in the MSP tenant.')
+@minLength(36)
+@maxLength(36)
 param engineersGroupId string
+@minLength(36)
+@maxLength(36)
 param readersGroupId string
+@minLength(36)
+@maxLength(36)
 param deployGroupId string
 
 @description('Approver group in the MSP tenant for eligible activations. Empty means no approval step, just MFA and justification.')
@@ -34,9 +44,12 @@ param approversGroupId string = ''
 @description('Use PIM-eligible authorisations for engineer and deploy roles.')
 param useEligible bool = true
 
-@description('Maximum activation duration for eligible roles (ISO 8601).')
+@description('Maximum activation duration for eligible roles (ISO 8601). Azure Lighthouse allows PT30M to PT8H.')
+@allowed([ 'PT30M', 'PT1H', 'PT2H', 'PT3H', 'PT4H', 'PT5H', 'PT6H', 'PT7H', 'PT8H' ])
 param maxActivationDuration string = 'PT8H'
 
+@minLength(1)
+@maxLength(64)
 param offerName string = 'Sentinel SOAR kit'
 param offerDescription string = 'MSP operation of the client SOAR deployment (Sentinel automation, Logic Apps, responder Function app).'
 
@@ -108,7 +121,6 @@ var eligibleBaseline = [
 var approvalPolicy = empty(approversGroupId) ? {
   multiFactorAuthProvider: 'Azure'
   maximumActivationDuration: maxActivationDuration
-  managedByTenantApprovers: null
 } : {
   multiFactorAuthProvider: 'Azure'
   maximumActivationDuration: maxActivationDuration
