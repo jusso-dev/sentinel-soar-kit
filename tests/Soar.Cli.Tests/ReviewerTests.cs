@@ -152,6 +152,39 @@ public sealed class ReviewerTests : IDisposable
         // Non-object previous JSON shouldn't crash ChangedSettings.
         var weirdBeforeText = Reviewer.Review(repo, ["clients/acme/soar.config.json"], _ => "[]", new PlaybookTester(_root));
         Assert.Contains("### Client: acme", weirdBeforeText, StringComparison.Ordinal);
+
+        // Invalid previous JSON and unchanged client config both report cleanly.
+        var badBefore = Reviewer.Review(repo, ["clients/acme/soar.config.json"], _ => "{ bad", new PlaybookTester(_root));
+        Assert.Contains("### Client: acme", badBefore, StringComparison.Ordinal);
+
+        var sameClient = Client("\"a-a\": \"DryRun\"", mode: "DryRun");
+        var sameRepo = SetupRepo(new() { ["playbooks/a-a.json"] = Playbook("a-a"), ["clients/acme/soar.config.json"] = sameClient });
+        var unchanged = Reviewer.Review(sameRepo, ["clients/acme/soar.config.json"], _ => sameClient, new PlaybookTester(_root));
+        Assert.Contains("No change in what runs.", unchanged, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Review_handles_symlinked_release_file_and_minor_or_unprefixed_versions()
+    {
+        var outside = Path.Combine(_root, "outside-release.json");
+        File.WriteAllText(outside, """{ "updates": { "automatic": true }, "environments": { "prod": { "version": "v1.0.0" } } }""");
+        var repo = SetupRepo(new()
+        {
+            ["clients/minor/release.json"] = """{ "updates": { "automatic": true }, "environments": { "prod": { "version": "v1.2.0" }, "pilot": { "version": "2.0.0" } } }""",
+        });
+        Directory.CreateDirectory(Path.Combine(_root, "clients", "linked"));
+        File.CreateSymbolicLink(Path.Combine(_root, "clients", "linked", "release.json"), outside);
+
+        var text = Reviewer.Review(
+            repo,
+            ["clients/linked/release.json", "clients/minor/release.json"],
+            p => p.Contains("minor", StringComparison.Ordinal)
+                ? """{ "updates": { "automatic": true }, "environments": { "prod": { "version": "v1.1.0" }, "pilot": { "version": "1.0.0" } } }"""
+                : null,
+            new PlaybookTester(_root));
+        Assert.Contains("couldn't be read: Symlinks aren't allowed", text, StringComparison.Ordinal);
+        Assert.Contains("Environment `prod`: v1.1.0 → **v1.2.0**", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("jumps a major version", text, StringComparison.Ordinal);
     }
 
     [Fact]

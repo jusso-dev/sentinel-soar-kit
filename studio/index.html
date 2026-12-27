@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to builder</a>
   <header class="top">
     <div>
       <h1>SOAR playbook builder</h1>
@@ -18,11 +19,12 @@
     <div class="row">
       <button type="button" id="open">Open a playbook</button>
       <button type="button" id="reset">Start again</button>
-      <input type="file" id="file" accept=".json,application/json" hidden>
+      <input type="file" id="file" accept=".json,application/json" aria-label="Open a playbook JSON file" hidden>
     </div>
   </header>
+  <p id="open-error" class="banner-error" role="alert" hidden></p>
 
-  <main>
+  <main id="main">
     <form id="form" autocomplete="off" novalidate>
       <section aria-labelledby="h-about">
         <h2 id="h-about">What is it?</h2>
@@ -61,23 +63,23 @@
       </div>
       <div class="card">
         <h2>Test</h2>
-        <p id="test-status" class="hint"></p>
+        <p id="test-status" class="hint" role="status" aria-live="polite"></p>
         <button type="button" id="write-test">Write a test for me</button>
       </div>
       <div class="card">
         <h2>Send it for approval</h2>
         <label for="repo">GitHub repository</label>
-        <input id="repo" placeholder="owner/repository" spellcheck="false">
+        <input id="repo" placeholder="owner/repository" spellcheck="false" aria-describedby="send-status">
         <div class="row">
           <button type="button" id="github" class="primary">Create on GitHub</button>
           <button type="button" id="copy">Copy</button>
           <button type="button" id="download">Download</button>
         </div>
-        <p id="send-status" class="hint" role="status">On GitHub, choose "Create a new branch and start a pull request".</p>
+        <p id="send-status" class="hint" role="status" aria-live="polite">On GitHub, choose "Create a new branch and start a pull request".</p>
       </div>
       <details class="card">
         <summary>The file</summary>
-        <pre id="json" tabindex="0"></pre>
+        <pre id="json" tabindex="0" aria-label="Generated playbook JSON"></pre>
       </details>
     </aside>
   </main>

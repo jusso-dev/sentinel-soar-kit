@@ -45,11 +45,12 @@ public sealed class ProgramCliTests : IDisposable
     {
         Assert.Equal(2, Run([]).Code);
         Assert.Equal(2, Run(["unknown"]).Code);
-        Assert.Equal(2, Run(["check", "extra"]).Code);
+        Assert.Equal(2, Run(["review", "extra"]).Code);
         Assert.Equal(2, Run(["check", "--base", "main"]).Code);
         Assert.Equal(2, Run(["check", "--bogus"]).Code);
         Assert.Equal(2, Run(["check", "--root"]).Code);
         Assert.Equal(2, Run(["check", "--root", ""]).Code);
+        Assert.Equal(2, Run(["check", "playbooks/a.json", "--root", ""]).Code);
         Assert.Equal(2, Run(["explain"]).Code);
         Assert.Equal(2, Run(["try"]).Code);
         Assert.Equal(2, Run(["new"]).Code);
@@ -82,6 +83,56 @@ public sealed class ProgramCliTests : IDisposable
         Assert.Contains("::error file=playbooks/failing-test.json::Test \"fail\":", fail.Out, StringComparison.Ordinal);
         Assert.Contains("::warning file=playbooks/no-tests.json::", fail.Out, StringComparison.Ordinal);
         Assert.Contains("Fix the lines marked FAIL.", fail.Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Check_supports_single_file_and_json_output_modes()
+    {
+        Write("playbooks/good.json", Playbook("good"));
+        Write("playbooks/bad.json", Playbook("bad", steps: """{ "do": "nope" }"""));
+        Write("playbooks/warn-only.json", Playbook("warn-only", tests: ""));
+        Write("clients/acme/soar.config.json", Client("\"good\": \"Enforce\", \"missing\": \"DryRun\""));
+
+        // Full repo JSON output.
+        var repoJson = Run(["check", "--json", "--root", _root]);
+        Assert.Equal(1, repoJson.Code);
+        var rootDoc = System.Text.Json.Nodes.JsonNode.Parse(repoJson.Out)!.AsObject();
+        Assert.False((bool)rootDoc["ok"]!);
+        Assert.Equal(3, rootDoc["playbooks"]!.AsArray().Count);
+        Assert.Single(rootDoc["clients"]!.AsArray());
+        Assert.Equal("Enforce", (string?)rootDoc["clients"]![0]!["playbooks"]!["good"]);
+        Assert.Equal("warning", (string?)rootDoc["playbooks"]!.AsArray().Single(n => (string?)n!["id"] == "warn-only")!["issues"]![0]!["severity"]);
+
+        // Single-file check by repo-relative path + --json.
+        var singleOk = Run(["check", "playbooks/good.json", "--json", "--root", _root]);
+        Assert.Equal(0, singleOk.Code);
+        var singleDoc = System.Text.Json.Nodes.JsonNode.Parse(singleOk.Out)!.AsObject();
+        Assert.True((bool)singleDoc["ok"]!);
+        Assert.Equal("playbooks/good.json", (string?)singleDoc["playbooks"]![0]!["path"]);
+        Assert.Empty(singleDoc["clients"]!.AsArray());
+
+        // Single-file check by absolute path outside any repo (no --root).
+        var standalone = Path.Combine(_root, "standalone.json");
+        File.WriteAllText(standalone, Playbook("standalone"));
+        var outside = Run(["check", standalone], cwd: _root);
+        Assert.Equal(0, outside.Code);
+        Assert.Contains("ok  ", outside.Out, StringComparison.Ordinal);
+
+        // Single-file check failing, symlinked, missing, folder, and invalid path.
+        var singleBad = Run(["check", "playbooks/bad.json", "--root", _root]);
+        Assert.Equal(1, singleBad.Code);
+        Assert.Contains("FAIL  playbooks/bad.json", singleBad.Out, StringComparison.Ordinal);
+
+        var linked = Path.Combine(_root, "playbooks", "linked.json");
+        File.CreateSymbolicLink(linked, standalone);
+        var symRes = Run(["check", "playbooks/linked.json", "--root", _root]);
+        Assert.Equal(1, symRes.Code);
+        Assert.Contains("Symlinks aren't allowed", symRes.Out, StringComparison.Ordinal);
+
+        Assert.Equal(2, Run(["check", "playbooks/does-not-exist.json", "--root", _root]).Code);
+        Assert.Equal(2, Run(["check", "playbooks", "--root", _root]).Code);
+        Assert.Equal(2, Run(["check", "bad\0file.json", "--root", _root]).Code);
+        Assert.Equal(2, Run(["check", "   ", "--root", _root]).Code);
     }
 
     [Fact]

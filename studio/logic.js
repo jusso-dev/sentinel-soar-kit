@@ -266,17 +266,17 @@
         if (query[i] === '@' && (query[i + 1] === '"' || query[i + 1] === '\'')) {
           const q = query[i + 1];
           let j = i + 2;
-          while (j < query.length) {
+          while (j < query.length && query[j] !== '\r' && query[j] !== '\n') {
             if (query[j] === q) { if (query[j + 1] === q) { j += 2; continue; } break; }
             j++;
           }
-          if (j < query.length) { out += '""'; i = j + 1; continue; }
+          if (j < query.length && query[j] === q) { out += '""'; i = j + 1; continue; }
         }
         if (query[i] === '"' || query[i] === '\'') {
           const q = query[i];
           let j = i + 1;
           while (j < query.length && query[j] !== '\r' && query[j] !== '\n') {
-            if (query[j] === '\\' && j + 1 < query.length) { j += 2; continue; }
+            if (query[j] === '\\' && j + 1 < query.length && query[j + 1] !== '\r' && query[j + 1] !== '\n') { j += 2; continue; }
             if (query[j] === q) break;
             j++;
           }

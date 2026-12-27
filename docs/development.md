@@ -34,6 +34,7 @@ JSON playbooks and the builder page:
 
 ```sh
 dotnet run --project tools/soar -- check             # every playbook, client list and playbook test
+dotnet run --project tools/soar -- check --json      # the same as JSON, for scripts (exit code 1 when something fails)
 dotnet run --project tools/soar -- catalog           # after changing PlaybookActions or PlaybookFacts
 dotnet build tools/soar -c Release && node --test studio/logic.test.js
 ```

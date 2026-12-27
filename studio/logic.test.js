@@ -146,6 +146,9 @@ test('validates KQL lookup rules and limits with C# LookupQuery.Check parity', (
   assert.match(withQuery('SigninLogs | evaluate'), /without one of the allowed plugins/);
   assert.match(withQuery('SigninLogs | evaluate http_request("https://x")'), /http_request/);
   assert.match(withQuery('SigninLogs | evaluate bag_unpack(d) | evaluate r("x")'), /r plugin/);
+  // Backslash before newline or unclosed verbatim string across lines must not mask commands:
+  assert.match(withQuery('SigninLogs | where x == "\\\n; .drop table T\n"'), /management command/);
+  assert.match(withQuery('SigninLogs | where x == @"\n; .drop table T\n"'), /management command/);
   // Allowed plugins, strings containing forbidden words, multi-line & verbatim strings must pass:
   assert.equal(withQuery('SigninLogs | where Msg != "cluster(\'x\'); .drop" | evaluate bag_unpack(Details)'), '');
   assert.equal(withQuery('SigninLogs | where Msg != @"a""b; .drop" | where Raw != ```.show; cluster("x")``` | where T != ~~~workspace("y")~~~'), '');
@@ -237,15 +240,84 @@ test('lookup column operators include doesNotContain and writeTest handles edge 
   assert.ok(clickers.expect.automatic.includes('revoke-sessions'));
 });
 
-test('studio page has strict CSP and never uses unsafe HTML sinks', () => {
+test('studio page has strict CSP, accessibility landmarks, and never uses unsafe HTML sinks', () => {
   const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
   const logicJs = fs.readFileSync(path.join(__dirname, 'logic.js'), 'utf8');
+  assert.match(html, /<html lang="en">/);
   assert.match(html, /Content-Security-Policy[^>]*default-src 'none'/);
+  assert.match(html, /Content-Security-Policy[^>]*base-uri 'none'/);
+  assert.match(html, /Content-Security-Policy[^>]*form-action 'none'/);
   assert.match(html, /referrer[^>]*no-referrer/);
+  assert.match(html, /class="skip-link" href="#main"/);
+  assert.match(html, /<main id="main">/);
+  assert.match(html, /id="open-error"[^>]*role="alert"/);
+  assert.match(html, /id="test-status"[^>]*role="status"/);
+  assert.match(html, /id="json"[^>]*aria-label=/);
+  // Inline errors redraw on every keystroke, so they must not be live regions.
+  assert.doesNotMatch(appJs, /'data-errors': where[^}]*(role|aria-live)/);
+  // Every section aria-labelledby points to an existing heading ID.
+  for (const m of html.matchAll(/<section\s+aria-labelledby="([^"]+)"/g)) {
+    assert.match(html, new RegExp(`id="${m[1]}"`), m[1]);
+  }
+  // No inline event handlers or javascript: URLs in HTML.
+  assert.doesNotMatch(html, /\son[a-z]+\s*=/i);
+  assert.doesNotMatch(html, /javascript:/i);
+  // No unsafe HTML sinks or blocking alert() dialogs in JS.
   for (const [name, src] of [['app.js', appJs], ['logic.js', logicJs]]) {
     assert.doesNotMatch(src, /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval)\b/, name);
   }
+  assert.doesNotMatch(appJs, /\balert\s*\(/);
+});
+
+test('studio/catalog.js stays exactly in sync with playbooks/catalog.json', () => {
+  const catalogJson = JSON.parse(fs.readFileSync(path.join(root, 'playbooks', 'catalog.json'), 'utf8'));
+  assert.deepEqual(globalThis.SOAR_CATALOG, catalogJson);
+});
+
+test('clean, helpers, explainStep, and writeTest cover remaining UI logic edge cases', () => {
+  // clean strips default target, orphan ifUnknown, and everyIncident: false.
+  const cleaned = logic.clean({
+    ...basePlaybook({
+      trigger: { everyIncident: false, severity: ['High'] },
+      steps: [{ do: 'revoke-sessions', to: 'accounts', ifUnknown: 'ask', with: {} }],
+    }),
+  });
+  assert.equal('everyIncident' in cleaned.trigger, false);
+  assert.equal('to' in cleaned.steps[0], false);
+  assert.equal('ifUnknown' in cleaned.steps[0], false);
+  assert.equal('with' in cleaned.steps[0], false);
+
+  // Helpers: showValue, label, isAutomatic.
+  assert.equal(logic.showValue(['a', 'b']), 'a, b');
+  assert.equal(logic.showValue(null), '');
+  assert.equal(logic.showValue(false), 'false');
+  assert.equal(logic.label('emailTo'), 'Email to');
+  assert.equal(logic.isAutomatic({ do: 'revoke-sessions' }), true);
+  assert.equal(logic.isAutomatic({ do: 'revoke-sessions', approval: 'required' }), false);
+  assert.equal(logic.isAutomatic({ do: 'isolate-device' }), false);
+  assert.equal(logic.isAutomatic(null), false);
+
+  // Nested explainStep with anyOf and not.
+  const desc = logic.explainStep({
+    do: 'revoke-sessions',
+    when: { anyOf: [{ fact: 'user.riskLevel', is: 'high' }, { not: { fact: 'user.enabled', is: true } }] },
+    ifUnknown: 'ask',
+  });
+  assert.match(desc, /user\.riskLevel is high or not \(user\.enabled is true\)/);
+  assert.match(desc, /can't be checked, ask/);
+
+  // writeTest with isNot, doesNotContain, and anyOf conditions.
+  const t1 = logic.writeTest(basePlaybook({
+    steps: [{
+      do: 'revoke-sessions',
+      when: { anyOf: [{ fact: 'user.riskLevel', isNot: 'high' }, { fact: 'user.roles', doesNotContain: 'Global Administrator' }] },
+    }],
+  }));
+  assert.ok(t1);
+  assert.notEqual(t1.given['user.riskLevel'], 'high');
+  assert.deepEqual(t1.given['user.roles'], []);
+  assert.deepEqual(t1.expect.automatic, ['revoke-sessions']);
 });
 
 // The page's own idea of what will happen, checked against the real engine.

@@ -111,13 +111,17 @@
         "tags": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
           }
         },
         "deviceGroups": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
           }
         },
         "devices": {
@@ -136,7 +140,9 @@
           "type": "array",
           "items": {
             "type": "string",
-            "format": "hostname"
+            "format": "hostname",
+            "minLength": 1,
+            "maxLength": 253
           }
         },
         "ipRanges": {
@@ -218,7 +224,9 @@
           "minItems": 1
         },
         "requiredRole": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
         }
       }
     },
@@ -267,7 +275,7 @@
       "description": "JSON playbooks this client runs (docs/playbooks.md), as \"playbook-id\": \"mode\". A playbook not listed here doesn't run. Its mode can only be stricter than the client's own mode. Changes go live through GitOps in about a minute, without a deployment.",
       "additionalProperties": false,
       "patternProperties": {
-        "^[a-z][a-z0-9]*(-[a-z0-9]+)*$": {
+        "^(?!respond-)(?!notify$)(?!rollback$)(?!catalog$)(?=.{1,50}$)[a-z][a-z0-9]*(-[a-z0-9]+)*$": {
           "enum": [
             "Off",
             "DryRun",
@@ -520,7 +528,8 @@
           "pattern": "^\\d{1,3}(\\.\\d{1,3}){3}/\\d{1,2}$"
         },
         "centralPrivateDnsResourceGroupId": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^$|^/subscriptions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[rR]esource[gG]roups/[^/]+$"
         },
         "egressAllowlistAdditions": {
           "type": "array",

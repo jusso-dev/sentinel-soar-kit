@@ -11,6 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\tools\soar\Soar.Cli.csproj" />
+    <Compile Include="..\..\tools\replay\ReplayApp.cs" Link="ReplayApp.cs" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

@@ -40,8 +40,10 @@
     function option(o) { return el('option', { value: o.value, textContent: o.text, title: o.title || '' }); }
   };
 
-  function choices(key, legend, options, isOn, onchange, { type = 'checkbox', hint } = {}) {
-    return el('fieldset', { className: 'field' }, el('legend', { className: 'label', textContent: legend }), hint && el('p', { className: 'hint', textContent: hint }),
+  function choices(key, legend, options, isOn, onchange, { type = 'checkbox', hint, srLegend } = {}) {
+    const caption = legend ? el('legend', { className: 'label', textContent: legend })
+      : srLegend ? el('legend', { className: 'sr-only', textContent: srLegend }) : null;
+    return el('fieldset', { className: 'field' }, caption, hint && el('p', { className: 'hint', textContent: hint }),
       el('div', { className: 'choices' }, options.map(o => el('label', { title: o.title || '' },
         el('input', { type, name: key, 'data-key': `${key}-${o.value}`, checked: isOn(o.value), disabled: !!o.disabled, onchange: e => { onchange(o.value, e.target.checked); redraw(); } }), o.text))));
   }
@@ -81,7 +83,7 @@
     // A product this release doesn't list (typed in the JSON) still shows, so it can be seen and removed.
     const products = [...new Set([...L.catalog.products, ...(t.products || [])])];
     $('trigger').replaceChildren(
-      choices('every', '', [{ value: 'every', text: 'Every incident' }], () => !!t.everyIncident, (_, on) => { t.everyIncident = on; }),
+      choices('every', '', [{ value: 'every', text: 'Every incident' }], () => !!t.everyIncident, (_, on) => { t.everyIncident = on; }, { srLegend: 'Match scope' }),
       ...(t.everyIncident ? [] : [
         names,
         pick('severity', 'Severity', L.catalog.severities),
@@ -96,7 +98,7 @@
     const lookups = (playbook.lookups ||= []);
     const help = `You can use these names, filled in from the incident: ${L.catalog.queryVariables.map(v => v.name).join(', ')}.`;
     $('lookups').replaceChildren(...lookups.map((l, i) => el('div', { className: 'lookup' },
-      head(`Lookup ${i + 1}`, lookups, i),
+      head(`Lookup ${i + 1}`, lookups, i, 'l'),
       field('Name', input(`l${i}-name`, l.name, v => { l.name = v.trim(); }, { maxLength: 30, placeholder: 'failedSignIns', spellcheck: false }), `Steps can check lookup.${l.name || 'name'}.rows, or a column: lookup.${l.name || 'name'}.ColumnName`),
       choices(`l${i}-source`, 'Where', [{ value: 'sentinel', text: 'Sentinel' }, { value: 'defender', text: 'Defender (Advanced Hunting)' }], v => l.source === v, v => { l.source = v; }, { type: 'radio' }),
       field('Query', input(`l${i}-query`, Array.isArray(l.query) ? l.query.join('\n') : l.query, v => { l.query = v.includes('\n') ? v.split('\n') : v; }, { rows: 5, className: 'code', spellcheck: false }), help),
@@ -104,14 +106,22 @@
       errors(`lookup-${i}`))));
   }
 
-  function head(title, list, i) {
-    const move = by => () => { [list[i], list[i + by]] = [list[i + by], list[i]]; redraw(); };
+  function head(title, list, i, prefix) {
+    const move = (by, dir) => () => {
+      const target = i + by;
+      [list[i], list[target]] = [list[target], list[i]];
+      redraw();
+      const next = document.querySelector(`[data-key="${CSS.escape(`${prefix}${target}-${dir}`)}"]`);
+      const fallback = document.querySelector(`[data-key="${CSS.escape(`${prefix}${target}-${dir === 'up' ? 'down' : 'up'}`)}"]`);
+      (next && !next.disabled ? next : fallback)?.focus();
+    };
     return el('div', { className: 'step-head' }, el('strong', { textContent: title }), el('div', { className: 'row' },
-      list.length > 1 && el('button', { type: 'button', className: 'small', textContent: 'Up', disabled: i === 0, onclick: move(-1), 'aria-label': `Move ${title} up` }),
-      list.length > 1 && el('button', { type: 'button', className: 'small', textContent: 'Down', disabled: i === list.length - 1, onclick: move(1), 'aria-label': `Move ${title} down` }),
+      list.length > 1 && el('button', { type: 'button', className: 'small', 'data-key': `${prefix}${i}-up`, textContent: 'Up', disabled: i === 0, onclick: move(-1, 'up'), 'aria-label': `Move ${title} up` }),
+      list.length > 1 && el('button', { type: 'button', className: 'small', 'data-key': `${prefix}${i}-down`, textContent: 'Down', disabled: i === list.length - 1, onclick: move(1, 'down'), 'aria-label': `Move ${title} down` }),
       el('button', { type: 'button', className: 'small', textContent: 'Remove', onclick: () => { list.splice(i, 1); redraw(); }, 'aria-label': `Remove ${title}` })));
   }
 
+  // Not a live region: these redraw on every keystroke, and a screen reader would read them out each time.
   const errors = where => el('div', { 'data-errors': where });
 
   const ACTION_GROUPS = [['Users', 'User'], ['Devices', 'Device'], ['Email', 'Email'], ['Indicators', 'Indicator'], ['The incident', 'Incident']];
@@ -132,7 +142,7 @@
     $('steps').replaceChildren(...playbook.steps.map((s, i) => {
       const action = L.actions.get(s.do);
       const key = name => `s${i}-${name}`;
-      return el('li', { className: 'step' }, head(`Step ${i + 1}`, playbook.steps, i),
+      return el('li', { className: 'step' }, head(`Step ${i + 1}`, playbook.steps, i, 's'),
         field('Do this', select(key('do'), s.do, action || !s.do ? actionOptions : [...actionOptions, { value: s.do, text: s.do }], v => {
           s.do = v;
           // Settings belong to an action, so they don't carry over to another one.
@@ -160,7 +170,7 @@
     const set = v => { s.with = { ...s.with, [p.name]: v }; if (v === undefined || v === '') delete s.with[p.name]; };
     const value = s.with?.[p.name];
     const title = L.label(p.name);
-    if (p.kind === 'YesNo') return choices(key, '', [{ value: 'yes', text: p.description }], () => value === true, (_, on) => set(on || undefined));
+    if (p.kind === 'YesNo') return choices(key, '', [{ value: 'yes', text: p.description }], () => value === true, (_, on) => set(on || undefined), { srLegend: title });
     if (p.kind === 'Choice') return choices(key, title, asOptions(p.choices), v => value === v, v => set(v), { type: 'radio', hint: p.description });
     if (p.kind === 'List') return field(title, input(key, L.showValue(value), v => set(words(v))), `${p.description} Separate with commas.`);
     return field(title, input(key, value, v => set(v), p.template ? { rows: 2 } : {}), p.description + (p.template ? ' Facts like {{user.name}} are filled in.' : ''));
@@ -202,10 +212,10 @@
     const column = when.items.some(c => /^lookup\./.test(c.fact || ''));
     return el('div', { className: 'field' }, el('span', { className: 'label', textContent: 'Only if' }),
       rows.length === 0 && el('p', { className: 'hint', textContent: 'No conditions, so it always does this.' }),
-      rows.length > 1 && choices(key('mode'), '', [{ value: 'all', text: 'All of these' }, { value: 'any', text: 'Any of these' }], v => when.mode === v, v => { when.mode = v; save(); }, { type: 'radio' }),
+      rows.length > 1 && choices(key('mode'), '', [{ value: 'all', text: 'All of these' }, { value: 'any', text: 'Any of these' }], v => when.mode === v, v => { when.mode = v; save(); }, { type: 'radio', srLegend: 'Condition match mode' }),
       ...rows,
       column && el('p', { className: 'hint', textContent: 'To check a column instead of the number of rows, edit the file and use lookup.name.ColumnName.' }),
-      el('button', { type: 'button', className: 'small', textContent: 'Add a condition', onclick: () => { when.items.push({ fact: '' }); save(); redraw(); } }),
+      el('button', { type: 'button', className: 'small', textContent: 'Add a condition', onclick: () => { const idx = when.items.length; when.items.push({ fact: '' }); save(); redraw(); document.querySelector(`[data-key="${CSS.escape(key(`f${idx}`))}"]`)?.focus(); } }),
       rows.length > 0 && !L.actions.get(s.do).notifyOnly && choices(key('unknown'), 'If that can\'t be checked', [{ value: 'skip', text: 'Skip this step' }, { value: 'ask', text: 'Ask someone' }], v => (s.ifUnknown || 'skip') === v, v => { s.ifUnknown = v; }, { type: 'radio' }));
   }
 
@@ -261,9 +271,14 @@
   // ----- Buttons -----
 
   const say = message => { $('send-status').textContent = message; };
+  const showOpenError = message => {
+    const banner = $('open-error');
+    banner.textContent = message || '';
+    banner.hidden = !message;
+  };
 
-  $('add-step').addEventListener('click', () => { playbook.steps.push({ do: '' }); redraw(); $('steps').lastElementChild.querySelector('select').focus(); });
-  $('add-lookup').addEventListener('click', () => { (playbook.lookups ||= []).push({ name: '', source: 'sentinel', query: '', lookbackHours: 24 }); redraw(); });
+  $('add-step').addEventListener('click', () => { playbook.steps.push({ do: '' }); redraw(); $('steps').lastElementChild?.querySelector('select')?.focus(); });
+  $('add-lookup').addEventListener('click', () => { (playbook.lookups ||= []).push({ name: '', source: 'sentinel', query: '', lookbackHours: 24 }); redraw(); $('lookups').lastElementChild?.querySelector('input')?.focus(); });
   $('write-test').addEventListener('click', () => {
     const test = L.writeTest(playbook);
     if (!test) { $('test-status').textContent = 'These conditions are too involved to write a test for. Add one by hand (docs/playbooks.md).'; return; }
@@ -272,9 +287,13 @@
     playbook.tests = [...(playbook.tests || []), test];
     drawSummary();
   });
-  $('repo').addEventListener('input', drawSummary);
+  $('repo').addEventListener('input', () => {
+    if (/^[\w.-]+\/[\w.-]+$/.test($('repo').value.trim()) || !$('repo').value.trim()) $('repo').removeAttribute('aria-invalid');
+    drawSummary();
+  });
   $('github').addEventListener('click', () => {
-    if (!/^[\w.-]+\/[\w.-]+$/.test($('repo').value.trim())) { say('Fill in the repository first, as owner/repository.'); $('repo').focus(); return; }
+    if (!/^[\w.-]+\/[\w.-]+$/.test($('repo').value.trim())) { $('repo').setAttribute('aria-invalid', 'true'); say('Fill in the repository first, as owner/repository.'); $('repo').focus(); return; }
+    $('repo').removeAttribute('aria-invalid');
     const url = L.newFileUrl($('repo').value.trim(), playbook);
     if (!url) { say('This playbook is too long for a link. Use Copy, then on GitHub: playbooks > Add file > Create new file, and paste.'); return; }
     window.open(url, '_blank', 'noopener,noreferrer');
@@ -293,6 +312,7 @@
   });
   $('reset').addEventListener('click', () => {
     if ((playbook.name || playbook.steps.length || playbook.lookups?.length) && !confirm('Start again? What you have here will be cleared.')) return;
+    showOpenError('');
     playbook = L.blank(); idTouched = false; redraw();
   });
   $('open').addEventListener('click', () => $('file').click());
@@ -303,8 +323,9 @@
     try {
       if (file.size > MAX_OPEN_BYTES) throw new Error('file is too large (max 1 MB)');
       const opened = validateOpened(JSON.parse(await file.text()));
+      showOpenError('');
       playbook = opened; idTouched = true; redraw(); say(`Opened ${file.name}.`);
-    } catch (error) { alert(`${file.name} isn't a playbook: ${error.message}`); }
+    } catch (error) { showOpenError(`${file.name} isn't a playbook: ${error.message}`); }
   });
   $('form').addEventListener('submit', e => e.preventDefault());
 

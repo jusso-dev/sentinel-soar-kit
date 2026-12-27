@@ -299,6 +299,7 @@ GitHub does all of this for you. With the .NET SDK installed you can do it befor
 
 ```sh
 dotnet run --project tools/soar -- check                  # every playbook, client and test
+dotnet run --project tools/soar -- check my-playbook.json # one file, before it's in the repository
 dotnet run --project tools/soar -- explain ransomware     # plain English
 dotnet run --project tools/soar -- try ransomware         # what it does with the sample incidents
 dotnet run --project tools/soar -- new my-playbook --from ransomware

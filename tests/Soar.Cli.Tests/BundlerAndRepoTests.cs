@@ -144,5 +144,51 @@ public sealed class BundlerAndRepoTests : IDisposable
         Assert.Null(repo.Find("nope"));
     }
 
+    [Fact]
+    public void ReadFolder_rejects_symlinked_client_playbooks_folder_and_TryReadTextSafe_handles_missing_file()
+    {
+        Write("playbooks/a-a.json", Playbook("a-a"));
+        Write("clients/acme/soar.config.json", Client("\"a-a\": \"DryRun\""));
+        var targetDir = Path.Combine(_root, "external-playbooks");
+        Directory.CreateDirectory(targetDir);
+        File.WriteAllText(Path.Combine(targetDir, "own.json"), Playbook("own"));
+        Directory.CreateSymbolicLink(Path.Combine(_root, "clients", "acme", "playbooks"), targetDir);
+
+        var repo = PlaybookRepo.Load(_root);
+        var issue = Assert.Single(Assert.Single(repo.Clients[0].Own).Issues);
+        Assert.Contains("Symlinks aren't allowed", issue.Message, StringComparison.Ordinal);
+
+        Assert.False(PlaybookRepo.TryReadTextSafe(Path.Combine(_root, "missing.json"), out _, out var err));
+        Assert.Equal("File not found.", err);
+    }
+
+    [Fact]
+    public void KqlErrors_deduplicates_multiple_diagnostics_on_the_same_line()
+    {
+        var json = Playbook("a-a").Replace("\"steps\"", "\"lookups\": [ { \"name\": \"x\", \"source\": \"sentinel\", \"query\": \"SigninLogs | | where ===\" } ], \"steps\"", StringComparison.Ordinal);
+        var file = PlaybookRepo.ReadPlaybook("playbooks/a-a.json", json);
+        var issue = Assert.Single(file.Issues, i => !i.IsWarning);
+        Assert.Contains("line 1", issue.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Bundler_rejects_bundle_exceeding_max_bytes()
+    {
+        var pad = new string('a', 7800);
+        var entries = new List<string>();
+        for (var i = 0; i < 270; i++)
+        {
+            var id = $"big-{i:D3}";
+            var pb = $$"""{ "$schema": "x", "id": "{{id}}", "name": "{{id}}", "description": "D", "owner": "O", "trigger": { "alertNameContains": ["travel"] }, "lookups": [ { "name": "q", "source": "sentinel", "query": "// {{pad}}\nSigninLogs | take 1" } ], "steps": [ { "do": "revoke-sessions" } ] }""";
+            Write($"playbooks/{id}.json", pb);
+            entries.Add($"\"{id}\": \"DryRun\"");
+        }
+
+        Write("clients/acme/soar.config.json", Client(string.Join(", ", entries), mode: "DryRun"));
+        var repo = PlaybookRepo.Load(_root);
+        var ex = Assert.Throws<CliException>(() => Bundler.Build(repo, "acme", "abc123"));
+        Assert.Contains("exceeds the", ex.Message, StringComparison.Ordinal);
+    }
+
     public void Dispose() => Directory.Delete(_root, recursive: true);
 }
