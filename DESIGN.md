@@ -571,7 +571,7 @@ A user is protected if **any** of these are true:
 
 A device is protected if it has the MDE tag `soar-no-isolate`, sits in a protected device group (domain controllers, servers running business-critical apps), or is on the configured list.
 
-When a protected target is hit, the responder skips the action, tags the incident `soar-skipped:protected`, and posts a High card to Teams so a human looks immediately.
+When a protected target is hit, the responder skips the action, tags the incident `soar-skipped:protected`, and posts a card to the priority channel, whatever the incident's severity, so a human looks immediately. The same card lists anything else that run didn't do: actions that failed, targets that couldn't be checked and approvals nobody decided on. Without a protected target it goes to the priority channel only for a High incident. An incident that keeps gaining alerts gets the card once, not once per alert.
 
 Match these in Defender XDR attack disruption exclusions too, so Microsoft's automation also leaves break-glass accounts alone ([Microsoft Learn](https://learn.microsoft.com/en-us/defender-xdr/automatic-attack-disruption-exclusions)). Microsoft recommends against broad exclusions, so we keep the list short: break-glass accounts and named critical servers only.
 

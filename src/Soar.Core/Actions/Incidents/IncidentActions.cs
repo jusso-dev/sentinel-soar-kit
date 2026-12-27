@@ -74,6 +74,9 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
     public const string MessageParameter = "message";
     public const string EmailToParameter = "emailTo";
 
+    /// <summary>Set when an incident can have more than one card of this kind: the same value is only posted once.</summary>
+    public const string OnceParameter = "once";
+
     public override string Name => ActionNames.NotifyTeams;
     public override ActionMode DefaultMode => ActionMode.Notify;
     public override TargetKind TargetKind => TargetKind.Incident;
@@ -84,8 +87,7 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
         request.GetParameter(KindParameter) switch
         {
             nameof(NotifyKind.Playbook) => $"{request.TargetId}|{nameof(NotifyKind.Playbook)}|{request.Playbook}|{request.GetParameter(MessageParameter)}",
-            // Once per run. A later run on the same incident is about other actions.
-            nameof(NotifyKind.Undecided) => $"{request.TargetId}|{nameof(NotifyKind.Undecided)}|{request.CorrelationId}",
+            var kind when request.GetParameter(OnceParameter) is { } once => $"{request.TargetId}|{kind}|{request.Playbook}|{once}",
             var kind => $"{request.TargetId}|{kind}",
         };
 
@@ -108,7 +110,7 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
         var notes = DecodeNotes(request.GetParameter(NotesParameter));
         var priority = string.Equals(request.GetParameter(PriorityParameter), "true", StringComparison.OrdinalIgnoreCase);
         var message = request.GetParameter(MessageParameter);
-        var playbook = kind is NotifyKind.Playbook or NotifyKind.Undecided ? request.Playbook : null;
+        var playbook = kind is NotifyKind.Severity or NotifyKind.BreakGlass or NotifyKind.PrivilegedRole ? null : request.Playbook;
         var card = SoarCards.Notify(request.Incident!, kind, notes, message, playbook, priority);
         var to = EmailTo(request);
         var email = to.Length == 0 ? null

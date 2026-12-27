@@ -177,6 +177,64 @@ public class IncidentWorkflowTests
         Assert.DoesNotContain(_kit.Notifications.Posted, p => IsUndecided(p.Card));
     }
 
+    private static WorkflowInput OnGlobalAdmin(string correlation) => new(
+        Fixtures.Incident("identity-high") with { Severity = IncidentSeverity.Medium, Accounts = [new(Kit.GlobalAdminUpn, Kit.GlobalAdminId)] },
+        PlaybookTypes.RespondUser, correlation);
+
+    [Fact]
+    public async Task A_protected_account_posts_a_priority_card_whatever_the_severity()
+    {
+        await IncidentWorkflow.RunAsync(OnGlobalAdmin("c"), "i", new InProcessOperations(_kit, Approved));
+
+        Assert.Empty(_kit.Identity.Calls);
+        var (card, priority, _) = Assert.Single(_kit.Notifications.Posted);
+        Assert.True(priority);
+        var text = card.ToJsonString();
+        Assert.Contains("PRIORITY: an incident involves a protected account or device", text, StringComparison.Ordinal);
+        Assert.Contains("Protected: User holds a protected directory role. revoke-sessions", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Alerts_joining_the_incident_do_not_repeat_the_protected_card()
+    {
+        foreach (var run in new[] { "run-1", "run-2" })
+        {
+            await IncidentWorkflow.RunAsync(OnGlobalAdmin(run), "i", new InProcessOperations(_kit, Approved, Approved));
+            _kit.Time.Advance(TimeSpan.FromHours(6));
+        }
+
+        Assert.Single(_kit.Notifications.Posted);
+
+        // Another protected account on the same incident is news.
+        var both = OnGlobalAdmin("run-3");
+        await IncidentWorkflow.RunAsync(
+            both with { Incident = both.Incident with { Accounts = [.. both.Incident.Accounts, new(Kit.BreakGlassUpn, Kit.BreakGlassId)] } },
+            "i", new InProcessOperations(_kit, Approved, Approved));
+        Assert.Equal(2, _kit.Notifications.Posted.Count);
+    }
+
+    [Fact]
+    public async Task A_failed_action_posts_a_card_that_says_to_check_it()
+    {
+        var ops = new InProcessOperations(_kit, Approved) { FailStep = ActionNames.RevokeSessions };
+        await IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("identity-high"), PlaybookTypes.RespondUser, "c"), "i", ops);
+
+        var (card, priority, _) = Assert.Single(_kit.Notifications.Posted);
+        Assert.True(priority);
+        var text = System.Text.RegularExpressions.Regex.Unescape(card.ToJsonString());
+        Assert.Contains("PRIORITY: not everything was done on a High incident", text, StringComparison.Ordinal);
+        Assert.Contains("Check whether they took effect", text, StringComparison.Ordinal);
+        Assert.Contains("Failed: revoke-sessions didn't complete", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("disable-user", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_run_that_does_everything_posts_no_card()
+    {
+        await Run("identity-high", PlaybookTypes.RespondUser, Approved);
+        Assert.Empty(_kit.Notifications.Posted);
+    }
+
     private static bool IsUndecided(System.Text.Json.Nodes.JsonObject card) =>
         card.ToJsonString().Contains("obody decided on a", StringComparison.Ordinal);
 

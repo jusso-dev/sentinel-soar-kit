@@ -56,6 +56,12 @@ public enum NotifyKind
 
     /// <summary>Actions that needed an approval nobody gave or refused. The notes are the actions.</summary>
     Undecided,
+
+    /// <summary>Actions the kit refused because the target is protected (DESIGN.md 9.2), and anything else that run didn't do.</summary>
+    ProtectedTarget,
+
+    /// <summary>Actions that failed, or whose target couldn't be checked.</summary>
+    NotDone,
 }
 
 /// <summary>Builds the kit's Teams cards (DESIGN.md 5.5, 6.6, 7.3, 7.7, 7.8, 7.11).</summary>
@@ -177,6 +183,8 @@ public static class SoarCards
             NotifyKind.BreakGlass => ("PRIORITY: break-glass account sign-in", "Attention"),
             NotifyKind.PrivilegedRole => ("PRIORITY: privileged role assigned outside PIM", "Attention"),
             NotifyKind.Playbook when priority => ($"PRIORITY: {incident.Severity} incident", "Attention"),
+            NotifyKind.ProtectedTarget => ("PRIORITY: an incident involves a protected account or device", "Attention"),
+            NotifyKind.NotDone => ($"{(priority ? "PRIORITY: n" : "N")}ot everything was done on a {incident.Severity} incident", priority ? "Attention" : "Warning"),
             NotifyKind.Undecided => ($"{(priority ? "PRIORITY: n" : "N")}obody decided on a {incident.Severity} incident", priority ? "Attention" : "Warning"),
             _ => ($"{incident.Severity} incident", incident.Severity == IncidentSeverity.High ? "Attention" : "Warning"),
         };
@@ -208,8 +216,8 @@ public static class SoarCards
 
         if (notes.Count > 0)
         {
-            var undecided = kind == NotifyKind.Undecided;
-            card.Heading(undecided ? "Not done" : "Notes", size: "Default").List(notes, undecided ? 10 : 6, undecided ? MaxStepText : 300);
+            var actions = kind is NotifyKind.Undecided or NotifyKind.ProtectedTarget or NotifyKind.NotDone;
+            card.Heading(actions ? "Not done" : "Notes", size: "Default").List(notes, actions ? 10 : 6, actions ? MaxStepText : 300);
         }
 
         return card.OpenUrl("Open incident", incident.IncidentUrl).Build();

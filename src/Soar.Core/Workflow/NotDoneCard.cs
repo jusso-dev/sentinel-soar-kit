@@ -1,0 +1,133 @@
+using Soar.Core.Actions.Incidents;
+using Soar.Core.Cards;
+using Soar.Core.Decisions;
+using Soar.Core.Model;
+using Soar.Core.Reporting;
+
+namespace Soar.Core.Workflow;
+
+/// <summary>
+/// The card a run ends with when something that should have contained the incident wasn't done (DESIGN.md 5.5, 9.2): the
+/// target is protected, it couldn't be checked, the action failed, or nobody decided on the approval. The incident's
+/// comment and tags say so too, but nobody is told to go and read those.
+/// </summary>
+public static class NotDoneCard
+{
+    public const string ApprovalRequestFailed = "approval-request-failed";
+
+    private const int Listed = 9;
+    private const int MaxReason = 120;
+
+    /// <summary>In the order the card lists them: what needs a person soonest comes first.</summary>
+    private enum Why
+    {
+        Protected,
+        Failed,
+        NotChecked,
+        Undecided,
+    }
+
+    /// <summary>The step that posts the card, or null when everything was done, denied or not needed.</summary>
+    public static PlannedStep? For(WorkflowInput input, IReadOnlyList<StepOutcome> outcomes, TimeSpan timeout)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(outcomes);
+        var missed = outcomes.Select(o => (Outcome: o, Why: Reason(o))).Where(m => m.Why is not null)
+            .Select(m => (m.Outcome, Why: m.Why!.Value)).OrderBy(m => m.Why).ToList();
+        if (missed.Count == 0)
+        {
+            return null;
+        }
+
+        bool Any(Why why) => missed.Exists(m => m.Why == why);
+        var undo = input.Playbook == PlaybookTypes.RespondUndo;
+        var kind = Any(Why.Protected) ? NotifyKind.ProtectedTarget
+            : missed.TrueForAll(m => m.Why == Why.Undecided) ? NotifyKind.Undecided
+            : NotifyKind.NotDone;
+
+        var message = new List<string>();
+        if (Any(Why.Protected))
+        {
+            message.Add("The kit never acts on a protected account or device, so a person has to decide now what to do about it.");
+        }
+
+        if (Any(Why.Failed))
+        {
+            message.Add("Some actions were tried and failed. Check whether they took effect before trying again.");
+        }
+
+        if (Any(Why.NotChecked))
+        {
+            message.Add("Some targets couldn't be checked against the protected list, so the kit refused to act on them.");
+        }
+
+        if (Any(Why.Undecided))
+        {
+            message.Add(missed.Where(m => m.Why == Why.Undecided).All(m => m.Outcome.Result.ErrorCode == ApprovalRequestFailed)
+                ? "The approval card couldn't be posted, so nobody was asked."
+                : $"Nobody who can approve decided within {SoarCards.FormatDuration(timeout)}.");
+        }
+
+        message.Add(undo
+            ? "What's below wasn't undone. If it still needs to be, run the undo playbook again."
+            : "What's below wasn't done, and this playbook won't try again. If it's still needed, do it in the Defender or Entra portal.");
+
+        // The incident's comment lists every action. This is enough to see what's at stake.
+        var lines = missed.Take(Listed).Select(m => Line(m.Outcome, m.Why)).ToList();
+        if (missed.Count > Listed)
+        {
+            lines.Add($"And {missed.Count - Listed} more, listed in the incident's comment.");
+        }
+
+        return new(ActionNames.NotifyTeams, TargetKind.Incident, input.Incident.IncidentArmId, ActionMode.Notify, "Something wasn't done",
+            new Dictionary<string, string>
+            {
+                [NotifyTeamsAction.KindParameter] = kind.ToString(),
+                [NotifyTeamsAction.PriorityParameter] = kind == NotifyKind.ProtectedTarget || (input.Incident.Severity == IncidentSeverity.High && !undo) ? "true" : "false",
+                [NotifyTeamsAction.MessageParameter] = string.Join(' ', message),
+                [NotifyTeamsAction.NotesParameter] = NotifyTeamsAction.EncodeNotes(lines),
+                // An incident can gain an alert every few minutes, and each run meets the same protected account again. One
+                // card says it. Each approval nobody answered is a new question, so that's once per run.
+                [NotifyTeamsAction.OnceParameter] = Any(Why.Undecided)
+                    ? input.CorrelationId
+                    : string.Join(',', missed.Select(m => $"{m.Why}:{m.Outcome.Step.ActionName}:{m.Outcome.Step.TargetId}".ToUpperInvariant()).Order(StringComparer.Ordinal)),
+            });
+    }
+
+    private static Why? Reason(StepOutcome o)
+    {
+        // Leaving an incident open, untagged or unassigned doesn't leave anyone exposed.
+        if (ActionNames.NotAResponse.Contains(o.Step.ActionName) || o.Step.ActionName == ActionNames.CloseIncident)
+        {
+            return null;
+        }
+
+        if (o.NotRun)
+        {
+            // A denial is a decision.
+            return o.Result.ErrorCode == GuardCodes.Denied ? null : Why.Undecided;
+        }
+
+        return (o.Result.Status, o.Result.ErrorCode) switch
+        {
+            (ActionStatus.Failed, _) => Why.Failed,
+            (ActionStatus.Skipped, GuardCodes.Protected) => Why.Protected,
+            (ActionStatus.Skipped, GuardCodes.GuardError or GuardCodes.Misconfigured) => Why.NotChecked,
+            _ => null,
+        };
+    }
+
+    // The reason comes first, so a long description can't push it off the card.
+    private static string Line(StepOutcome o, Why why)
+    {
+        var step = SoarCards.DescribeStep(o.Step);
+        var label = why switch
+        {
+            Why.Protected => "Protected",
+            Why.Failed => "Failed",
+            Why.NotChecked => "Not checked",
+            _ => null,
+        };
+        return label is null ? step : $"{label}: {CardText.Safe(o.Result.Message, MaxReason)} {step}";
+    }
+}

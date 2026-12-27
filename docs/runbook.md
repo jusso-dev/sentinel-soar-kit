@@ -71,6 +71,7 @@ Defender adds alerts to incidents that already exist, renames them, and merges o
 | "Card 1 of 3" on an approval card | A card lists every action it covers, 20 at most, so a long plan takes several. The next one is posted when this one is answered. They share one time limit |
 | "Not closed: it has 5 alerts now" | An alert joined after the playbook decided to close it. Somebody needs to look |
 | "The account was already disabled", or "an indicator ... the kit didn't make" | It was left alone, so that undo can't reverse something the kit didn't do |
+| "Not everything was done on a High incident" card | An action failed, or its target couldn't be checked against the protected list, so the kit refused. The card says which. For a failure, check whether it took effect before trying again: a request can time out and still go through. For "Not checked", look at `soar-skipped:guard-error` and `misconfigured` below |
 | "Nobody decided on a High incident" card | An approval ran out of time, its card couldn't be posted, or only people outside `SOAR-Approvers` answered. **The actions on the card weren't done, and that playbook won't ask again.** Do them in the Defender or Entra portal if they're still needed. If it says the approval card couldn't be posted, also check the `approval` workflow's run history and the Teams connection |
 | "Approvers were already asked" | An earlier card for the same action on the same target is still open, or was answered. It isn't asked again until that card's time is up |
 | The kit did nothing on an incident tagged `Redirected` | Defender merged it into another incident and closed it. The kit works on the other one |
@@ -135,7 +136,7 @@ An undone action is audited as `<action>:rollback`, with who approved it.
 
 ## When a protected target is hit
 
-The responder refuses the action and tags `soar-skipped:protected`. Treat it as High:
+The responder refuses the action, tags `soar-skipped:protected` and posts "an incident involves a protected account or device" to the priority channel. Treat it as High:
 
 1. Read the incident and the enrichment comment.
 2. If it's a break-glass account, follow the client's break-glass procedure. A break-glass sign-in is either an emergency or a serious compromise.
