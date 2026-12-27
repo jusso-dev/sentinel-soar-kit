@@ -154,6 +154,22 @@ public class PlaybookPlannerTests
     }
 
     [Theory]
+    [InlineData(false, 0, "0")]
+    [InlineData(false, 1, null)]
+    [InlineData(true, 1, "1")]
+    public void Nobody_clicked_is_only_known_when_every_click_says_who(bool bobClicked, int unattributed, string? expected)
+    {
+        var at = new DateTimeOffset(2026, 11, 17, 1, 0, 0, TimeSpan.Zero);
+        var incident = With("phish-malicious", e => e with
+        {
+            Email = new EmailEnrichment { ClicksChecked = true, UnattributedClicks = unattributed, Clicks = bobClicked ? [new(Kit.BobUpn, "u", "ClickAllowed", [], at, null)] : [] },
+        });
+
+        var value = PlaybookFacts.Read("incident.usersWhoClickedCount", new FactContext(incident, new Soar.Core.Options.SoarOptions()));
+        Assert.Equal(expected, value.Known ? Assert.Single(value.Items) : null);
+    }
+
+    [Theory]
     [InlineData("delete-inbox-rule", "Inbox rules couldn't be listed")]
     [InlineData("revoke-oauth-grant", "App consents couldn't be listed")]
     [InlineData("quarantine-file", "No file SHA-1")]

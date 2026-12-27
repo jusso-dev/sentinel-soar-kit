@@ -83,7 +83,9 @@ internal sealed class FolderPlaybookSource(string folder, ILogger<FolderPlaybook
             var read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false);
             if (read == 0)
             {
-                return (false, Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length));
+                // Some Windows editors save a byte order mark, which the JSON reader refuses.
+                var bytes = buffer.GetBuffer().AsSpan(0, (int)buffer.Length);
+                return (false, Encoding.UTF8.GetString(bytes.StartsWith(Encoding.UTF8.Preamble) ? bytes[Encoding.UTF8.Preamble.Length..] : bytes));
             }
 
             total += read;

@@ -96,6 +96,9 @@ public sealed record EmailEnrichment
     /// <summary>False when click follow-up didn't run (licence or error). Then "no clicks" means "unknown".</summary>
     public bool ClicksChecked { get; init; }
 
+    /// <summary>Clicks that didn't say who clicked, so they aren't in <see cref="Clicks"/>. While there are any, "nobody clicked" isn't known.</summary>
+    public int UnattributedClicks { get; init; }
+
     /// <summary>True when the search found more copies than the cap, so <see cref="Copies"/> is incomplete.</summary>
     public bool CopiesTruncated { get; init; }
 }

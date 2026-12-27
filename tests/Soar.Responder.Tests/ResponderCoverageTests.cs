@@ -46,7 +46,7 @@ public sealed class ResponderCoverageTests : IDisposable
             { "id": "good", "name": "Good", "description": "D", "owner": "O",
               "trigger": { "alertNameContains": ["travel"] },
               "steps": [ { "do": "revoke-sessions" } ] }
-            """);
+            """, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
         File.WriteAllText(Path.Combine(_tempDir, "b-duplicate.json"), """
             { "id": "good", "name": "Duplicate", "description": "D", "owner": "O",
               "trigger": { "alertNameContains": ["travel"] },

@@ -85,18 +85,18 @@ To run the whole Function app locally with no tenant, see [Run with Aspire](docs
 
 | Suite | Count | Covers |
 |---|---|---|
-| `Soar.Core.Tests` | 790 | JSON playbooks (reading, conditions, planning, running end to end, undo, runaway limit); every action and rollback; the pipeline; guards; validation; parsing against 15 fixtures; a decision snapshot across every fixture and playbook; every playbook end to end over fakes (approve, deny, time out, self-approval, non-approver, Off mid-run); cards; enrichment; noise reduction; KQL safety; Durable serialisation; config binding. |
-| `Soar.Clients.Tests` | 113 | The playbook bundle (hot reload, keeping the last good copy, refusing another tenant's); exact Graph, Defender, Sentinel and workflow requests; paging and cycle limits; ETag retries; KQL injection safety; retry policy; DI wiring; SAS URLs never leak. |
-| `Soar.Responder.Tests` | 70 | HTTP intake (auth, workspace scoping, routing, validation, dedupe), the Function triggers, activities, weekly report timer, local offline/folder dev helpers, the Durable glue (instance restart rules, approval timeout, replay-safe clock), and that the Aspire service defaults stay off outside the AppHost. |
+| `Soar.Core.Tests` | 970 | JSON playbooks (reading, conditions, planning, running end to end, undo, runaway limit); every action and rollback; the pipeline; guards; validation; parsing against 15 fixtures; a decision snapshot across every fixture and playbook; every playbook end to end over fakes (approve, deny, time out, self-approval, non-approver, Off mid-run); cards; enrichment; noise reduction; KQL safety; Durable serialisation; config binding. |
+| `Soar.Clients.Tests` | 164 | The playbook bundle (hot reload, keeping the last good copy, refusing another tenant's); exact Graph, Defender, Sentinel and workflow requests; paging and cycle limits; malformed replies fail closed; ETag retries; KQL injection safety; retry policy; DI wiring; SAS URLs never leak. |
+| `Soar.Responder.Tests` | 92 | HTTP intake (auth, workspace scoping, routing, validation, dedupe), the Function triggers, activities, weekly report timer, local offline/folder dev helpers, the Durable glue (instance restart rules, approval timeout, replay-safe clock), and that the Aspire service defaults stay off outside the AppHost. |
 | `Soar.AppHost.Tests` | 1 | Boots the Aspire AppHost (Azurite, Functions host, replay) and checks a replayed incident's orchestration completes. Needs Docker and Core Tools 4.16+; skips without them, so it isn't in CI. |
-| `Soar.Cli.Tests` | 36 | Every shipped playbook and its own tests, KQL mistakes, bundles, pull request reviews, workbook/built-in/Bicep KQL parsing, alert/scope drift checks, generated files and docs in step with the code. |
-| `PhishStarter.Tests` | 18 | The phishing starter sample (`samples/phishing-starter`): request validation, auth, soft-delete flow, and error handling. |
-| `studio/logic.test.js` | 9 | The builder page: opening and saving changes nothing, live KQL/limits validation, and the tests it writes pass in the real engine for every action and fact. |
-| Pester (`scripts/tests`) | 301 | GitOps and update plans, change requests, publishing; every script with Graph and `az` mocked: idempotency, `-WhatIf` writes nothing, only enabled quick wins get roles, drift detection, secret rejection. |
+| `Soar.Cli.Tests` | 161 | Every shipped playbook and its own tests, KQL mistakes, bundles, pull request reviews, workbook/built-in/Bicep KQL parsing, alert/scope drift checks, the replay tool, generated files and docs in step with the code. |
+| `PhishStarter.Tests` | 22 | The phishing starter sample (`samples/phishing-starter`): request validation, auth, soft-delete flow, and error handling. |
+| `studio/logic.test.js` | 19 | The builder page: opening and saving changes nothing, live KQL/limits validation, and the tests it writes pass in the real engine for every action and fact. |
+| Pester (`scripts/tests`) | 355 | GitOps and update plans, change requests, publishing; every script with Graph and `az` mocked: idempotency, `-WhatIf` writes nothing, only enabled quick wins get roles, drift detection, secret rejection. |
 
 Static checks: the Release build has zero warnings (warnings are errors), PSScriptAnalyzer is clean, Bicep build and lint have zero warnings, and actionlint passes.
 
-Line coverage of hand-written code: Soar.Core 96%, Soar.Clients 89%, Soar.Responder 89%, soar CLI 77%. The Durable adapters (instance dedupe and restart, approval timeout), triggers, activities, and timer are unit-tested; the full Function host is also checked end to end with Azurite and the replay tool, covering every playbook including the approval round trip.
+Line coverage of hand-written code: Soar.Core 99%, Soar.Clients 99%, Soar.Responder 98%, soar CLI 97%. The Durable adapters (instance dedupe and restart, approval timeout), triggers, activities, and timer are unit-tested; the full Function host is also checked end to end with Azurite and the replay tool, covering every playbook including the approval round trip.
 
 ## Repo layout
 

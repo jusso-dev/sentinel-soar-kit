@@ -62,6 +62,11 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
             })
             .Where(c => EntityValidator.IsNetworkMessageId(c.NetworkMessageId) && EntityValidator.IsEmailAddress(c.Recipient))
             .ToList();
+        if (rows.Count > copies.Count)
+        {
+            notes.Add($"{rows.Count - copies.Count} email(s) had a recipient or message ID that couldn't be read, so they aren't covered. Look for them in Explorer.");
+        }
+
         // Detect truncation from raw rows before filtering invalid entries so a dropped row can't hide a capped query.
         var truncated = rows.Count > maxCopies;
         if (truncated)
@@ -79,6 +84,7 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
         // 4. Who clicked (needs Defender for Office 365 Plan 2 for UrlClickEvents).
         var clicks = new List<UrlClick>();
         var clicksChecked = false;
+        var unattributed = 0;
         if (config.Licences.DefenderForOffice365Plan >= 2)
         {
             // Not the loose matches: a click on a link in somebody's ordinary mail isn't a click on this phish.
@@ -89,6 +95,11 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
                     SplitThreats(r.Str("ThreatTypes")), r.Date("Timestamp") ?? DateTimeOffset.MinValue, r.Str("NetworkMessageId")))
                 .Where(c => EntityValidator.IsUpn(c.UserPrincipalName))];
             clicksChecked = true;
+            unattributed = clickRows.Count - clicks.Count;
+            if (unattributed > 0)
+            {
+                notes.Add($"{unattributed} click(s) didn't say who clicked, so somebody may be missing here. Check UrlClickEvents.");
+            }
         }
         else
         {
@@ -97,7 +108,7 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
 
         return incident.With(e => e with
         {
-            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked, CopiesTruncated = truncated },
+            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked, UnattributedClicks = unattributed, CopiesTruncated = truncated },
             ThreatIntelMatches = [.. e.ThreatIntelMatches.Concat(domains.Concat(hashes).Where(tiHits.Contains)).Distinct(StringComparer.OrdinalIgnoreCase)],
             Notes = [.. e.Notes, .. notes],
         });

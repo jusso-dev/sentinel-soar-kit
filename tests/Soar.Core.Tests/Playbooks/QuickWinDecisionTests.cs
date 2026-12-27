@@ -470,6 +470,7 @@ public class PhishingDecisionTests
     [InlineData("auth-fail")]
     [InlineData("sender-ti")]
     [InlineData("clicks-unknown")]
+    [InlineData("clicker-unknown")]
     [InlineData("no-copy-data")]
     public void Not_clean_without_full_evidence(string variant)
     {
@@ -477,6 +478,7 @@ public class PhishingDecisionTests
         {
             "auth-fail" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Fail)], ClicksChecked = true },
             "clicks-unknown" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = false },
+            "clicker-unknown" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true, UnattributedClicks = 1 },
             "no-copy-data" => new EmailEnrichment { ClicksChecked = true },
             _ => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true },
         };
@@ -484,6 +486,10 @@ public class PhishingDecisionTests
 
         Assert.DoesNotContain(plan.Steps, s => s.ActionName == ActionNames.CloseIncident);
         Assert.Contains(plan.Steps, s => s.ActionName == ActionNames.SoftDeleteEmail && s.Mode == ActionMode.RequiresApproval);
+        if (variant is "clicks-unknown" or "clicker-unknown")
+        {
+            Assert.DoesNotContain(plan.Notes, n => n.StartsWith("Nobody reached", StringComparison.Ordinal));
+        }
     }
 
     [Fact]

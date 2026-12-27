@@ -237,6 +237,8 @@ public class EmailEnrichmentTests
         Assert.True(email.Copies[1].IsNearCopy);
         Assert.True(email.ClicksChecked);
         Assert.True(Assert.Single(email.Clicks).Reached);
+        Assert.Equal(0, email.UnattributedClicks);
+        Assert.Contains(incident.Enrichment.Notes, n => n.StartsWith("1 email(s) had a recipient or message ID", StringComparison.Ordinal));
 
         var copyQuery = _kit.Hunting.Queries.Single(q => q.Query.Contains("EmailEvents\n", StringComparison.Ordinal) || q.Query.Contains("\nEmailEvents", StringComparison.Ordinal)).Query;
         Assert.Contains("EmailPostDeliveryEvents", copyQuery, StringComparison.Ordinal);
@@ -252,6 +254,24 @@ public class EmailEnrichmentTests
         var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
         Assert.True(incident.Enrichment!.Email!.CopiesTruncated);
         Assert.Contains(incident.Enrichment.Notes, n => n.Contains("More than 2 copies", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_click_that_does_not_say_who_clicked_is_counted_and_noted()
+    {
+        Script();
+        var rows = _kit.Hunting.Respond;
+        _kit.Hunting.Respond = q => q.Contains("UrlClickEvents", StringComparison.Ordinal)
+            ? [new JsonObject { ["AccountUpn"] = "", ["Url"] = "https://evil-invoices.example/pay", ["ActionType"] = "ClickAllowed", ["NetworkMessageId"] = Reported }]
+            : rows(q);
+
+        var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
+
+        var email = incident.Enrichment!.Email!;
+        Assert.True(email.ClicksChecked);
+        Assert.Empty(email.Clicks);
+        Assert.Equal(1, email.UnattributedClicks);
+        Assert.Contains(incident.Enrichment.Notes, n => n.Contains("didn't say who clicked", StringComparison.Ordinal));
     }
 
     [Fact]

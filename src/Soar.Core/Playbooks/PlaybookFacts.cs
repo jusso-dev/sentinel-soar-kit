@@ -162,8 +162,11 @@ public static class PlaybookFacts
                 : c.Ran(SourceNames.ProtectedIdentities) ? FactValue.YesNo(c.Enrichment!.ProtectedAccounts.Count > 0)
                 : FactValue.Unknown),
         Number("incident.usersWhoClickedCount", FactScope.Incident, SourceNames.Email, "How many people reached a link in the emails on this incident.", "2",
+            // None that we can name isn't zero while a click doesn't say who it was.
             c => c.Enrichment?.Email is { ClicksChecked: true } e
-                ? FactValue.Number(e.Clicks.Where(x => x.Reached && !string.IsNullOrWhiteSpace(x.UserPrincipalName)).Select(x => x.UserPrincipalName).Distinct(StringComparer.OrdinalIgnoreCase).Count())
+                && e.Clicks.Where(x => x.Reached && !string.IsNullOrWhiteSpace(x.UserPrincipalName)).Select(x => x.UserPrincipalName).Distinct(StringComparer.OrdinalIgnoreCase).Count() is var people
+                && (people > 0 || e.UnattributedClicks == 0)
+                ? FactValue.Number(people)
                 : FactValue.Unknown),
         YesNo("time.businessHours", FactScope.Incident, null, "It's inside the client's business hours (soar.config.json, businessHours).",
             c => FactValue.YesNo(c.Config.BusinessHours.IsWithin(c.Enrichment?.EnrichedAt ?? DateTimeOffset.UtcNow))),
