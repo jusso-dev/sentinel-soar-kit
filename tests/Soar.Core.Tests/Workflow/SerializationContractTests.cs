@@ -54,6 +54,9 @@ public class SerializationContractTests
         var s = Assert.Single(back.Plan.Steps);
         Assert.Equal((step.ActionName, step.TargetKind, step.TargetId, step.Mode), (s.ActionName, s.TargetKind, s.TargetId, s.Mode));
         Assert.Equal("IpAddress", s.Parameters!["indicatorType"]);
+        // A run planned by an older release has no such property, and nothing in it was refused.
+        Assert.Null(s.Refused);
+        Assert.Equal(GuardResult.Deny(GuardCodes.Protected, "why"), RoundTrip(step with { Refused = GuardResult.Deny(GuardCodes.Protected, "why") }, options).Refused);
     }
 
     [Theory]

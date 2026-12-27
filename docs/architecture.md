@@ -379,7 +379,7 @@ There is one orchestration per incident, playbook and set of alerts. The instanc
 
 `DurableOrchestrationGateway.StartIfNewAsync` starts it only if no instance exists or the previous one is `Failed` or `Terminated`; a completed run stays done, and a lost race on a parallel start is treated as already started. The correlation ID (a new GUID) is returned in the 202, stamped on every audit row, card and comment, and used in log templates.
 
-1. **`PlanActivity`** narrows and enriches the incident, runs the decision engine, drops steps already done or already on an open approval card, and captures the mode and approval timeout once, so the plan can't change mid-run.
+1. **`PlanActivity`** narrows and enriches the incident, runs the decision engine, drops steps already done or already on an open approval card, checks the guards of each step it would ask about and refuses it there and then when the answer is definite (protected, allowlisted, not found), so nobody approves something the kit won't do, and captures the mode and approval timeout once, so the plan can't change mid-run.
 2. **Mode Off** returns immediately: no actions, no cards, no write-back.
 3. **Each planned step** is resolved by `ModePolicy`:
 

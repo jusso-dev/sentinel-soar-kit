@@ -84,6 +84,7 @@ public sealed class WorkflowServices(
     private async Task<ResponsePlan> WithoutRepeatsAsync(WorkflowInput input, ResponsePlan plan, PlanResult result, CancellationToken ct)
     {
         var (kept, notes) = (new List<PlannedStep>(), plan.Notes.ToList());
+        var refusals = new Dictionary<string, GuardResult>(StringComparer.OrdinalIgnoreCase);
         foreach (var step in plan.Steps)
         {
             var mode = ModePolicy.Cap(result.Mode, step.ModeCap);
@@ -94,11 +95,54 @@ public sealed class WorkflowServices(
                 continue;
             }
 
-            kept.Add(step);
+            kept.Add(asks && await RefusalAsync(input, step, refusals, ct).ConfigureAwait(false) is { } refused ? step with { Refused = refused } : step);
         }
 
         // Nothing new to say about an incident that already has this playbook's comment.
         return plan with { Steps = kept, Notes = notes, Quiet = plan.Quiet || (input.FollowUp && kept.Count == 0) };
+    }
+
+    /// <summary>Targets checked before asking. Past this a plan is asked about as it is, and refused where it has to be then.</summary>
+    private const int MaxRefusalChecks = 50;
+
+    /// <summary>
+    /// Why the action would be refused even with an approval, or null. Asking somebody to approve disabling a protected account,
+    /// and then not doing it, wastes the answer and hides that a person has to act. A check that fails isn't a refusal: the
+    /// action checks again before it runs.
+    /// </summary>
+    private async Task<GuardResult?> RefusalAsync(WorkflowInput input, PlannedStep step, Dictionary<string, GuardResult> known, CancellationToken ct)
+    {
+        if (step.Undo is not null || !actions.TryGet(step.ActionName, out var action))
+        {
+            return null;
+        }
+
+        var target = $"{step.TargetKind}|{step.TargetId}";
+        if (!known.TryGetValue(target, out var guard))
+        {
+            if (known.Count >= MaxRefusalChecks)
+            {
+                return null;
+            }
+
+            try
+            {
+                guard = await action.CheckGuardsAsync(Request(input.Incident.IncidentArmId, input.Incident, input.Playbook, input.CorrelationId, step, null), ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "Couldn't check {Action} on {Target} before asking", step.ActionName, step.TargetId);
+                return null;
+            }
+
+            // The rest can be about this step's parameters, such as one file of several on a device.
+            if (guard.Allowed || guard.Code is GuardCodes.Protected or GuardCodes.NotFound)
+            {
+                known[target] = guard;
+            }
+        }
+
+        return guard.Allowed || guard.Code == GuardCodes.GuardError ? null : guard;
     }
 
     /// <param name="askFor">How long approvers would have. Null when the step doesn't ask.</param>
@@ -122,7 +166,7 @@ public sealed class WorkflowServices(
 
             return askFor is { } period
                 && await ledger.TryAskAsync(key, new Lease(input.InstanceId ?? input.CorrelationId, now + period), now, ct).ConfigureAwait(false) is { } asked
-                ? $"approvers were already asked, so not asked again until {asked.Until.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC."
+                ? $"approvers were already asked, or it was refused, so not asked again until {asked.Until.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC."
                 : null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

@@ -52,10 +52,19 @@ public class SafetyRegressionTests
 
     private static WorkflowInput Input(string playbook, IncidentContext incident, string run = "inst") => new(incident, playbook, $"corr-{run}") { InstanceId = run };
 
-    private static IncidentContext Crowd(int people) => Fixtures.Incident("identity-high") with
+    private IncidentContext Crowd(int people)
     {
-        Accounts = [.. Enumerable.Range(0, people).Select(i => new AccountEntity($"user{i}@contoso.com", null))],
-    };
+        // In the directory, or nobody would be asked about them.
+        foreach (var i in Enumerable.Range(0, people))
+        {
+            _kit.Directory.AddUser($"c0c0c0c0-1111-2222-3333-{i:D12}", $"user{i}@contoso.com");
+        }
+
+        return Fixtures.Incident("identity-high") with
+        {
+            Accounts = [.. Enumerable.Range(0, people).Select(i => new AccountEntity($"user{i}@contoso.com", null))],
+        };
+    }
 
     // ----- Approval cards -----
 

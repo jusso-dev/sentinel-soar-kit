@@ -99,6 +99,12 @@ public static class IncidentWorkflow
             var toApprove = new List<PlannedStep>();
             foreach (var step in plan.Steps)
             {
+                if (step.Refused is { } refused)
+                {
+                    outcomes.Add(new(step, ActionResult.Skipped(refused.Reason ?? "Refused by guard.", refused.Code), NotRun: true));
+                    continue;
+                }
+
                 // A step can have a stricter mode of its own: outside a pilot group, nobody is asked about it either.
                 switch (ModePolicy.Resolve(ModePolicy.Cap(mode, step.ModeCap), step.Mode))
                 {

@@ -25,6 +25,7 @@ public class IncidentWorkflowTests
         public bool FailApprovalRequest { get; init; }
         public bool FailWriteBack { get; init; }
         public Action? WhileWaiting { get; init; }
+        public Action? WhileAsking { get; set; }
 
         public Task<PlanResult> PlanAsync(WorkflowInput input) => kit.Workflow.PlanAsync(input, default);
 
@@ -41,6 +42,7 @@ public class IncidentWorkflowTests
             }
 
             ApprovalRequests.Add(request);
+            WhileAsking?.Invoke();
             return Task.CompletedTask;
         }
 
@@ -200,6 +202,47 @@ public class IncidentWorkflowTests
         var text = card.ToJsonString();
         Assert.Contains("PRIORITY: an incident involves a protected account or device", text, StringComparison.Ordinal);
         Assert.Contains("Protected: User holds a protected directory role. revoke-sessions", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Nobody_is_asked_to_approve_what_would_be_refused()
+    {
+        var high = OnGlobalAdmin("c");
+        high = high with { Incident = high.Incident with { Severity = IncidentSeverity.High, Accounts = [.. high.Incident.Accounts, new(Kit.AliceUpn, Kit.AliceId)] } };
+        var ops = new InProcessOperations(_kit, Approved);
+        var outcomes = await IncidentWorkflow.RunAsync(high, "i", ops);
+
+        // Only the account that can be acted on is on the card.
+        Assert.Equal([Kit.AliceId], Assert.Single(ops.ApprovalRequests).Steps.Select(s => s.TargetId));
+        var refused = Assert.Single(outcomes, o => o.Step.ActionName == ActionNames.DisableUser && o.Step.TargetId == Kit.GlobalAdminId);
+        Assert.Equal((ActionStatus.Skipped, GuardCodes.Protected, null), (refused.Result.Status, refused.Result.ErrorCode, refused.ApprovedBy));
+        Assert.DoesNotContain(_kit.Identity.Calls, c => c.Contains(Kit.GlobalAdminId, StringComparison.Ordinal));
+        // Audited, tagged and on the card like any other refusal, so the rule on protected targets still sees it.
+        Assert.Equal("skip:protected", _kit.Audit.Records.Single(r => r.Action == ActionNames.DisableUser && r.Target == Kit.GlobalAdminId).Decision);
+        Assert.Contains("soar-skipped:protected", Assert.Single(_kit.Incidents.Labels).Labels);
+        Assert.Contains("disable-user", Assert.Single(_kit.Notifications.Posted).Card.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_check_that_fails_while_planning_still_asks_and_is_made_again_before_acting()
+    {
+        _kit.Config.Mode = SoarMode.ApprovalOnly;
+        var ops = new InProcessOperations(_kit, Approved);
+        _kit.Directory.ThrowOnLookup = new HttpRequestException("Graph down");
+        ops.WhileAsking = () => _kit.Directory.ThrowOnLookup = null;
+        await IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("identity-high"), PlaybookTypes.RespondUser, "c"), "i", ops);
+
+        Assert.NotEmpty(Assert.Single(ops.ApprovalRequests).Steps);
+        Assert.Contains($"revoke:{Kit.AliceId}", _kit.Identity.Calls);
+    }
+
+    [Fact]
+    public async Task Someone_protected_after_the_plan_is_still_refused()
+    {
+        var ops = new InProcessOperations(_kit, Approved) { WhileWaiting = () => _kit.Directory.AddToGroup(Kit.ProtectedGroupId, Kit.AliceId) };
+        var outcomes = await IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("identity-high"), PlaybookTypes.RespondUser, "c"), "i", ops);
+        Assert.Equal(GuardCodes.Protected, outcomes.Single(o => o.Step.ActionName == ActionNames.DisableUser).Result.ErrorCode);
+        Assert.DoesNotContain(_kit.Identity.Calls, c => c.StartsWith("enabled=", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -731,9 +774,9 @@ public class IncidentWorkflowTests
 
         var (outcomes, ops) = await Run("ioc-mixed", PlaybookTypes.RespondIoc, Approved);
 
-        // The hash is blocked automatically. The internal IP matched TI but is allowlisted, so it's refused after approval.
+        // The hash is blocked automatically. The internal IP matched TI but is allowlisted, so nobody is asked about it.
         Assert.Equal(["indicator:FileSha1:da39a3ee5e6b4b0d3255bfef95601890afd80709"], _kit.Defender.Calls);
-        Assert.Equal("10.0.0.5", Assert.Single(Assert.Single(ops.ApprovalRequests).Steps).TargetId);
+        Assert.Empty(ops.ApprovalRequests);
         Assert.Equal(GuardCodes.Allowlisted, Assert.Single(outcomes, o => o.Step.TargetId == "10.0.0.5").Result.ErrorCode);
     }
 

@@ -121,7 +121,8 @@ public static class NotDoneCard
             return null;
         }
 
-        if (o.NotRun)
+        // A step refused while planning wasn't run either, but nobody was asked about it.
+        if (o.NotRun && o.Step.Refused is null)
         {
             // A denial is a decision.
             return o.Result.ErrorCode == GuardCodes.Denied ? null : Why.Undecided;

@@ -26,6 +26,9 @@ public sealed record PlannedStep(
     SoarMode? ModeCap = null,
     ActionRecord? Undo = null)
 {
+    /// <summary>Set when the guards refused the step while it was planned, so it isn't run and nobody is asked about it.</summary>
+    public GuardResult? Refused { get; init; }
+
     /// <summary>For cards and comments: the action name, or "undo" and the action name.</summary>
     public string Describe() => Undo is null ? ActionName : $"undo {ActionName}";
 }
