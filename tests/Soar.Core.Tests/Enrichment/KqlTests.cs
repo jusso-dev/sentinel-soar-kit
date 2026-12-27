@@ -75,6 +75,7 @@ public partial class KqlTests
             HuntingQueries.UrlClicks(values, TimeSpan.FromDays(7)),
             HuntingQueries.MessageArtefacts(values, TimeSpan.FromDays(7)),
             HuntingQueries.FilePrevalence(values, TimeSpan.FromDays(30)),
+            HuntingQueries.AttachmentOpens(values, TimeSpan.FromDays(7)),
             SentinelQueries.RelatedIncidents("inc-1", ["t"], values, TimeSpan.FromDays(7)),
             SentinelQueries.AlertEntities(values, TimeSpan.FromDays(14)),
         };

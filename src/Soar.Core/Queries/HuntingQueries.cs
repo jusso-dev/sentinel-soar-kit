@@ -92,7 +92,10 @@ public static class HuntingQueries
     /// </summary>
     public const int MaxArtefacts = 300;
 
-    /// <summary>URL domains, attachment hashes and sender IP addresses of the reported messages.</summary>
+    /// <summary>
+    /// URL domains, attachment hashes and sender IP addresses of the reported messages, and the hashes of attachments Defender
+    /// flagged.
+    /// </summary>
     public static string MessageArtefacts(IReadOnlyCollection<string> networkMessageIds, TimeSpan window) =>
         $"""
         {Kql.Let("ids", networkMessageIds.Select(i => i.ToLowerInvariant()).ToArray())}
@@ -100,10 +103,26 @@ public static class HuntingQueries
         union
             (EmailUrlInfo | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | project Kind = "domain", Value = tolower(UrlDomain)),
             (EmailAttachmentInfo | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | project Kind = "sha256", Value = tolower(SHA256)),
+            (EmailAttachmentInfo | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | where isnotempty(ThreatTypes) | project Kind = "flagged", Value = tolower(SHA256)),
             (EmailEvents | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | project Kind = "ip", Value = iff(isnotempty(SenderIPv4), SenderIPv4, SenderIPv6))
         | where isnotempty(Value)
         | distinct Kind, Value
         | take {(MaxArtefacts + 1).ToString(CultureInfo.InvariantCulture)}
+        """;
+
+    /// <summary>
+    /// Whose devices have had these attachments (DESIGN.md 7.1 step 6). Outlook writes one to disk when it's opened or saved,
+    /// and a program shows up again when it runs. Only for flagged ones: opening a mail also writes the logo in its signature.
+    /// </summary>
+    public static string AttachmentOpens(IReadOnlyCollection<string> hashes, TimeSpan window) =>
+        $"""
+        {Kql.Let("hashes", hashes.Select(h => h.ToLowerInvariant()).ToArray())}
+        let since = ago({Kql.Minutes(window)});
+        union
+            (DeviceFileEvents | where Timestamp > since | where tolower(SHA256) in (hashes) | project Timestamp, DeviceId, DeviceName, Upn = tolower(InitiatingProcessAccountUpn)),
+            (DeviceProcessEvents | where Timestamp > since | where tolower(SHA256) in (hashes) | project Timestamp, DeviceId, DeviceName, Upn = tolower(AccountUpn))
+        | summarize Timestamp = min(Timestamp), DeviceName = take_any(DeviceName) by DeviceId, Upn
+        | take 500
         """;
 
     /// <summary>Who clicked URLs from these messages since delivery (DESIGN.md 7.1 step 5).</summary>

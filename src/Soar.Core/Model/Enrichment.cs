@@ -116,7 +116,16 @@ public sealed record EmailEnrichment
 
     /// <summary>True when the reported messages had too many links and attachments to check them all.</summary>
     public bool ArtefactsTruncated { get; init; }
+
+    /// <summary>Attachments on the reported messages that Defender or threat intelligence flagged.</summary>
+    public int FlaggedAttachments { get; init; }
+
+    /// <summary>Devices that have had a flagged attachment, and whose session it was in.</summary>
+    public IReadOnlyList<AttachmentOpen> Opened { get; init; } = [];
 }
+
+/// <summary>A flagged attachment opened, saved or run on a device. The user is null when the event doesn't name one.</summary>
+public sealed record AttachmentOpen(string? UserPrincipalName, string DeviceName, DateTimeOffset? Timestamp);
 
 public sealed record EmailCopy(
     string NetworkMessageId,

@@ -472,6 +472,7 @@ public class PhishingDecisionTests
     [InlineData("clicks-unknown")]
     [InlineData("clicker-unknown")]
     [InlineData("too-many-links")]
+    [InlineData("flagged-attachment")]
     [InlineData("no-copy-data")]
     public void Not_clean_without_full_evidence(string variant)
     {
@@ -480,6 +481,7 @@ public class PhishingDecisionTests
             "auth-fail" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Fail)], ClicksChecked = true },
             "clicks-unknown" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = false },
             "clicker-unknown" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true, UnattributedClicks = 1 },
+            "flagged-attachment" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true, FlaggedAttachments = 1 },
             "too-many-links" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true, ArtefactsTruncated = true },
             "no-copy-data" => new EmailEnrichment { ClicksChecked = true },
             _ => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true },
@@ -492,6 +494,25 @@ public class PhishingDecisionTests
         {
             Assert.DoesNotContain(plan.Notes, n => n.StartsWith("Nobody reached", StringComparison.Ordinal));
         }
+    }
+
+    [Fact]
+    public void Whoever_opened_a_flagged_attachment_is_escalated_once_and_the_devices_are_named()
+    {
+        var at = new DateTimeOffset(2026, 11, 17, 1, 0, 0, TimeSpan.Zero);
+        var plan = Plan("phish-malicious", new EmailEnrichment
+        {
+            ClicksChecked = true,
+            FlaggedAttachments = 1,
+            Clicks = [new("dave@contoso.com", "https://bad.example", "ClickAllowed", ["Phish"], at, null)],
+            Opened = [new("Dave@contoso.com", "ws-1", at), new("carol@contoso.com", "ws-7", at), new("carol@contoso.com", "ws-8", at), new(null, "ws-9", at)],
+        });
+
+        var revokes = plan.Steps.Where(s => s.ActionName == ActionNames.RevokeSessions).ToList();
+        Assert.Equal([("dave@contoso.com", "Clicked a link in a phishing message and opened its attachment"), ("carol@contoso.com", "Opened a flagged attachment")],
+            revokes.Select(s => (s.TargetId, s.Reason)));
+        Assert.All(revokes, s => Assert.Equal(ActionMode.RequiresApproval, s.Mode));
+        Assert.Contains(plan.Notes, n => n.Contains("on 4 device(s): ws-1, ws-7, ws-8, ws-9 (user not known)", StringComparison.Ordinal));
     }
 
     [Fact]

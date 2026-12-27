@@ -328,6 +328,57 @@ public class EmailEnrichmentTests
         Assert.False(incident.Enrichment.Email!.ArtefactsTruncated);
     }
 
+    private const string BadFile = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f";
+    private const string Logo = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+    private async Task<EmailEnrichment> WithAttachments(params (string Kind, string Value)[] artefacts)
+    {
+        Artefacts(artefacts);
+        var rows = _kit.Hunting.Respond;
+        _kit.Hunting.Respond = q => q.Contains("DeviceProcessEvents", StringComparison.Ordinal)
+            ?
+            [
+                new JsonObject { ["Upn"] = "carol@contoso.com", ["DeviceName"] = "ws-7", ["Timestamp"] = "2026-11-17T00:20:00Z" },
+                new JsonObject { ["Upn"] = "", ["DeviceName"] = "ws-9", ["Timestamp"] = "2026-11-17T00:25:00Z" },
+            ]
+            : rows(q);
+        return (await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default)).Enrichment!.Email!;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Who_opened_an_attachment_is_read_when_defender_or_threat_intel_flagged_it(bool byDefender)
+    {
+        if (!byDefender)
+        {
+            _kit.ThreatIntel.Known.Add(BadFile);
+        }
+
+        var email = await WithAttachments(byDefender ? [("sha256", BadFile), ("flagged", BadFile)] : [("sha256", BadFile)]);
+        Assert.Equal(1, email.FlaggedAttachments);
+        Assert.Equal([("carol@contoso.com", "ws-7"), (null, "ws-9")], email.Opened.Select(o => (o.UserPrincipalName, o.DeviceName)));
+    }
+
+    [Fact]
+    public async Task An_attachment_nobody_flagged_is_not_followed_up()
+    {
+        // A logo in a signature is an attachment too, and everyone who opened the mail has it.
+        var email = await WithAttachments(("sha256", Logo));
+        Assert.Equal(0, email.FlaggedAttachments);
+        Assert.Empty(email.Opened);
+        Assert.DoesNotContain(_kit.Hunting.Queries, q => q.Query.Contains("DeviceProcessEvents", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Without_endpoint_plan_2_it_says_opens_were_not_checked()
+    {
+        _kit.Config.Licences.DefenderForEndpointPlan = 1;
+        var email = await WithAttachments(("sha256", BadFile), ("flagged", BadFile));
+        Assert.Equal((1, 0), (email.FlaggedAttachments, email.Opened.Count));
+        Assert.DoesNotContain(_kit.Hunting.Queries, q => q.Query.Contains("DeviceProcessEvents", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task More_links_than_can_be_read_are_noted()
     {

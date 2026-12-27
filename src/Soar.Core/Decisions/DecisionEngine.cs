@@ -247,7 +247,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         }
 
         // Clean: no malicious verdict, no TI match, authentication passed on every reported message, no flagged clicks, and copy search wasn't truncated.
-        if (!malicious && !tiMatch && tiChecked && authPassed && clicksKnownClean && email is { CopiesTruncated: false, ArtefactsTruncated: false })
+        if (!malicious && !tiMatch && tiChecked && authPassed && clicksKnownClean && email is { CopiesTruncated: false, ArtefactsTruncated: false, FlaggedAttachments: 0 })
         {
             ctx.Labels.Add(IncidentLabels.Clean);
             ctx.Notes.Add("Clean: no malicious Defender verdict, no threat intel match, authentication passed, no flagged clicks.");
@@ -297,18 +297,30 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
             .Order(StringComparer.OrdinalIgnoreCase)
             .ToList();
         var invalidClickers = flaggedReached.Count(c => !EntityValidator.IsUpn(c.UserPrincipalName));
-        foreach (var upn in clickers)
+        // The same for whoever opened an attachment that was flagged. Somebody who did both is asked about once.
+        var openers = (email?.Opened ?? []).Select(o => o.UserPrincipalName).Where(EntityValidator.IsUpn).OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var (upn, reason) in clickers.Select(u => (u, openers.Contains(u, StringComparer.OrdinalIgnoreCase)
+                    ? "Clicked a link in a phishing message and opened its attachment" : "Clicked a link in a phishing message"))
+            .Concat(openers.Except(clickers, StringComparer.OrdinalIgnoreCase).Select(u => (u, "Opened a flagged attachment"))))
         {
-            steps.Add(new(ActionNames.RevokeSessions, TargetKind.User, upn, ActionMode.RequiresApproval, "Clicked a link in a phishing message"));
+            steps.Add(new(ActionNames.RevokeSessions, TargetKind.User, upn, ActionMode.RequiresApproval, reason));
             if (ctx.Config.Licences.EntraIdP2)
             {
-                steps.Add(new(ActionNames.ConfirmCompromised, TargetKind.User, upn, ActionMode.RequiresApproval, "Clicked a link in a phishing message"));
+                steps.Add(new(ActionNames.ConfirmCompromised, TargetKind.User, upn, ActionMode.RequiresApproval, reason));
             }
 
             if (ctx.Config.Phishing.ForcePasswordChangeWithoutRiskPolicy)
             {
-                steps.Add(new(ActionNames.ForcePasswordChange, TargetKind.User, upn, ActionMode.RequiresApproval, "Clicked a link in a phishing message"));
+                steps.Add(new(ActionNames.ForcePasswordChange, TargetKind.User, upn, ActionMode.RequiresApproval, reason));
             }
+        }
+
+        if (email is { Opened.Count: > 0 })
+        {
+            // The account steps don't clean a device. That's the device playbook's job, once Defender raises an alert there.
+            var devices = email.Opened.Select(o => o.UserPrincipalName is null ? $"{o.DeviceName} (user not known)" : o.DeviceName).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            ctx.Notes.Add(string.Create(CultureInfo.InvariantCulture, $"A flagged attachment is or was on {devices.Count} device(s): {string.Join(", ", devices.Take(10))}{(devices.Count > 10 ? ", …" : "")}. Check them, and isolate if it ran."));
         }
 
         if (clickers.Count > 0)

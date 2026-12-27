@@ -96,7 +96,22 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
             ? new HashSet<string>()
             : await threatIntel.FindMatchesAsync(toCheck, ct).ConfigureAwait(false);
 
-        // 4. Who clicked (needs Defender for Office 365 Plan 2 for UrlClickEvents).
+        // 4. Whose devices have had an attachment that was flagged (needs Defender for Endpoint Plan 2).
+        var flagged = artefacts.Where(r => r.Str("Kind") == "flagged").Select(r => r.Str("Value")).OfType<string>()
+            .Where(EntityValidator.IsSha256).Concat(hashes.Where(tiHits.Contains)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var opened = new List<AttachmentOpen>();
+        if (flagged.Count > 0 && config.Licences.DefenderForEndpointPlan >= 2)
+        {
+            var opens = await hunting.QueryAsync(HuntingQueries.AttachmentOpens(flagged, window), window, ct).ConfigureAwait(false);
+            opened = [.. opens.Select(r => new AttachmentOpen(
+                EntityValidator.IsUpn(r.Str("Upn")) ? r.Str("Upn") : null, r.Str("DeviceName") ?? "an unnamed device", r.Date("Timestamp")))];
+        }
+        else if (flagged.Count > 0)
+        {
+            notes.Add("Who opened the flagged attachment wasn't checked: that needs Defender for Endpoint Plan 2.");
+        }
+
+        // 5. Who clicked (needs Defender for Office 365 Plan 2 for UrlClickEvents).
         var clicks = new List<UrlClick>();
         var clicksChecked = false;
         var unattributed = 0;
@@ -123,7 +138,7 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
 
         return incident.With(e => e with
         {
-            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked, UnattributedClicks = unattributed, CopiesTruncated = truncated, ArtefactsTruncated = artefactsTruncated },
+            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked, UnattributedClicks = unattributed, CopiesTruncated = truncated, ArtefactsTruncated = artefactsTruncated, FlaggedAttachments = flagged.Count, Opened = opened },
             ThreatIntelMatches = [.. e.ThreatIntelMatches.Concat(toCheck.Where(tiHits.Contains)).Distinct(StringComparer.OrdinalIgnoreCase)],
             Notes = [.. e.Notes, .. notes],
         });
