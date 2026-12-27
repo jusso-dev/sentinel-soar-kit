@@ -178,8 +178,11 @@ Describe 'Set-KillSwitch' {
 
         It 'with -OnlyStricter goes from <From> to <To>: <Allowed>' -ForEach @(
             @{ From = 'Enforce'; To = 'Off'; Allowed = $true }
+            @{ From = 'enforce'; To = 'Off'; Allowed = $true }
+            @{ From = 'UnknownMode'; To = 'Off'; Allowed = $true }
             @{ From = 'Enforce'; To = 'ApprovalOnly'; Allowed = $true }
             @{ From = 'Off'; To = 'DryRun'; Allowed = $false }
+            @{ From = 'off'; To = 'DryRun'; Allowed = $false }
             @{ From = 'DryRun'; To = 'ApprovalOnly'; Allowed = $false }
         ) {
             $global:SoarTestCurrentSetting = $From
@@ -225,6 +228,10 @@ Describe 'Set-KillSwitch' {
         }
 
         It 'disables only enabled rules that run this client''s SOAR playbooks' {
+            $global:SoarTestRules += @{ name = 'r4'; etag = '"e4"'; properties = @{ displayName = 'Sibling pilot rule'; order = 4
+                    triggeringLogic = @{ isEnabled = $true; triggersOn = 'Incidents'; triggersWhen = 'Created' }
+                    actions = @(@{ order = 1; actionType = 'RunPlaybook'; actionConfiguration = @{ tenantId = $script:TenantId
+                                logicAppResourceId = "/subscriptions/$global:SoarTestSub/resourceGroups/rg-soar-prod/providers/Microsoft.Web/sites/la-soar-contoso-pilot/workflows/respond-user" } }) } }
             $result = & $script:Script @script:RuleParams -Mode Off
             $puts = Get-AzWrite
             $puts.Count | Should -Be 1

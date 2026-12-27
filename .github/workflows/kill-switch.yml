@@ -57,9 +57,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Keep Azure CLI state in this job
+      - name: Check inputs
         shell: bash
-        run: echo "AZURE_CONFIG_DIR=$RUNNER_TEMP/azure-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+        run: |
+          set -euo pipefail
+          if ! [[ "$CLIENT" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]]; then
+            echo "::error::client must be a short lower-case name"; exit 1
+          fi
+          case "$DEPLOY_ENV" in prod|pilot|dev) ;; *) echo "::error::environment must be prod, pilot or dev"; exit 1 ;; esac
+          case "$MODE" in Off|DryRun|ApprovalOnly) ;; *) echo "::error::mode must be Off, DryRun or ApprovalOnly"; exit 1 ;; esac
+          if [ -z "$RESOURCE_GROUP" ]; then
+            echo "::error::Set RESOURCE_GROUP on the GitHub environment $CLIENT-$DEPLOY_ENV-killswitch."; exit 1
+          fi
+          echo "AZURE_CONFIG_DIR=$RUNNER_TEMP/azure-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
 
       - name: Azure login (OIDC)
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
@@ -87,4 +97,5 @@ jobs:
         shell: bash
         run: |
           az logout >/dev/null 2>&1 || true
+          az account clear >/dev/null 2>&1 || true
           if [ -n "${AZURE_CONFIG_DIR:-}" ]; then rm -rf "$AZURE_CONFIG_DIR"; fi

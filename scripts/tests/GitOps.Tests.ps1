@@ -126,6 +126,17 @@ Describe 'Get-GitOpsPlan' {
         (Get-Plan $script:Repo $state).Action | Should -Be 'deploy'
     }
 
+    It 'does not retry a failed playbook publish until playbooks change or forced' {
+        Set-Content "$script:Repo/playbooks/one.json" '{ "id": "one", "steps": [2] }'
+        $second = Save-Commit $script:Repo
+        $state = @{ 'acme-prod' = @(New-Deployment $script:First -Hour 1); 'acme-prod-playbooks' = @(New-Deployment -Sha $second -State 'failure' -Hour 2) }
+        (Get-Plan $script:Repo $state).Action | Should -Be 'failed'
+        (Get-Plan $script:Repo $state -Force).Action | Should -Be 'deploy'
+        Set-Content "$script:Repo/playbooks/one.json" '{ "id": "one", "steps": [3] }'
+        $null = Save-Commit $script:Repo
+        (Get-Plan $script:Repo $state).Action | Should -Be 'playbooks'
+    }
+
     It 'deploys when the live commit is gone from the history' {
         (Get-Plan $script:Repo @{ 'acme-prod' = @(New-Deployment ('a' * 40)) }).Action | Should -Be 'deploy'
     }
@@ -205,6 +216,16 @@ Describe 'Get-UpdatePlan' {
 
         It 'waits when pilot''s last deployment is <State>' -ForEach @(@{ State = 'failure' }, @{ State = 'waiting' }) {
             (Get-Update -Release $script:Follow -Environment prod -Deployments @{ 'acme-pilot' = @(@{ sha = 'x'; state = $State }, @{ sha = 'y'; state = 'success' }) }).To | Should -BeNullOrEmpty
+        }
+
+        It 'judges pilot by the deployment that finished last, not started last' {
+            $deployments = @{
+                'acme-pilot' = @(
+                    @{ sha = 'newer-start'; state = 'success'; createdAt = '2026-11-21T02:00:00Z'; updatedAt = '2026-11-21T02:05:00Z' }
+                    @{ sha = 'older-start-late-fail'; state = 'failure'; createdAt = '2026-11-21T01:00:00Z'; updatedAt = '2026-11-21T09:00:00Z' }
+                )
+            }
+            (Get-Update -Release $script:Follow -Environment prod -Deployments $deployments).To | Should -BeNullOrEmpty
         }
 
         It 'waits when pilot was never deployed or has no date' {

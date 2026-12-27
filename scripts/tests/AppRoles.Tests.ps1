@@ -247,4 +247,11 @@ Describe 'Test-AppRoles' {
     }
 }
 
+Describe 'Get-SoarGraphAll' {
+    It 'refuses an @odata.nextLink pointing outside Microsoft Graph' {
+        Mock Invoke-MgGraphRequest { @{ value = @(@{ id = '1' }); '@odata.nextLink' = 'https://evil.example/v1.0/users' } }
+        { Get-SoarGraphAll -Uri 'v1.0/users' | Out-Null } | Should -Throw '*outside Microsoft Graph*'
+    }
+}
+
 AfterAll { Remove-SoarTestGlobal }

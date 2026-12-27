@@ -61,6 +61,14 @@ function Get-SoarGraphAll {
             foreach ($item in @($page['value'])) { $item }
         }
         $next = $page['@odata.nextLink']
+        if ($next) {
+            $parsed = $null
+            if ([uri]::TryCreate($next, [System.UriKind]::Absolute, [ref]$parsed)) {
+                if ($parsed.Scheme -ne 'https' -or -not $parsed.IsDefaultPort -or $parsed.Host -notmatch '^(graph\.microsoft\.(com|us|de)|dod-graph\.microsoft\.us|microsoftgraph\.chinacloudapi\.cn)$') {
+                    throw "Refusing Graph @odata.nextLink outside Microsoft Graph."
+                }
+            }
+        }
     }
 }
 

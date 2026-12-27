@@ -130,6 +130,13 @@ function Get-Decision {
     $contentSha = (Test-Commit $published.sha) ? $published.sha : $live.sha
     if ((Get-WantedState -Commit $contentSha -Name $Name -Environment $Environment).Playbooks -ceq $wanted.Playbooks) { return 'none', 'What is live matches Git.' }
     if (Get-Newest -Items $Content -State $inFlight) { return 'wait', 'Playbooks are being published.' }
+    $newestContent = Get-Newest -Items (@($live) + @($Content)) -State @()
+    if ($newestContent -and $newestContent.state -in 'failure', 'error' -and (Test-Commit $newestContent.sha)) {
+        $triedContent = Get-WantedState -Commit $newestContent.sha -Name $Name -Environment $Environment
+        if ($triedContent.Playbooks -ceq $wanted.Playbooks) {
+            return 'failed', "The last playbook publish failed and nothing has changed since ($($newestContent.sha.Substring(0, 7))). Fix it, or run the workflow with force."
+        }
+    }
     return 'playbooks', "Playbooks changed since $($contentSha.Substring(0, 7))."
 }
 

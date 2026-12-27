@@ -122,12 +122,18 @@ $summary = switch ($Change) {
         "Never block $Value for $Client"
     }
     'allow-ip' {
-        $address, $bits = $Value.Split('/')
+        $parts = $Value.Split('/')
+        if ($parts.Count -gt 2) { throw "'$Value' isn't an IP address or range." }
+        $address = $parts[0]
+        $bits = $parts.Count -eq 2 ? $parts[1] : $null
         $ip = $null
         if (-not [System.Net.IPAddress]::TryParse($address, [ref]$ip) -or ($null -ne $bits -and $bits -notmatch '^\d{1,3}$')) {
             throw "'$Value' isn't an IP address or range."
         }
         $v4 = $ip.AddressFamily -eq 'InterNetwork'
+        if ($v4 -and $address -notmatch '^(\d{1,3}\.){3}\d{1,3}$') {
+            throw "'$Value' isn't an IP address or range."
+        }
         $size = $null -eq $bits ? ($v4 ? 32 : 128) : [int]$bits
         if ($size -gt ($v4 ? 32 : 128)) { throw "'$Value' isn't an IP address or range." }
         if ($size -lt ($v4 ? 16 : 32)) { throw "$Value is too wide to allow. The widest is $($v4 ? '/16' : '/32')." }

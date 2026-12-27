@@ -91,7 +91,14 @@ function Get-Decision {
         $ready = [datetime]::ParseExact($since, 'yyyy-MM-dd', [cultureinfo]::InvariantCulture).AddDays($soak)
         if ($Today -lt $ready) { return "$($leader.version) must run in $follows for $soak days. Ready on $($ready.ToString('yyyy-MM-dd'))." }
         if ($null -ne $deployments) {
-            $last = @($deployments["$($Result.Client)-$follows"]) | Where-Object { $_ } | Select-Object -First 1
+            $items = @($deployments["$($Result.Client)-$follows"] | Where-Object { $_ })
+            $hasTime = @($items | Where-Object { $_['updatedAt'] -or $_['createdAt'] }).Count -gt 0
+            $last = if ($hasTime) {
+                $items | Sort-Object { [datetime]($_['updatedAt'] ?? $_['createdAt'] ?? [datetime]::MinValue) } -Descending | Select-Object -First 1
+            }
+            else {
+                $items | Select-Object -First 1
+            }
             if (-not $last -or $last.state -ne 'success') { return "The last deployment to $follows didn't succeed ($($last ? $last.state : 'none found'))." }
         }
         if (-not (Test-Step -From $current -To $candidate.Version -Allow $Allow)) { return "$($candidate.Tag) is a bigger step than `"$Allow`" allows." }

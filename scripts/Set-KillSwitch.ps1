@@ -200,8 +200,12 @@ switch ($Level) {
         }
         $shown = $current ? $current : '(unset)'
         $modes = 'Off', 'DryRun', 'ApprovalOnly', 'Enforce'
-        # The app's default is DryRun when the setting is missing (SoarOptions.Mode).
-        if ($OnlyStricter -and $modes.IndexOf($Mode) -gt $modes.IndexOf($current ? $current : 'DryRun')) {
+        # The app's default is DryRun when the setting is missing (SoarOptions.Mode). Match case-insensitively and
+        # treat an unrecognised current value as permissive so a corrupted setting never blocks engaging the switch.
+        $currentMode = $current ? $current : 'DryRun'
+        $currentRank = [array]::FindIndex($modes, [Predicate[string]] { param($m) $m -ieq $currentMode })
+        $targetRank = [array]::FindIndex($modes, [Predicate[string]] { param($m) $m -ieq $Mode })
+        if ($OnlyStricter -and $currentRank -ge 0 -and $targetRank -gt $currentRank) {
             throw "$FunctionAppName is in $shown, which is already stricter than $Mode. This only makes things stricter."
         }
 
@@ -268,20 +272,31 @@ switch ($Level) {
         $subscriptionId = Get-SubscriptionId
         $base = "https://management.azure.com/subscriptions/$subscriptionId/resourceGroups/$WorkspaceResourceGroup/providers/Microsoft.OperationalInsights/workspaces/$WorkspaceName/providers/Microsoft.SecurityInsights/automationRules"
         $logicAppId = "/subscriptions/$subscriptionId/resourceGroups/$ResourceGroup/providers/Microsoft.Web/sites/$LogicAppName"
+        $logicAppWorkflowPrefix = "$logicAppId/workflows/"
 
         $rules = [System.Collections.Generic.List[object]]::new()
         $page = Invoke-SoarAzCli -Arguments (@('rest', '--method', 'get', '--url', "$base`?api-version=$sentinelApi") + $common)
         while ($page) {
             foreach ($rule in @($page['value'])) { $rules.Add($rule) }
-            $page = if ($page['nextLink']) { Invoke-SoarAzCli -Arguments (@('rest', '--method', 'get', '--url', $page['nextLink']) + $common) } else { $null }
+            $nextLink = $page['nextLink']
+            if ($nextLink) {
+                if ("$nextLink" -notmatch '^https://management\.azure\.com/') {
+                    throw "Refusing automation rules nextLink outside management.azure.com."
+                }
+                $page = Invoke-SoarAzCli -Arguments (@('rest', '--method', 'get', '--url', $nextLink) + $common)
+            }
+            else { $page = $null }
         }
 
         # Only rules that run one of this client's SOAR playbooks. Logic App Standard workflows are addressed as
-        # <site>/workflows/<name>, so match the site ID as a prefix.
+        # <site>/workflows/<name>, so require the /workflows/ boundary to avoid matching sibling sites (e.g. -pilot).
         $ours = @($rules | Where-Object {
                 @($_['properties']['actions'] | Where-Object {
-                        $_['actionType'] -eq 'RunPlaybook' -and
-                        "$($_['actionConfiguration']['logicAppResourceId'])".StartsWith($logicAppId, [System.StringComparison]::OrdinalIgnoreCase)
+                        $target = "$($_['actionConfiguration']['logicAppResourceId'])"
+                        $_['actionType'] -eq 'RunPlaybook' -and (
+                            $target.StartsWith($logicAppWorkflowPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+                            $target.Equals($logicAppId, [System.StringComparison]::OrdinalIgnoreCase)
+                        )
                     }).Count -gt 0
             })
         if ($ours.Count -eq 0) {
