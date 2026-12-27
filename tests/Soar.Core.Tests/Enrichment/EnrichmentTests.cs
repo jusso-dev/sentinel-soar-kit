@@ -30,6 +30,16 @@ public class EnrichmentServiceTests
         Assert.Contains("users", incident.Enrichment.Sources);
     }
 
+    [Theory]
+    [InlineData(PlaybookTypes.RespondDevice, true)]
+    [InlineData(PlaybookTypes.Notify, false)]
+    public async Task Devices_are_looked_up_for_the_vpn_warning_without_the_enrichment_comment(string playbook, bool looked)
+    {
+        _kit.Config.QuickWins[QuickWins.EnrichmentComment] = false;
+        _kit.Config.Enrichment.VpnRanges = ["10.8.0.0/16"];
+        Assert.Equal(looked, (await Enrich("device-malware", playbook)).Enrichment!.Sources.Contains("devices"));
+    }
+
     private const string EicarHash = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f";
 
     [Fact]
@@ -314,6 +324,37 @@ public class EmailEnrichmentTests
 
         var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
         Assert.Contains(address, incident.Enrichment!.ThreatIntelMatches);
+    }
+
+    [Theory]
+    [InlineData("185.1.2.3")]
+    [InlineData("2001:db8::9")]
+    [InlineData("odd_name.evil.example")]
+    public async Task A_link_to_something_other_than_a_plain_domain_is_still_checked(string host)
+    {
+        Artefacts(("domain", host));
+        _kit.ThreatIntel.Known.Add(host);
+        var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
+        Assert.Contains(host, incident.Enrichment!.ThreatIntelMatches);
+    }
+
+    [Fact]
+    public async Task Failing_to_find_who_opened_it_keeps_the_copies_and_clicks()
+    {
+        Artefacts(("sha256", BadFile), ("flagged", BadFile));
+        var rows = _kit.Hunting.Respond;
+        _kit.Hunting.Respond = q => q.Contains("DeviceProcessEvents", StringComparison.Ordinal) ? throw new HttpRequestException("throttled") : rows(q);
+
+        var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
+        Assert.Equal((2, 1, 1), (incident.Enrichment!.Email!.Copies.Count, incident.Enrichment.Email.Clicks.Count, incident.Enrichment.Email.FlaggedAttachments));
+        Assert.Contains(incident.Enrichment.Notes, n => n.Contains("couldn't be checked", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_flagged_attachment_without_a_hash_still_counts()
+    {
+        var email = await WithAttachments(("flagged", "no hash"));
+        Assert.Equal((1, 0), (email.FlaggedAttachments, email.Opened.Count));
     }
 
     [Fact]

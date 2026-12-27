@@ -64,6 +64,7 @@ public abstract class ResponseActionBase : IResponseAction
     protected ILogger Logger { get; }
     protected SoarOptions Options => _services.Options.CurrentValue;
     protected TimeProvider Time => _services.Time;
+    protected IIdempotencyStore Idempotency => _services.Idempotency;
 
     public virtual TimeSpan? DoneFor => null;
 
@@ -284,6 +285,14 @@ public abstract class ResponseActionBase : IResponseAction
         }
     }
 
+    /// <summary>Whether this is still what the kit has on record as done. Undoing it, or doing it again, changes that.</summary>
+    protected async Task<bool> IsOnRecordAsync(ActionRequest request, ActionResult submitted, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(submitted);
+        return await Idempotency.GetAsync(KeyFor(request), ct).ConfigureAwait(false) is { } done
+            && string.Equals(done.Result.ExternalId, submitted.ExternalId, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// For an action the API accepted that then didn't happen. It isn't done, so a later run may do it, and there's nothing
     /// to undo.
@@ -307,7 +316,12 @@ public abstract class ResponseActionBase : IResponseAction
         var started = Stopwatch.GetTimestamp();
         try
         {
-            await _services.History.AddAsync(record, ct).ConfigureAwait(false);
+            // Unless it was done again since: that record is the one to undo now.
+            var key = InMemoryActionHistory.KeyOf(record);
+            if (!(await _services.History.ListAsync(record.IncidentArmId, ct).ConfigureAwait(false)).Any(r => InMemoryActionHistory.KeyOf(r) == key))
+            {
+                await _services.History.AddAsync(record, ct).ConfigureAwait(false);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

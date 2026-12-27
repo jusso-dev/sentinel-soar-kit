@@ -97,12 +97,21 @@ public static class NotDoneCard
                 [NotifyTeamsAction.MessageParameter] = string.Join(' ', message),
                 [NotifyTeamsAction.NotesParameter] = NotifyTeamsAction.EncodeNotes(lines),
                 // An incident can gain an alert every few minutes, and each run meets the same protected account again. One
-                // card says it. Each approval nobody answered is a new question, so that's once per run.
-                [NotifyTeamsAction.OnceParameter] = Any(Why.Undecided)
+                // card says it. When a person was asked, or approved something that then went wrong, they're owed an answer each
+                // time: once per run. Approving an action on a protected target changes nothing, so that isn't news.
+                [NotifyTeamsAction.OnceParameter] = missed.Exists(m => m.Why == Why.Undecided
+                        || (m.Why != Why.Protected && !string.IsNullOrWhiteSpace(m.Outcome.ApprovedBy)))
                     ? input.CorrelationId
-                    : string.Join(',', missed.Select(m => $"{m.Why}:{m.Outcome.Step.ActionName}:{m.Outcome.Step.TargetId}".ToUpperInvariant()).Order(StringComparer.Ordinal)),
+                    : string.Join(',', missed.Select(m => Identity(m.Outcome, m.Why)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)),
             });
     }
+
+    // For a protected target, only who or what it is: a later run may plan fewer actions on the same account, because approvers
+    // were already asked. Otherwise the parameters too: two inbox rules of one user are different things not done.
+    private static string Identity(StepOutcome o, Why why) => why == Why.Protected
+        ? $"{why}:{o.Step.TargetId}".ToUpperInvariant()
+        : $"{why}:{o.Step.ActionName}:{o.Step.TargetId}:{string.Join('&', (o.Step.Parameters ?? new Dictionary<string, string>())
+            .Where(p => p.Key != "summary").OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value}"))}".ToUpperInvariant();
 
     private static Why? Reason(StepOutcome o)
     {

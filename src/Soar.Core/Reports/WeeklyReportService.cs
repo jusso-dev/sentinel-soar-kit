@@ -78,8 +78,10 @@ public sealed class WeeklyReportService(
                     ? "no review date, so it closes nothing"
                     : string.Create(CultureInfo.InvariantCulture, $"{(r.IsExpired(now) ? "stopped closing incidents on" : "stops closing incidents on")} {due:yyyy-MM-dd}")))],
             HealthReporting = health?.Count,
-            Failing = [.. (health ?? []).Where(r => Int(r, "Failing") > 0).Select(r => string.Create(CultureInfo.InvariantCulture,
-                $"{r.Str("Type") ?? "Resource"} \"{r.Str("Name") ?? "unnamed"}\" ({Int(r, "Failures")} failed reports this week)"))],
+            Failing = [.. (health ?? []).Where(r => Int(r, "Failing") > 0 || Int(r, "Silent") > 0).Select(r =>
+                $"{r.Str("Type") ?? "Resource"} \"{r.Str("Name") ?? "unnamed"}\" (" + (Int(r, "Silent") > 0
+                    ? string.Create(CultureInfo.InvariantCulture, $"no health report since {r.Date("LastReport"):yyyy-MM-dd HH:mm} UTC: removed, switched off or broken)")
+                    : string.Create(CultureInfo.InvariantCulture, $"{Int(r, "Failures")} failed reports this week)")))],
         };
     }
 

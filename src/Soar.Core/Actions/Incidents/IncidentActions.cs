@@ -1,10 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
 using Soar.Core.Abstractions;
 using Soar.Core.Cards;
 using Soar.Core.Guards;
 using Soar.Core.Model;
 using Soar.Core.Parsing;
+using Soar.Core.State;
 using Soar.Core.Validation;
 
 namespace Soar.Core.Actions.Incidents;
@@ -119,8 +121,39 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
             : new CardEmail(to, $"SOAR{(priority ? " PRIORITY" : "")}: {request.Incident!.Severity} incident: {CardText.Safe(request.Incident.Title, 150)}",
                 // A playbook can email people outside the SOC, who don't need the kit's own notes.
                 SoarCards.NotifyHtml(request.Incident, message, playbook, SoarCards.NotifyHeading(request.Incident, kind, priority), kind == NotifyKind.Playbook ? null : notes));
-        await notifications.PostCardAsync(card, priority, email, ct).ConfigureAwait(false);
-        return ActionResult.Succeeded($"Teams card posted ({kind}{(priority ? ", priority" : "")}{(to.Length > 0 ? $", emailed {to.Length}" : "")}).");
+        // The email goes out even when Teams refuses the card. The card is then tried again on the next run, which can be
+        // minutes away for days, so what was emailed is remembered on its own.
+        var emailed = IdempotencyKey.Compute(request.IncidentArmId, Name + ":email", IdempotencyTarget(request));
+        if (email is not null && await WasEmailedAsync(emailed, ct).ConfigureAwait(false))
+        {
+            email = null;
+        }
+
+        try
+        {
+            await notifications.PostCardAsync(card, priority, email, ct).ConfigureAwait(false);
+        }
+        catch (CardNotPostedException) when (email is not null)
+        {
+            await Idempotency.SetAsync(emailed, new DoneAction(ActionResult.Succeeded($"Emailed {to.Length}."), Time.GetUtcNow()), ct).ConfigureAwait(false);
+            throw;
+        }
+
+        return ActionResult.Succeeded($"Teams card posted ({kind}{(priority ? ", priority" : "")}{(email is not null ? $", emailed {to.Length}" : "")}).");
+    }
+
+    private async Task<bool> WasEmailedAsync(string key, CancellationToken ct)
+    {
+        try
+        {
+            return await Idempotency.GetAsync(key, ct).ConfigureAwait(false) is not null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Twice is better than not at all.
+            Logger.LogWarning(ex, "Couldn't check whether {Key} was already emailed", key);
+            return false;
+        }
     }
 
     private static bool TryKind(ActionRequest request, out NotifyKind value)

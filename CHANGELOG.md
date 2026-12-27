@@ -32,7 +32,7 @@ The last two go to the priority channel for a High incident and the SOC channel 
 
 ### Fixed
 
-- A phishing report is only called clean when the sender's address, every link and every attachment were checked, and when every click says who it was. Before, a link past the 50th, a sender with a bad address, or a click without a name could be missed.
+- A phishing report is only called clean when the sender's address, every link and every attachment were checked, and when every click says who it was. Before, a link to a bare IP address, a link past the 50th, a sender with a bad address, or a click without a name could be missed.
 - Threat intelligence lookups stopped after 200 values. The rest looked clean.
 - An unreadable reply from Graph or Defender could read as "not protected". It now refuses the action.
 - Disabling a user could be skipped as "already disabled" when Graph left out whether the account was enabled.

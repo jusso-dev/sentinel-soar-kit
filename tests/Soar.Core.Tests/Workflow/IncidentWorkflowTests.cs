@@ -361,6 +361,97 @@ public class IncidentWorkflowTests
         Assert.Equal(2, Isolations);
     }
 
+    // Review findings: each of these left somebody thinking a device was contained, or not told.
+    [Fact]
+    public async Task An_isolation_is_followed_up_even_when_the_first_comment_fails()
+    {
+        _kit.Defender.StatusOnLook = _ => "Failed";
+        var ops = new InProcessOperations(_kit, Approved) { FailWriteBack = true };
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("device-malware"), PlaybookTypes.RespondDevice, "c"), "i", ops));
+
+        Assert.Equal(1, _kit.Defender.Looks);
+        Assert.Contains("ended as Failed", Assert.Single(_kit.Notifications.Posted).Card.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_isolation_that_fails_hours_later_is_not_called_already_done()
+    {
+        _kit.Defender.StatusOnLook = _ => "Pending";
+        await Isolate();
+
+        // The device comes back and the isolation fails, with nobody watching. Then the incident gains an alert.
+        _kit.Defender.StatusOnLook = _ => "Failed";
+        _kit.Time.Advance(TimeSpan.FromHours(1));
+        await Isolate("later");
+        Assert.Equal(2, Isolations);
+    }
+
+    [Fact]
+    public async Task An_isolation_still_pending_is_not_asked_for_again()
+    {
+        _kit.Defender.StatusOnLook = _ => "Pending";
+        await Isolate();
+        _kit.Time.Advance(TimeSpan.FromHours(1));
+        await Isolate("later");
+        Assert.Equal(1, Isolations);
+    }
+
+    [Fact]
+    public async Task A_release_during_the_wait_is_not_reported_as_an_isolation_that_failed()
+    {
+        // Defender cancels a pending isolation when it's released, which the first run then sees.
+        _kit.Defender.StatusOnLook = _ =>
+        {
+            var record = _kit.History.ListAsync(Fixtures.Incident("device-malware").IncidentArmId, default).Result.Single(r => r.ActionName == ActionNames.IsolateDevice);
+            Assert.True(_kit.Actions.TryGet(ActionNames.IsolateDevice, out var action));
+            action.RollbackAsync(record, default, Kit.ApproverUpn).Wait();
+            _kit.Defender.StatusOnLook = _ => "Cancelled";
+            return "Pending";
+        };
+        await Isolate();
+        Assert.Empty(_kit.Notifications.Posted);
+        Assert.Contains("Undone or done again since", _kit.Incidents.Comments[1].Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Each_approved_attempt_that_fails_gets_its_own_card()
+    {
+        await Isolate();
+        _kit.Defender.StatusOnLook = _ => "Failed";
+        await Undo("undo-1");
+        await Undo("undo-2");
+        Assert.Equal(2, _kit.Notifications.Posted.Count);
+    }
+
+    [Fact]
+    public async Task On_call_is_emailed_once_while_teams_is_down_and_the_card_is_tried_again()
+    {
+        _kit.Config.OnCall.EmailTo = ["oncall@msp.example"];
+        _kit.Notifications.Throw = new Soar.Core.Abstractions.CardNotPostedException("Teams down");
+        foreach (var run in new[] { "run-1", "run-2", "run-3" })
+        {
+            await IncidentWorkflow.RunAsync(OnGlobalAdmin(run), "i", new InProcessOperations(_kit, Approved));
+        }
+
+        Assert.Single(_kit.Notifications.Emailed);
+
+        _kit.Notifications.Throw = null;
+        await IncidentWorkflow.RunAsync(OnGlobalAdmin("run-4"), "i", new InProcessOperations(_kit, Approved));
+        Assert.Null(Assert.Single(_kit.Notifications.Posted).Email);
+    }
+
+    [Fact]
+    public async Task On_call_is_emailed_again_when_the_first_email_never_left()
+    {
+        _kit.Config.OnCall.EmailTo = ["oncall@msp.example"];
+        _kit.Notifications.Throw = new HttpRequestException("workflow unreachable");
+        await IncidentWorkflow.RunAsync(OnGlobalAdmin("run-1"), "i", new InProcessOperations(_kit, Approved));
+        _kit.Notifications.Throw = null;
+        await IncidentWorkflow.RunAsync(OnGlobalAdmin("run-2"), "i", new InProcessOperations(_kit, Approved));
+        Assert.NotNull(Assert.Single(_kit.Notifications.Posted).Email);
+    }
+
     private Task Undo(string correlation) =>
         IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("device-malware"), PlaybookTypes.RespondUndo, correlation), "u", new InProcessOperations(_kit, Approved));
 

@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Soar.Core.Approvals;
 using Soar.Core.Cards;
 using Soar.Core.Decisions;
@@ -129,21 +130,27 @@ public static class IncidentWorkflow
             await ops.AuditNotRunAsync(writeBack).ConfigureAwait(true);
         }
 
+        // A comment that can't be written fails the run, but only at the end: somebody still has to know that containment
+        // didn't happen, and an isolation Defender has accepted still has to be followed up.
+        ExceptionDispatchInfo? unwritten = null;
         try
         {
             await ops.WriteBackAsync(writeBack).ConfigureAwait(true);
         }
-        finally
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Even if the comment failed: somebody has to know that containment didn't happen. It comes last so that a run
-            // already past its approval when the kit is updated still replays the same steps in the same order.
-            if (NotDoneCard.For(input, outcomes, timeout) is { } card)
-            {
-                await RunStepSafelyAsync(ops, new(input, card, null)).ConfigureAwait(true);
-            }
+            unwritten = ExceptionDispatchInfo.Capture(ex);
+        }
+
+        // After the comment, so that a run already past its approval when the kit is updated still replays the same steps in
+        // the same order.
+        if (NotDoneCard.For(input, outcomes, timeout) is { } card)
+        {
+            await RunStepSafelyAsync(ops, new(input, card, null)).ConfigureAwait(true);
         }
 
         await ConfirmAsync(input, plan, mode, outcomes, timeout, ops).ConfigureAwait(true);
+        unwritten?.Throw();
         return outcomes;
     }
 

@@ -203,9 +203,20 @@ public class WeeklyReportTests
         // The rule failed earlier in the week but its last run worked, so it isn't listed.
         Assert.Equal(["Data connector \"Office 365\" (37 failed reports this week)"], report!.Failing);
         var card = Assert.Single(_kit.Notifications.Posted).Card.ToJsonString();
-        Assert.Contains("1 of 2 failing", card, StringComparison.Ordinal);
-        Assert.Contains("Failing now", card, StringComparison.Ordinal);
-        Assert.Contains("1 of 2 failing", SoarCards.ReportHtml(report), StringComparison.Ordinal);
+        Assert.Contains("1 of 2 failing or silent", card, StringComparison.Ordinal);
+        Assert.Contains("Failing or silent", card, StringComparison.Ordinal);
+        Assert.Contains("1 of 2 failing or silent", SoarCards.ReportHtml(report), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_connector_that_went_quiet_is_not_left_out()
+    {
+        var quiet = Health("Data connector", "Office 365", 12, failing: false);
+        quiet["Silent"] = 1;
+        quiet["LastReport"] = "2026-11-14T03:00:00Z";
+        _health = [quiet];
+        Script();
+        Assert.Equal(["Data connector \"Office 365\" (no health report since 2026-11-14 03:00 UTC: removed, switched off or broken)"], (await _kit.Reports.RunAsync(default))!.Failing);
     }
 
     [Fact]

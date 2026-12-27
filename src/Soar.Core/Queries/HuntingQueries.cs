@@ -40,9 +40,10 @@ public static class HuntingQueries
         {Kql.Let("hashes", hashes.Select(h => h.ToLowerInvariant()).ToArray())}
         DeviceFileEvents
         | where Timestamp > ago({Kql.Minutes(window)})
-        | extend _sha256 = tolower(SHA256), _sha1 = tolower(SHA1), _md5 = tolower(MD5)
-        | where _sha256 in (hashes) or _sha1 in (hashes) or _md5 in (hashes)
-        | extend Hash = case(_sha256 in (hashes), _sha256, _sha1 in (hashes), _sha1, _md5)
+        | where SHA256 in~ (hashes) or SHA1 in~ (hashes) or MD5 in~ (hashes)
+        // An alert often gives several hashes of one file. Each gets its own row, or the others would look unseen.
+        | mv-expand Hash = pack_array(tolower(SHA256), tolower(SHA1), tolower(MD5)) to typeof(string)
+        | where Hash in (hashes)
         | summarize FirstSeen = min(Timestamp), DeviceName = take_any(DeviceName) by Hash, DeviceId
         | summarize Devices = count(), DeviceNames = make_set(DeviceName, 10), FirstSeen = min(FirstSeen) by Hash
         """;
@@ -103,7 +104,7 @@ public static class HuntingQueries
         union
             (EmailUrlInfo | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | project Kind = "domain", Value = tolower(UrlDomain)),
             (EmailAttachmentInfo | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | project Kind = "sha256", Value = tolower(SHA256)),
-            (EmailAttachmentInfo | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | where isnotempty(ThreatTypes) | project Kind = "flagged", Value = tolower(SHA256)),
+            (EmailAttachmentInfo | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | where isnotempty(ThreatTypes) | project Kind = "flagged", Value = iff(isempty(SHA256), "no hash", tolower(SHA256))),
             (EmailEvents | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | project Kind = "ip", Value = iff(isnotempty(SenderIPv4), SenderIPv4, SenderIPv6))
         | where isnotempty(Value)
         | distinct Kind, Value
@@ -119,8 +120,8 @@ public static class HuntingQueries
         {Kql.Let("hashes", hashes.Select(h => h.ToLowerInvariant()).ToArray())}
         let since = ago({Kql.Minutes(window)});
         union
-            (DeviceFileEvents | where Timestamp > since | where tolower(SHA256) in (hashes) | project Timestamp, DeviceId, DeviceName, Upn = tolower(InitiatingProcessAccountUpn)),
-            (DeviceProcessEvents | where Timestamp > since | where tolower(SHA256) in (hashes) | project Timestamp, DeviceId, DeviceName, Upn = tolower(AccountUpn))
+            (DeviceFileEvents | where Timestamp > since | where SHA256 in~ (hashes) | project Timestamp, DeviceId, DeviceName, Upn = tolower(InitiatingProcessAccountUpn)),
+            (DeviceProcessEvents | where Timestamp > since | where SHA256 in~ (hashes) | project Timestamp, DeviceId, DeviceName, Upn = tolower(AccountUpn))
         | summarize Timestamp = min(Timestamp), DeviceName = take_any(DeviceName) by DeviceId, Upn
         | take 500
         """;
@@ -193,11 +194,20 @@ public static class SentinelQueries
     /// <summary>Quoted action names. Our own constants, never incident text.</summary>
     private static readonly string NotAResponse = string.Join(", ", ActionNames.NotAResponse.Select(a => $"\"{a}\""));
 
+    /// <summary>
+    /// Rows for actions Defender accepted that then didn't happen. Each still has its earlier "Succeeded" row, which would count
+    /// as an action taken.
+    /// </summary>
+    private static string NotApplied(TimeSpan window) =>
+        $"""let notApplied = SoarAudit_CL | where TimeGenerated > ago({Kql.Minutes(window)}) and ErrorCode == "not-applied" | project CorrelationId, IdempotencyKey, Result = "Succeeded" | distinct CorrelationId, IdempotencyKey, Result;""";
+
     /// <summary>Audit rows for the weekly report (DESIGN.md 7.11). Columns as in DESIGN.md 9.5.</summary>
     public static string AuditSummary(TimeSpan window) =>
         $"""
+        {NotApplied(window)}
         SoarAudit_CL
         | where TimeGenerated > ago({Kql.Minutes(window)})
+        | join kind=leftanti notApplied on CorrelationId, IdempotencyKey, Result
         | extend Response = Action !in ({NotAResponse})
         | summarize Actions = countif(Response and Result == "Succeeded"),
             Approved = countif(Response and Result == "Succeeded" and isnotempty(ApprovedBy)),
@@ -213,7 +223,7 @@ public static class SentinelQueries
     /// <summary>
     /// One row per data connector and automation rule that reported its health, failing ones first (DESIGN.md 7.11). No rows
     /// means health monitoring is off, not that all is well. A connector reports hourly, so one that has said nothing for a
-    /// day was removed or switched off. A rule reports only when it runs.
+    /// day was removed, switched off, or is too broken to say so. A rule reports only when it runs.
     /// </summary>
     public static string Health(TimeSpan window) =>
         $"""
@@ -222,9 +232,9 @@ public static class SentinelQueries
         | where TimeGenerated > ago({Kql.Minutes(window)})
         | where (OperationName == "Data fetch status change" and Status in ("Success", "Failure")) or OperationName == "Automation rule run"
         | summarize Failures = countif(Status != "Success"), arg_max(TimeGenerated, Status) by SentinelResourceType, SentinelResourceName, SentinelResourceId
-        | where SentinelResourceType != "Data connector" or TimeGenerated > ago(1d)
-        | project Type = SentinelResourceType, Name = SentinelResourceName, Failures, Failing = iff(Status != "Success", 1, 0)
-        | order by Failing desc, Failures desc, Name asc
+        | extend Silent = iff(SentinelResourceType == "Data connector" and TimeGenerated <= ago(1d), 1, 0)
+        | project Type = SentinelResourceType, Name = SentinelResourceName, Failures, Failing = iff(Status != "Success", 1, 0), Silent, LastReport = TimeGenerated
+        | order by Failing desc, Silent desc, Failures desc, Name asc
         | take 1000
         """;
 
@@ -232,8 +242,10 @@ public static class SentinelQueries
     public static string IncidentSummary(TimeSpan window) =>
         $"""
         let since = ago({Kql.Minutes(window)});
+        {NotApplied(window)}
         // SoarAudit_CL.IncidentId is the incident ARM ID; its last segment is SecurityIncident.IncidentName.
         let firstAction = SoarAudit_CL | where TimeGenerated > since and Result == "Succeeded" and Action !in ({NotAResponse})
+            | join kind=leftanti notApplied on CorrelationId, IdempotencyKey, Result
             | extend IncidentName = tolower(tostring(split(IncidentId, "/")[-1]))
             | summarize FirstAction = min(TimeGenerated) by IncidentName;
         SecurityIncident

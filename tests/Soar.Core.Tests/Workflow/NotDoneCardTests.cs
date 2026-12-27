@@ -88,6 +88,18 @@ public class NotDoneCardTests
     }
 
     [Fact]
+    public void The_same_thing_not_done_is_posted_once_but_another_rule_or_an_approved_retry_is_news()
+    {
+        string Once(string rule, string correlation, string? approvedBy = null) => For(
+            [new(Step(ActionNames.DeleteInboxRule) with { Parameters = new Dictionary<string, string> { ["ruleId"] = rule, ["summary"] = correlation } }, ActionResult.Failed("boom", "x"), approvedBy)],
+            correlation: correlation)![NotifyTeamsAction.OnceParameter];
+
+        Assert.Equal(Once("a", "run-1"), Once("a", "run-2"));
+        Assert.NotEqual(Once("a", "run-1"), Once("b", "run-1"));
+        Assert.NotEqual(Once("a", "run-1", Kit.ApproverUpn), Once("a", "run-2", Kit.ApproverUpn));
+    }
+
+    [Fact]
     public void An_undo_that_fails_says_so_and_pages_nobody()
     {
         var card = For([new(Step(ActionNames.IsolateDevice), ActionResult.Failed("boom", "x"))], PlaybookTypes.RespondUndo)!;

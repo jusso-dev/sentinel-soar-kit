@@ -334,8 +334,22 @@ public sealed class FakeNotifications : INotificationClient
 {
     public List<(System.Text.Json.Nodes.JsonObject Card, bool Priority, CardEmail? Email)> Posted { get; } = [];
 
+    /// <summary>What the post fails with. The email that goes with a card Teams refused is in <see cref="Emailed"/>.</summary>
+    public Exception? Throw { get; set; }
+    public List<CardEmail> Emailed { get; } = [];
+
     public Task PostCardAsync(System.Text.Json.Nodes.JsonObject card, bool priority, CardEmail? email, CancellationToken ct)
     {
+        if (email is not null && Throw is null or CardNotPostedException)
+        {
+            Emailed.Add(email!);
+        }
+
+        if (Throw is not null)
+        {
+            throw Throw;
+        }
+
         Posted.Add((card, priority, email));
         return Task.CompletedTask;
     }

@@ -37,13 +37,15 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
 
         // 1. URL domains, attachment hashes and sender addresses of the reported messages, plus URL entities on the incident.
         var artefacts = await hunting.QueryAsync(HuntingQueries.MessageArtefacts(ids, window), window, ct).ConfigureAwait(false);
-        var domains = artefacts.Where(r => r.Str("Kind") == "domain").Select(r => r.Str("Value")).OfType<string>()
+        // Whatever a link points at is looked up: a bare IP address, or a name no domain should have, is no less of a link.
+        var hosts = artefacts.Where(r => r.Str("Kind") == "domain").Select(r => r.Str("Value")).OfType<string>()
             .Concat(incident.Indicators.Where(i => i.Type == IndicatorType.Url)
                 .Select(i => Uri.TryCreate(i.Value, UriKind.Absolute, out var uri) ? uri.Host : null).OfType<string>())
-            .Where(EntityValidator.IsDomain)
+            .Select(h => h.Trim().Trim('[', ']', '.')).Where(h => h.Length > 0)
             // Allowlisted domains (SharePoint, the client's own) would pull unrelated mail in as near copies.
             .Where(d => !AllowlistGuard.IsAllowedDomain(d, config.Allowlist.Domains))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var domains = hosts.Where(EntityValidator.IsDomain);
         var hashes = artefacts.Where(r => r.Str("Kind") == "sha256").Select(r => r.Str("Value")).OfType<string>()
             .Where(EntityValidator.IsSha256).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var senderIps = artefacts.Where(r => r.Str("Kind") == "ip").Select(r => r.Str("Value")).OfType<string>()
@@ -89,24 +91,34 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
             copies = copies.Take(maxCopies).ToList();
         }
 
-        // 3. Threat intel on the message's URL domains, attachment hashes and sender addresses (DESIGN.md 7.1), which the
+        // 3. Threat intel on the hosts the message links to, attachment hashes and sender addresses (DESIGN.md 7.1), which the
         // incident entities often don't carry. A failure here fails the source, so "clean" can't be claimed without it.
-        List<string> toCheck = [.. senderIps, .. domains, .. hashes];
+        List<string> toCheck = [.. senderIps.Concat(hosts).Concat(hashes).Distinct(StringComparer.OrdinalIgnoreCase)];
         IReadOnlySet<string> tiHits = toCheck.Count == 0
             ? new HashSet<string>()
             : await threatIntel.FindMatchesAsync(toCheck, ct).ConfigureAwait(false);
 
         // 4. Whose devices have had an attachment that was flagged (needs Defender for Endpoint Plan 2).
-        var flagged = artefacts.Where(r => r.Str("Kind") == "flagged").Select(r => r.Str("Value")).OfType<string>()
-            .Where(EntityValidator.IsSha256).Concat(hashes.Where(tiHits.Contains)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        // One Defender flagged without giving its hash still counts, though it can't be looked for.
+        var allFlagged = artefacts.Where(r => r.Str("Kind") == "flagged").Select(r => r.Str("Value")).OfType<string>()
+            .Concat(hashes.Where(tiHits.Contains)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var flagged = allFlagged.Where(EntityValidator.IsSha256).ToList();
         var opened = new List<AttachmentOpen>();
         if (flagged.Count > 0 && config.Licences.DefenderForEndpointPlan >= 2)
         {
-            var opens = await hunting.QueryAsync(HuntingQueries.AttachmentOpens(flagged, window), window, ct).ConfigureAwait(false);
-            opened = [.. opens.Select(r => new AttachmentOpen(
-                EntityValidator.IsUpn(r.Str("Upn")) ? r.Str("Upn") : null, r.Str("DeviceName") ?? "an unnamed device", r.Date("Timestamp")))];
+            try
+            {
+                var opens = await hunting.QueryAsync(HuntingQueries.AttachmentOpens(flagged, window), window, ct).ConfigureAwait(false);
+                opened = [.. opens.Select(r => new AttachmentOpen(
+                    EntityValidator.IsUpn(r.Str("Upn")) ? r.Str("Upn") : null, r.Str("DeviceName") ?? "an unnamed device", r.Date("Timestamp")))];
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The copies found so far, and who clicked, matter more than this. A flagged attachment is never clean anyway.
+                notes.Add($"Who opened the flagged attachment couldn't be checked ({ex.GetType().Name}). Look for it on devices by hand.");
+            }
         }
-        else if (flagged.Count > 0)
+        else if (allFlagged.Count > 0 && config.Licences.DefenderForEndpointPlan < 2)
         {
             notes.Add("Who opened the flagged attachment wasn't checked: that needs Defender for Endpoint Plan 2.");
         }
@@ -138,7 +150,7 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
 
         return incident.With(e => e with
         {
-            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked, UnattributedClicks = unattributed, CopiesTruncated = truncated, ArtefactsTruncated = artefactsTruncated, FlaggedAttachments = flagged.Count, Opened = opened },
+            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked, UnattributedClicks = unattributed, CopiesTruncated = truncated, ArtefactsTruncated = artefactsTruncated, FlaggedAttachments = allFlagged.Count, Opened = opened },
             ThreatIntelMatches = [.. e.ThreatIntelMatches.Concat(toCheck.Where(tiHits.Contains)).Distinct(StringComparer.OrdinalIgnoreCase)],
             Notes = [.. e.Notes, .. notes],
         });

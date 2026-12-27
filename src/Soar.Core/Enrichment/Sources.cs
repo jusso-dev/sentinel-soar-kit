@@ -175,8 +175,9 @@ public sealed class DeviceEnrichmentSource(IDefenderClient defender, Microsoft.E
     public string Name => "devices";
     public int Order => 30;
 
+    // The VPN warning on an isolation card needs the device's addresses, with or without the enrichment comment.
     public bool AppliesTo(IncidentContext incident, string playbook, SoarOptions config) =>
-        config.EnrichmentCommentOn() && CanRun(incident, config);
+        (config.EnrichmentCommentOn() || (playbook == PlaybookTypes.RespondDevice && config.Enrichment.VpnRanges is { Count: > 0 })) && CanRun(incident, config);
 
     public bool CanRun(IncidentContext incident, SoarOptions config) =>
         config.Licences.DefenderForEndpointPlan >= 1 && incident.Hosts.Any(h => h.MachineId is not null);
@@ -184,7 +185,9 @@ public sealed class DeviceEnrichmentSource(IDefenderClient defender, Microsoft.E
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
         var devices = new List<DeviceEnrichment>();
-        foreach (var host in incident.Hosts.Where(h => h.MachineId is not null).Take(Math.Max(1, options.CurrentValue.Enrichment.MaxEntities)))
+        var max = Math.Max(1, options.CurrentValue.Enrichment.MaxEntities);
+        var known = incident.Hosts.Where(h => h.MachineId is not null).ToList();
+        foreach (var host in known.Take(max))
         {
             var m = await defender.GetMachineAsync(host.MachineId!, ct).ConfigureAwait(false);
             if (m is not null)
@@ -196,7 +199,11 @@ public sealed class DeviceEnrichmentSource(IDefenderClient defender, Microsoft.E
             }
         }
 
-        return incident.With(e => e with { Devices = devices });
+        return incident.With(e => e with
+        {
+            Devices = devices,
+            Notes = known.Count > max ? [.. e.Notes, $"Only the first {max} of {known.Count} devices were looked up, so a VPN warning may be missing for the rest."] : e.Notes,
+        });
     }
 
     private static bool OnVpn(string? address, List<string>? ranges) =>

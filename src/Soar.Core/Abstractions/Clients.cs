@@ -227,8 +227,17 @@ public interface IOAuthGrantClient
 public sealed record CardEmail(IReadOnlyList<string> To, string Subject, string Html);
 
 /// <summary>Posts a card to the SOC channel through the post-card Logic App workflow.</summary>
+/// <summary>Teams refused the card, and any email that went with it was still sent.</summary>
+public sealed class CardNotPostedException : Exception
+{
+    public CardNotPostedException() { }
+    public CardNotPostedException(string message) : base(message) { }
+    public CardNotPostedException(string message, Exception innerException) : base(message, innerException) { }
+}
+
 public interface INotificationClient
 {
+    /// <exception cref="CardNotPostedException">Only the Teams post failed.</exception>
     Task PostCardAsync(System.Text.Json.Nodes.JsonObject card, bool priority, CardEmail? email, CancellationToken ct);
 }
 

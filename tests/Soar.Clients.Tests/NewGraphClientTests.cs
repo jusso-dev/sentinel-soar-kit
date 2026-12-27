@@ -245,6 +245,19 @@ public class NotificationWorkflowClientTests
         Assert.True(stub.ContentLengths[0] > 0, "Logic App triggers need Content-Length, not chunked encoding.");
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.BadGateway, """{"error":"TeamsPostFailed","message":"The Teams card was not posted."}""", true)]
+    [InlineData(HttpStatusCode.BadGateway, """{"error":{"code":"NoResponse"}}""", false)]
+    [InlineData(HttpStatusCode.InternalServerError, """{"error":"TeamsPostFailed"}""", false)]
+    public async Task Only_the_workflows_own_answer_means_the_email_still_went_out(HttpStatusCode status, string body, bool cardOnly)
+    {
+        var stub = new StubHandler().Respond(status, body);
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() =>
+            new NotificationWorkflowClient(new HttpClient(stub), new Uri("https://la.example/x?sig=SECRET")).PostCardAsync(new JsonObject(), true, null, default));
+        Assert.Equal(cardOnly, ex is Soar.Core.Abstractions.CardNotPostedException);
+        Assert.DoesNotContain("SECRET", ex.ToString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Failure_never_leaks_the_sas()
     {

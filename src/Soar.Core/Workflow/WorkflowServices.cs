@@ -111,9 +111,11 @@ public sealed class WorkflowServices(
 
         try
         {
-            var key = action.KeyFor(Request(input.Incident.IncidentArmId, input.Incident, input.Playbook, input.CorrelationId, step, null));
+            var request = Request(input.Incident.IncidentArmId, input.Incident, input.Playbook, input.CorrelationId, step, null);
+            var key = action.KeyFor(request);
             var now = time.GetUtcNow();
-            if (await idempotency.GetAsync(key, ct).ConfigureAwait(false) is { } done && action.StillDone(done, now))
+            if (await idempotency.GetAsync(key, ct).ConfigureAwait(false) is { } done && action.StillDone(done, now)
+                && !await DidNotHappenAsync(action, request, done, ct).ConfigureAwait(false))
             {
                 return "already done on this incident.";
             }
@@ -128,6 +130,28 @@ public sealed class WorkflowServices(
             // Asking twice is better than not at all, and the action checks again before it runs.
             logger.LogWarning(ex, "Couldn't check whether {Action} on {Target} was already done or asked", step.ActionName, step.TargetId);
             return null;
+        }
+    }
+
+    /// <summary>
+    /// A device can be off when it's isolated, come back hours later, and fail then. Nobody is watching by that time, so look
+    /// again before calling it done. Finding out clears the record, so the action can run.
+    /// </summary>
+    private async Task<bool> DidNotHappenAsync(IResponseAction action, ActionRequest request, DoneAction done, CancellationToken ct)
+    {
+        if (action is not IConfirmableAction confirmable || string.IsNullOrWhiteSpace(done.Result.ExternalId))
+        {
+            return false;
+        }
+
+        try
+        {
+            return await confirmable.ConfirmAsync(request, done.Result, ct).ConfigureAwait(false) is { Status: ActionStatus.Failed };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Couldn't look again at {Action} on {Target}", action.Name, request.TargetId);
+            return false;
         }
     }
 
@@ -232,11 +256,9 @@ public sealed class WorkflowServices(
                     {
                         var request = Request(run.Incident.IncidentArmId, run.Incident, run.Playbook, run.CorrelationId, o.Step, o.ApprovedBy);
                         result = await confirmable.ConfirmAsync(request, o.Result, ct).ConfigureAwait(false);
-                        if (result?.Status == ActionStatus.Failed)
-                        {
-                            // What approvers said yes to didn't happen, so their answer doesn't stop a later run asking again.
-                            await ledger.ClearAskedAsync(action.KeyFor(request), run.InstanceId ?? run.CorrelationId, ct).ConfigureAwait(false);
-                        }
+                        // Approvers have answered, and from here the record of it being done stops anyone asking again. If it turns
+                        // out not to have happened, now or hours from now, their answer mustn't.
+                        await ledger.ClearAskedAsync(action.KeyFor(request), run.InstanceId ?? run.CorrelationId, ct).ConfigureAwait(false);
                     }
                 }
             }

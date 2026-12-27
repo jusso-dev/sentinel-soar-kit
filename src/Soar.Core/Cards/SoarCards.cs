@@ -33,7 +33,7 @@ public sealed record WeeklyReport(
     /// <summary>Data connectors and automation rules that reported their health. Null when it couldn't be read.</summary>
     public int? HealthReporting { get; init; }
 
-    /// <summary>Those whose latest report is a failure, one line each.</summary>
+    /// <summary>Those whose latest report is a failure, and connectors that stopped reporting, one line each.</summary>
     public IReadOnlyList<string> Failing { get; init; } = [];
 
     /// <summary>Known-benign rules that have stopped closing incidents, or are about to, one line each.</summary>
@@ -43,8 +43,8 @@ public sealed record WeeklyReport(
     {
         null => "couldn't be read",
         0 => "no data",
-        { } n when Failing.Count == 0 => string.Create(CultureInfo.InvariantCulture, $"{n} reporting, none failing"),
-        { } n => string.Create(CultureInfo.InvariantCulture, $"{Failing.Count} of {n} failing"),
+        { } n when Failing.Count == 0 => string.Create(CultureInfo.InvariantCulture, $"{n} reporting, none failing or silent"),
+        { } n => string.Create(CultureInfo.InvariantCulture, $"{Failing.Count} of {n} failing or silent"),
     };
 }
 
@@ -266,7 +266,7 @@ public static class SoarCards
 
         if (report.Failing.Count > 0)
         {
-            card.Heading("Failing now", "Attention", "Default").List(report.Failing, 10, 300)
+            card.Heading("Failing or silent", "Attention", "Default").List(report.Failing, 10, 300)
                 .Text("While a data connector is down, the incidents it would raise don't arrive, so nothing responds to them.", subtle: true);
         }
 
@@ -305,7 +305,7 @@ public static class SoarCards
             ("Denied or refused", report.Denied), ("Failures", report.Failures), ("Protected skips", report.SkippedProtected),
             ("DryRun actions", report.DryRunActions),
             ("Mean time to contain", FormatMeanMinutes(report.MeanMinutesToContain)),
-            ("Connectors and rules", report.HealthSummary), ("Failing now", string.Join("; ", report.Failing)), ("Cards not posted", report.CardsFailed),
+            ("Connectors and rules", report.HealthSummary), ("Failing or silent", string.Join("; ", report.Failing)), ("Cards not posted", report.CardsFailed),
             ("Known-benign rules to review", string.Join("; ", report.RulesToReview)),
             ("Still in DryRun", string.Join(", ", report.ActionsStillInDryRun)),
         };

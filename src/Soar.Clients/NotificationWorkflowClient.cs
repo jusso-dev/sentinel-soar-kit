@@ -36,7 +36,11 @@ public sealed class NotificationWorkflowClient(HttpClient http, Uri workflowUrl)
         if (!response.IsSuccessStatusCode)
         {
             var body = await JsonApiClient.ReadErrorSnippetAsync(response.Content, ct).ConfigureAwait(false);
-            throw new ApiException(response.StatusCode, "Post-card workflow", body);
+            var failure = new ApiException(response.StatusCode, "Post-card workflow", body);
+            // The workflow's own answer (infra/workflows/post-card). A 502 without it is the platform's, and nothing was sent.
+            throw response.StatusCode == System.Net.HttpStatusCode.BadGateway && body.Contains("\"TeamsPostFailed\"", StringComparison.Ordinal)
+                ? new CardNotPostedException(failure.Message, failure)
+                : failure;
         }
     }
 }
