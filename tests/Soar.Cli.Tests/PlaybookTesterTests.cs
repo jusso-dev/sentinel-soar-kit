@@ -133,5 +133,21 @@ public sealed class PlaybookTesterTests : IDisposable
         Assert.True(known.Passed, string.Join(" ", known.Problems));
     }
 
+    // These act on the tester's made-up inbox rules and app consents, which must keep passing the planner's own checks.
+    [Theory]
+    [InlineData("delete-inbox-rule")]
+    [InlineData("revoke-oauth-grant")]
+    public void Pretend_findings_survive_the_planner(string action)
+    {
+        var pb = PlaybookReader.Read(Playbook(
+            """{ "everyIncident": true }""",
+            $$"""{ "do": "{{action}}" }""",
+            $$"""{ "name": "t", "incident": { "alertName": "x", "accounts": ["alice@contoso.com", "bob@contoso.com"] }, "expect": { "approval": ["{{action}}"] } }""")).Playbook!;
+
+        var result = new PlaybookTester(_root).Run(pb, pb.Tests[0]);
+        Assert.True(result.Passed, string.Join(" ", result.Problems));
+        Assert.Equal(2, new PlaybookTester(_root).Plan(pb, PlaybookTester.Build(pb.Tests[0].Incident!)).ApprovalSteps.Count());
+    }
+
     public void Dispose() => Directory.Delete(_root, recursive: true);
 }

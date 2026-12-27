@@ -166,7 +166,9 @@ internal sealed class PlaybookTester(string root)
                 EnrichedAt = Now,
                 Sources = [SourceNames.ProtectedIdentities, SourceNames.InboxRules, SourceNames.OAuthGrants, SourceNames.Email],
                 InboxRules = [.. incident.Accounts.Select((a, i) => new InboxRuleFinding(a.TargetId, $"rule{i}", "..", true, true, ["forwards to external address"], "forward to external address"))],
-                OAuthGrants = [.. incident.Accounts.Select((a, i) => new OAuthGrantFinding($"testGrant{i:D8}", "app", "Test app", null, "sp", "graph", "Principal", a.TargetId, a.Upn, ["Mail.Read"], ["Mail.Read"]))],
+                // Graph names the principal by object ID, and the planner drops a grant that doesn't, so a UPN-only account gets a made-up one.
+                OAuthGrants = [.. incident.Accounts.Select((a, i) => new OAuthGrantFinding($"testGrant{i:D8}", "app", "Test app", null, "sp", "graph", "Principal",
+                    EntityValidator.IsGuid(a.ObjectId) ? a.ObjectId : $"00000000-0000-4000-8000-{i + 1:D12}", a.Upn, ["Mail.Read"], ["Mail.Read"]))],
                 Email = incident.MailMessages.Count == 0 && clicked == 0 ? null : new EmailEnrichment
                 {
                     ClicksChecked = given.TryGetValue("incident.usersWhoClickedCount", out var known) ? known.Known : true,
