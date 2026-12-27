@@ -35,6 +35,9 @@ public enum NotifyKind
 
     /// <summary>A card a JSON playbook asked for, with its own message.</summary>
     Playbook,
+
+    /// <summary>Actions that needed an approval nobody gave or refused. The notes are the actions.</summary>
+    Undecided,
 }
 
 /// <summary>Builds the kit's Teams cards (DESIGN.md 5.5, 6.6, 7.3, 7.7, 7.8, 7.11).</summary>
@@ -156,6 +159,7 @@ public static class SoarCards
             NotifyKind.BreakGlass => ("PRIORITY: break-glass account sign-in", "Attention"),
             NotifyKind.PrivilegedRole => ("PRIORITY: privileged role assigned outside PIM", "Attention"),
             NotifyKind.Playbook when priority => ($"PRIORITY: {incident.Severity} incident", "Attention"),
+            NotifyKind.Undecided => ($"{(priority ? "PRIORITY: n" : "N")}obody decided on a {incident.Severity} incident", priority ? "Attention" : "Warning"),
             _ => ($"{incident.Severity} incident", incident.Severity == IncidentSeverity.High ? "Attention" : "Warning"),
         };
         var pagesSomeone = kind is NotifyKind.BreakGlass or NotifyKind.PrivilegedRole;
@@ -186,7 +190,8 @@ public static class SoarCards
 
         if (notes.Count > 0)
         {
-            card.Heading("Notes", size: "Default").List(notes, 6, 300);
+            var undecided = kind == NotifyKind.Undecided;
+            card.Heading(undecided ? "Not done" : "Notes", size: "Default").List(notes, undecided ? 10 : 6, undecided ? MaxStepText : 300);
         }
 
         return card.OpenUrl("Open incident", incident.IncidentUrl).Build();

@@ -1,4 +1,6 @@
+using Soar.Core.Actions.Incidents;
 using Soar.Core.Approvals;
+using Soar.Core.Cards;
 using Soar.Core.Decisions;
 using Soar.Core.Model;
 using Soar.Core.Reporting;
@@ -106,7 +108,7 @@ public static class IncidentWorkflow
             {
                 // One card at a time: they all answer to this instance, so two open at once couldn't be told apart.
                 var deadline = ops.UtcNow + timeout;
-                var cards = Cards.SoarCards.SplitForApproval(toApprove);
+                var cards = SoarCards.SplitForApproval(toApprove);
                 for (var i = 0; i < cards.Count; i++)
                 {
                     outcomes.AddRange(await ApproveAndRunAsync(input, instanceId, plan, cards[i], (i + 1, cards.Count), timeout, deadline, ops).ConfigureAwait(true));
@@ -120,9 +122,62 @@ public static class IncidentWorkflow
             await ops.AuditNotRunAsync(writeBack).ConfigureAwait(true);
         }
 
-        await ops.WriteBackAsync(writeBack).ConfigureAwait(true);
+        try
+        {
+            await ops.WriteBackAsync(writeBack).ConfigureAwait(true);
+        }
+        finally
+        {
+            // Even if the comment failed: somebody has to know that containment didn't happen. It comes last so that a run
+            // already past its approval when the kit is updated still replays the same steps in the same order.
+            if (UndecidedCard(input, outcomes, timeout) is { } card)
+            {
+                await RunStepSafelyAsync(ops, new(input, card, null)).ConfigureAwait(true);
+            }
+        }
+
         return outcomes;
     }
+
+    /// <summary>
+    /// The card for actions nobody decided on (DESIGN.md 5.5): the time ran out, the approval card couldn't be posted, or only
+    /// people who can't approve answered. Null when there are none. A denial is a decision, so it isn't here.
+    /// </summary>
+    private static PlannedStep? UndecidedCard(WorkflowInput input, IReadOnlyList<StepOutcome> outcomes, TimeSpan timeout)
+    {
+        var undecided = outcomes.Where(o => o.NotRun && o.Result.ErrorCode != GuardCodes.Denied).ToList();
+        if (undecided.Count == 0)
+        {
+            return null;
+        }
+
+        var undo = input.Playbook == PlaybookTypes.RespondUndo;
+        var why = undecided.All(o => o.Result.ErrorCode == ApprovalRequestFailed)
+            ? "The approval card couldn't be posted, so nobody was asked."
+            : $"Nobody who can approve decided within {SoarCards.FormatDuration(timeout)}.";
+        var next = undo
+            ? "Nothing below was undone. If it still needs to be, run the undo playbook again."
+            : "Nothing below was done, and this playbook won't ask again. If it's still needed, do it in the Defender or Entra portal.";
+
+        // The incident's comment lists every action. This is enough to see what's at stake.
+        const int Listed = 9;
+        var steps = undecided.Take(Listed).Select(o => SoarCards.DescribeStep(o.Step)).ToList();
+        if (undecided.Count > Listed)
+        {
+            steps.Add($"And {undecided.Count - Listed} more, listed in the incident's comment.");
+        }
+
+        return new(ActionNames.NotifyTeams, TargetKind.Incident, input.Incident.IncidentArmId, ActionMode.Notify, "Nobody decided on the approval",
+            new Dictionary<string, string>
+            {
+                [NotifyTeamsAction.KindParameter] = nameof(NotifyKind.Undecided),
+                [NotifyTeamsAction.PriorityParameter] = input.Incident.Severity == IncidentSeverity.High && !undo ? "true" : "false",
+                [NotifyTeamsAction.MessageParameter] = $"{why} {next}",
+                [NotifyTeamsAction.NotesParameter] = NotifyTeamsAction.EncodeNotes(steps),
+            });
+    }
+
+    private const string ApprovalRequestFailed = "approval-request-failed";
 
     /// <summary>A card is posted at most this many times when the answer can't be accepted.</summary>
     public const int MaxApprovalRounds = 3;
@@ -156,7 +211,7 @@ public static class IncidentWorkflow
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Still write the comment, so the auto steps that already ran are on the incident.
-                return Fail(steps, "approval-request-failed", $"The approval card couldn't be posted ({ex.GetType().Name}). No action taken.");
+                return Fail(steps, ApprovalRequestFailed, $"The approval card couldn't be posted ({ex.GetType().Name}). No action taken.");
             }
 
             decision = await ops.WaitForApprovalAsync(remaining).ConfigureAwait(true);

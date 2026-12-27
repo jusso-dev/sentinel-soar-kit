@@ -248,7 +248,7 @@ Nothing in an incident payload is trusted. Entity values are format-validated be
 8. The responder re-validates the approver (UPN resolves, account enabled, member of `SOAR-Approvers`, not a target of the card). A response from anyone else re-posts the card for the remaining time, up to 3 rounds. Each action then re-checks the kill switch mode, the guards and its idempotency key before calling Graph or Defender.
 9. Comment and tags on the incident (`soar-actioned`, `soar-approved-by:<upn>`, `soar-skipped:<reason>`, `soar-failed`), and an audit row per step, including steps that timed out or never ran.
 
-Timeouts: 30 minutes for High, 4 hours otherwise. A timeout takes no action.
+Timeouts: 30 minutes for High, 4 hours otherwise. A timeout takes no action. The responder then posts a card listing what wasn't done, to the priority channel for a High incident and the SOC channel otherwise.
 
 ## 7. Deployment path
 
@@ -393,6 +393,7 @@ There is one orchestration per incident, playbook and set of alerts. The instanc
 4. **Approval rounds** (up to 3) for the collected steps, against one deadline (30 minutes for High, 4 hours otherwise, `Soar:Approvals`):
    - `RequestApprovalActivity` posts the card through the `approval` workflow with the time left (at most 20 steps per card, posted one card at a time against the shared deadline). If posting fails, its `asked-` lease is released so another run or retry can ask, and every gated step on that card is recorded as Failed `approval-request-failed`.
    - The orchestration waits on `WaitForExternalEvent("ApprovalDecision")`. A timeout skips every gated step with `timed-out`; no action is taken.
+   - When a gated step ends without a decision (timed out, card not posted, or only refused answers), the last step of the run is a `notify-teams` card of kind `Undecided` that lists those actions. It goes through the normal action pipeline, so `Off` and `actions.NotifyTeams` stop it, and it's audited. A denial is a decision and posts nothing.
    - `ValidateApprovalActivity` re-checks the approver in Entra (section 6, step 8). A response from a non-approver, from a target of the card, or a failed approver lookup (`guard-error`) re-posts the card for the remaining time (up to 3 rounds); any other refusal skips every gated step with its code (default `denied`).
    - Approved steps run in order with `ApprovedBy` set to the approver's UPN.
 5. **`AuditNotRunActivity`** writes one audit row for every step that never ran (`skip:<code>` or `fail:<code>`), separated so a retried comment never duplicates audit rows; **`WriteBackActivity`** then writes the incident comment and the labels. A label failure is logged, not fatal.

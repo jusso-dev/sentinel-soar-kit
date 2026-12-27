@@ -81,9 +81,13 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
 
     // Several playbooks, or several steps in one, can each post their own message on the same incident.
     protected override string IdempotencyTarget(ActionRequest request) =>
-        request.GetParameter(KindParameter) == nameof(NotifyKind.Playbook)
-            ? $"{request.TargetId}|{request.GetParameter(KindParameter)}|{request.Playbook}|{request.GetParameter(MessageParameter)}"
-            : $"{request.TargetId}|{request.GetParameter(KindParameter)}";
+        request.GetParameter(KindParameter) switch
+        {
+            nameof(NotifyKind.Playbook) => $"{request.TargetId}|{nameof(NotifyKind.Playbook)}|{request.Playbook}|{request.GetParameter(MessageParameter)}",
+            // Once per run. A later run on the same incident is about other actions.
+            nameof(NotifyKind.Undecided) => $"{request.TargetId}|{nameof(NotifyKind.Undecided)}|{request.CorrelationId}",
+            var kind => $"{request.TargetId}|{kind}",
+        };
 
     public override Task<GuardResult> CheckGuardsAsync(ActionRequest request, CancellationToken ct) =>
         Task.FromResult(
@@ -104,7 +108,7 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
         var notes = DecodeNotes(request.GetParameter(NotesParameter));
         var priority = string.Equals(request.GetParameter(PriorityParameter), "true", StringComparison.OrdinalIgnoreCase);
         var message = request.GetParameter(MessageParameter);
-        var playbook = kind == NotifyKind.Playbook ? request.Playbook : null;
+        var playbook = kind is NotifyKind.Playbook or NotifyKind.Undecided ? request.Playbook : null;
         var card = SoarCards.Notify(request.Incident!, kind, notes, message, playbook, priority);
         var to = EmailTo(request);
         var email = to.Length == 0 ? null

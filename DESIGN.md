@@ -254,7 +254,7 @@ Approval rules in code:
 
 - The approver must be in the Entra group `SOAR-Approvers`. The responder checks this; it doesn't trust the card alone.
 - The approver can't be the subject of the action (no approving your own account disable).
-- Timeout: 30 minutes for High, 4 hours for Medium. On timeout the orchestration takes no action, comments on the incident and pages on-call.
+- Timeout: 30 minutes for High, 4 hours for Medium. On timeout the orchestration takes no action, comments on the incident and posts a card listing what wasn't done: to the priority channel for High, otherwise the SOC channel. The same card goes out when the approval card couldn't be posted, or only people who can't approve answered it.
 
 ### 5.6 Incident write-back
 
@@ -1188,7 +1188,7 @@ We believe the old Defender for Endpoint "evaluation lab" is no longer offered, 
 ### Monitoring and alerts
 
 - Application Insights (workspace-based, into the client's workspace) for traces, dependencies and failures.
-- Azure Monitor alerts to the MSP on-call channel for: Logic App run failures (any), Function exceptions above a threshold, approval timeouts, and zero responder invocations in 24 hours when incidents exist (broken wiring).
+- Azure Monitor alerts to the MSP on-call channel for: Logic App run failures (any), Function exceptions above a threshold, and zero responder invocations in 24 hours when incidents exist (broken wiring). An approval nobody answered is a Teams card instead (section 5.5), because it needs the SOC, not the platform team.
 - Sentinel analytics rules on `SoarAudit_CL` (section 9.5).
 - A small Sentinel workbook: actions per day, approvals vs denials, mean time to contain, skipped-protected count.
 

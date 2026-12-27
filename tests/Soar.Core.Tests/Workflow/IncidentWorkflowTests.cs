@@ -23,6 +23,8 @@ public class IncidentWorkflowTests
         public TimeSpan? WaitedFor { get; private set; }
         public string? FailStep { get; init; }
         public bool FailApprovalRequest { get; init; }
+        public bool FailWriteBack { get; init; }
+        public Action? WhileWaiting { get; init; }
 
         public Task<PlanResult> PlanAsync(WorkflowInput input) => kit.Workflow.PlanAsync(input, default);
 
@@ -45,6 +47,7 @@ public class IncidentWorkflowTests
         public Task<ApprovalDecision?> WaitForApprovalAsync(TimeSpan timeout)
         {
             WaitedFor = timeout;
+            WhileWaiting?.Invoke();
             return Task.FromResult(_next < decisions.Length ? decisions[_next++] : null);
         }
 
@@ -52,7 +55,8 @@ public class IncidentWorkflowTests
             kit.Approvals.ValidateAsync(input.Decision, input.Steps, default);
 
         public Task AuditNotRunAsync(WriteBackInput input) => kit.Workflow.AuditNotRunAsync(input, default);
-        public Task WriteBackAsync(WriteBackInput input) => kit.Workflow.WriteBackAsync(input, default);
+        public Task WriteBackAsync(WriteBackInput input) =>
+            FailWriteBack ? throw new HttpRequestException("Sentinel down") : kit.Workflow.WriteBackAsync(input, default);
         public DateTimeOffset UtcNow => kit.Time.GetUtcNow();
     }
 
@@ -112,6 +116,71 @@ public class IncidentWorkflowTests
     }
 
     [Fact]
+    public async Task A_time_out_on_a_high_incident_posts_a_priority_card_that_says_what_was_not_done()
+    {
+        await Run("identity-high", PlaybookTypes.RespondUser, decision: null);
+
+        var (card, priority, _) = Assert.Single(_kit.Notifications.Posted, p => IsUndecided(p.Card));
+        Assert.True(priority);
+        var text = card.ToJsonString();
+        Assert.Contains("PRIORITY: nobody decided on a High incident", text, StringComparison.Ordinal);
+        Assert.Contains("decided within 30 minutes", text, StringComparison.Ordinal);
+        Assert.Contains("disable-user", text, StringComparison.Ordinal);
+        // Already done without an approval, so it isn't listed as not done.
+        Assert.DoesNotContain("revoke-sessions", text, StringComparison.Ordinal);
+        Assert.Contains(_kit.Audit.Records, r => r.Action == ActionNames.NotifyTeams && r.Result == "Succeeded");
+    }
+
+    [Fact]
+    public async Task A_time_out_on_a_medium_incident_goes_to_the_normal_channel()
+    {
+        await Run("identity-medium", PlaybookTypes.RespondUser, decision: null);
+        Assert.False(Assert.Single(_kit.Notifications.Posted, p => IsUndecided(p.Card)).Priority);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_decision_either_way_posts_no_undecided_card(bool approved)
+    {
+        await Run("identity-high", PlaybookTypes.RespondUser, new ApprovalDecision(approved, Kit.ApproverUpn));
+        Assert.DoesNotContain(_kit.Notifications.Posted, p => IsUndecided(p.Card));
+    }
+
+    [Fact]
+    public async Task Each_run_posts_its_own_undecided_card_once()
+    {
+        foreach (var run in new[] { "run-1", "run-1", "run-2" })
+        {
+            await IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("identity-high"), PlaybookTypes.RespondUser, run), "i", new InProcessOperations(_kit, (ApprovalDecision?)null));
+            // Past the first card's time limit, or the plan leaves out what approvers were already asked.
+            _kit.Time.Advance(TimeSpan.FromHours(1));
+        }
+
+        Assert.Equal(2, _kit.Notifications.Posted.Count(p => IsUndecided(p.Card)));
+    }
+
+    [Fact]
+    public async Task The_undecided_card_goes_out_even_when_the_comment_fails()
+    {
+        var ops = new InProcessOperations(_kit, (ApprovalDecision?)null) { FailWriteBack = true };
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("identity-high"), PlaybookTypes.RespondUser, "c"), "i", ops));
+        Assert.Single(_kit.Notifications.Posted, p => IsUndecided(p.Card));
+    }
+
+    [Fact]
+    public async Task Switching_off_while_waiting_posts_no_undecided_card()
+    {
+        var ops = new InProcessOperations(_kit, (ApprovalDecision?)null) { WhileWaiting = () => _kit.Config.Mode = SoarMode.Off };
+        await IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("identity-high"), PlaybookTypes.RespondUser, "c"), "i", ops);
+        Assert.DoesNotContain(_kit.Notifications.Posted, p => IsUndecided(p.Card));
+    }
+
+    private static bool IsUndecided(System.Text.Json.Nodes.JsonObject card) =>
+        card.ToJsonString().Contains("obody decided on a", StringComparison.Ordinal);
+
+    [Fact]
     public async Task Medium_severity_waits_four_hours()
     {
         var (_, ops) = await Run("identity-medium", PlaybookTypes.RespondUser, decision: null);
@@ -159,6 +228,7 @@ public class IncidentWorkflowTests
 
         Assert.Equal(IncidentWorkflow.MaxApprovalRounds, ops.ApprovalRequests.Count);
         Assert.Equal(GuardCodes.NotApprover, Assert.Single(outcomes, o => o.Step.ActionName == ActionNames.DisableUser).Result.ErrorCode);
+        Assert.Single(_kit.Notifications.Posted, p => IsUndecided(p.Card));
     }
 
     [Fact]
@@ -190,6 +260,8 @@ public class IncidentWorkflowTests
         Assert.Equal("fail:approval-request-failed", _kit.Audit.Records.Single(r => r.Action == ActionNames.DisableUser).Decision);
         Assert.Single(_kit.Incidents.Comments);
         Assert.Contains("soar-failed", Assert.Single(_kit.Incidents.Labels).Labels);
+        Assert.Contains("couldn't be posted, so nobody was asked", System.Text.RegularExpressions.Regex.Unescape(
+            Assert.Single(_kit.Notifications.Posted, p => IsUndecided(p.Card)).Card.ToJsonString()), StringComparison.Ordinal);
     }
 
     [Fact]
