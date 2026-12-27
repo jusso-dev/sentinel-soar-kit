@@ -35,6 +35,8 @@ The last two go to the priority channel for a High incident and the SOC channel 
 ### Fixed
 
 - When a plan needs several approval cards, an answer that arrived twice could also approve the next card. Each answer now counts only for its own card. Deploy the workflows with the Function app for this to take effect.
+- One broken character in a title or a mail subject made the kit reject the whole incident. The character is replaced now, and the incident is handled.
+- The runbook said a deleted inbox rule's definition and an indicator's ID were in the audit table. They're in the kit's comment on the incident.
 - Approvers are no longer asked about actions the kit would refuse anyway, such as disabling a protected account. The refusal is reported straight away.
 - A phishing report is only called clean when the sender's address, every link and every attachment were checked, and when every click says who it was. Before, a link to a bare IP address, a link past the 50th, a sender with a bad address, or a click without a name could be missed.
 - Threat intelligence lookups stopped after 200 values. The rest looked clean.

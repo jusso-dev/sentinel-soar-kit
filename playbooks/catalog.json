@@ -145,7 +145,7 @@
       "name": "delete-inbox-rule",
       "title": "Delete suspicious inbox rules",
       "verb": "Delete",
-      "description": "Deletes inbox rules that forward mail outside or hide replies. The rule's definition is kept in the audit row.",
+      "description": "Deletes inbox rules that forward mail outside or hide replies. The rule's definition is kept in the incident comment.",
       "canBeAutomatic": false,
       "notifyOnly": false,
       "canUndo": false,

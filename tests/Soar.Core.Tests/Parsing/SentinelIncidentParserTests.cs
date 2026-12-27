@@ -636,4 +636,20 @@ public class AlertParsingTests
         Assert.False(SentinelIncidentParser.IsIncidentArmId(Kit.IncidentArmId + new string('a', 500)));
         Assert.False(SentinelIncidentParser.IsWorkspaceResourceId(Kit.IncidentArmId[..120] + new string('a', 400)));
     }
+
+    /// <summary>Half a surrogate pair is valid JSON but not valid text, and whoever sends a phish writes its subject.</summary>
+    [Theory]
+    [InlineData("Invoice \\ud83d due", "Invoice \uFFFD due")]
+    [InlineData("\\uDE00\\ud83d\\ud83d\\ude00", "\uFFFD\uFFFD\ud83d\ude00")]
+    [InlineData("caf\\u00e9 \\ud83d\\ude00", "caf\u00e9 \ud83d\ude00")]
+    [InlineData("C:\\\\ud83d", "C:\\ud83d")]
+    public void A_broken_character_in_a_title_doesnt_lose_the_incident(string written, string read)
+    {
+        var payload = new System.Text.RegularExpressions.Regex("\"title\"\\s*:\\s*\"[^\"]*\"")
+            .Replace(Fixtures.Json("identity-high"), _ => $"\"title\": \"{written}\"", 1);
+
+        Assert.True(SentinelIncidentParser.TryParse(payload, out var incident, out _));
+        Assert.Equal(read, incident!.Title);
+        Assert.NotEmpty(incident.Accounts);
+    }
 }

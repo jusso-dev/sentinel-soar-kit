@@ -8,7 +8,7 @@ namespace Soar.Core.Actions.Indicators;
 /// Adds a Block indicator in Defender with an expiry (DESIGN.md 6.4). Target is the indicator value;
 /// parameter <c>indicatorType</c> is an <see cref="IndicatorType"/> name. File hashes and URLs are Auto;
 /// IPs and domains need approval because they're more likely to hit something the business needs.
-/// Rollback deletes the indicator by the ID stored in the audit row.
+/// Rollback deletes the indicator by the ID stored in the undo record.
 /// </summary>
 public sealed class BlockIndicatorAction(ActionServices services, AllowlistGuard guard, IDefenderClient defender)
     : ResponseActionBase(services)

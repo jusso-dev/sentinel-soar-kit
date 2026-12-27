@@ -706,7 +706,7 @@
             "Disable the account. Blocks sign-in until someone enables the account again. Always needs approval.",
             "Mark the user as compromised. Sets the user to high risk in Entra ID Protection, so risk-based Conditional Access applies. Needs Entra ID P2.",
             "Force a password change. The user must set a new password at next sign-in. Always needs approval.",
-            "Delete suspicious inbox rules. Deletes inbox rules that forward mail outside or hide replies. The rule's definition is kept in the audit row. Always needs approval.",
+            "Delete suspicious inbox rules. Deletes inbox rules that forward mail outside or hide replies. The rule's definition is kept in the incident comment. Always needs approval.",
             "Revoke risky app consents. Removes a user's consent to an app that can read mail or files. Always needs approval.",
             "Isolate the device. Cuts the device off the network, except from Defender. Always needs approval.",
             "Restrict app execution. Only Microsoft-signed files can run. Softer than isolation: the device keeps its network. Always needs approval.",

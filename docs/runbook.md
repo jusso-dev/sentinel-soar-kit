@@ -82,7 +82,7 @@ Defender adds alerts to incidents that already exist, renames them, and merges o
 
 ## Rolling back one action by hand
 
-Each action's audit row in `SoarAudit_CL` has the target, the correlation ID and, where there is one, the external ID.
+Each action's audit row in `SoarAudit_CL` has the target, the outcome and the correlation ID. What the action reported, such as an indicator's ID, is in the kit's comment on the incident.
 
 ```kusto
 SoarAudit_CL
@@ -101,10 +101,10 @@ SoarAudit_CL
 | `run-av-scan`, `collect-package` | None needed. |
 | `restrict-app-execution` | Undo. Or remove the app restriction on the device page in the Defender portal. |
 | `quarantine-file` | Restore it from quarantine: the file's page in the Defender portal, or `MpCmdRun.exe -Restore` on the device. |
-| `block-indicator` | Undo. Or delete the indicator by the ID in the audit row's result, or let it expire (default 30 days). |
+| `block-indicator` | Undo. Or delete the indicator in the Defender portal (the kit's comment on the incident has its ID), or let it expire (default 30 days). |
 | `soft-delete-email` | Undo. Or remediate again with `moveToInbox`. Also recoverable by the user and admin. |
 | `force-password-change` | Undo, if the user hasn't changed it yet. |
-| `delete-inbox-rule` | Recreate it by hand. The deleted rule's definition is in the audit row's message. |
+| `delete-inbox-rule` | Recreate it by hand. The deleted rule's definition is in the kit's comment on the incident. |
 | `revoke-oauth-grant` | Undo. Re-creates the grant. |
 | `close-incident` | Reopen the incident in the portal. Noise-reduction closes say which known-benign rule matched. |
 | `add-incident-task`, `tag-incident`, `assign-incident`, `set-incident-severity` | Change it back on the incident. |

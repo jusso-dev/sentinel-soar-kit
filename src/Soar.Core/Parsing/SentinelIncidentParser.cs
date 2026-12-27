@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Soar.Core.Model;
 using Soar.Core.Validation;
@@ -25,7 +27,7 @@ public static class SentinelIncidentParser
 
         try
         {
-            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32 });
+            using var doc = JsonDocument.Parse(ReplaceBrokenEscapes(json), new JsonDocumentOptions { MaxDepth = 32 });
             return TryParse(doc.RootElement, out context, out error);
         }
         catch (JsonException ex)
@@ -404,7 +406,7 @@ public static class SentinelIncidentParser
 
         try
         {
-            using var doc = JsonDocument.Parse(customDetails, new JsonDocumentOptions { MaxDepth = 8 });
+            using var doc = JsonDocument.Parse(ReplaceBrokenEscapes(customDetails), new JsonDocumentOptions { MaxDepth = 8 });
             if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("AppId", out var value))
             {
                 return [];
@@ -421,6 +423,50 @@ public static class SentinelIncidentParser
             return [];
         }
     }
+
+    /// <summary>
+    /// Half of a surrogate pair, such as <c>\ud83d</c> on its own, is valid JSON, but reading it as text throws. Anyone who can
+    /// send mail chooses a subject, and one broken character in it mustn't stop the response to the whole incident.
+    /// </summary>
+    private static string ReplaceBrokenEscapes(string json)
+    {
+        StringBuilder? repaired = null;
+        for (var i = 0; i < json.Length - 1; i++)
+        {
+            if (json[i] != '\\')
+            {
+                continue;
+            }
+
+            var unit = CodeUnitAt(json, i);
+            if (unit is { } c && char.IsSurrogate(c))
+            {
+                if (char.IsHighSurrogate(c) && CodeUnitAt(json, i + 6) is { } next && char.IsLowSurrogate(next))
+                {
+                    i += 11;
+                    continue;
+                }
+
+                repaired ??= new StringBuilder(json);
+                repaired[i + 2] = 'F';
+                repaired[i + 3] = 'F';
+                repaired[i + 4] = 'F';
+                repaired[i + 5] = 'D';
+            }
+
+            // Past the escaped character, so the second backslash of an escaped one doesn't start another.
+            i += unit is null ? 1 : 5;
+        }
+
+        return repaired?.ToString() ?? json;
+    }
+
+    /// <summary>The UTF-16 code unit of the <c>\uXXXX</c> escape at this position, or null when there isn't one.</summary>
+    private static char? CodeUnitAt(string json, int at) =>
+        at + 6 <= json.Length && json[at] == '\\' && json[at + 1] == 'u'
+        && ushort.TryParse(json.AsSpan(at + 2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var value)
+            ? (char)value
+            : null;
 
     private static bool IsAlertId(string? value) =>
         value is { Length: > 0 and <= 128 } && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');

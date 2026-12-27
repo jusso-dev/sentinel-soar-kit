@@ -8,7 +8,7 @@ namespace Soar.Core.Actions.Mailbox;
 
 /// <summary>
 /// Deletes one inbox rule (DESIGN.md 7.6). Target is the user; parameter <c>ruleId</c>. Always
-/// approval-gated. Graph MailboxSettings.ReadWrite. The rule's definition is kept in the audit message so
+/// approval-gated. Graph MailboxSettings.ReadWrite. The rule's definition goes in the incident comment so
 /// an admin can recreate it; there's no automated rollback.
 /// </summary>
 public sealed class DeleteInboxRuleAction(ActionServices services, ProtectedIdentityGuard guard, IMailboxRuleClient rules)

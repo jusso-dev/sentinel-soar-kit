@@ -63,7 +63,7 @@ public static class PlaybookActions
             true, true, [Accounts, UsersWhoClicked, UsersWhoOpened], [], []),
         new(ActionNames.ForcePasswordChange, "Force a password change", "Force a password change for", "The user must set a new password at next sign-in.",
             false, true, [Accounts, UsersWhoClicked, UsersWhoOpened], [], []),
-        new(ActionNames.DeleteInboxRule, "Delete suspicious inbox rules", "Delete", "Deletes inbox rules that forward mail outside or hide replies. The rule's definition is kept in the audit row.",
+        new(ActionNames.DeleteInboxRule, "Delete suspicious inbox rules", "Delete", "Deletes inbox rules that forward mail outside or hide replies. The rule's definition is kept in the incident comment.",
             false, false, [InboxRules], [], []),
         new(ActionNames.RevokeOAuthGrant, "Revoke risky app consents", "Revoke", "Removes a user's consent to an app that can read mail or files.",
             false, true, [AppConsents], [], []),
