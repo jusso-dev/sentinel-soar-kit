@@ -59,6 +59,11 @@ public sealed class IncidentIntake(
             return new(404, "Unknown playbook type.");
         }
 
+        if (body is null)
+        {
+            return new(400, "Invalid payload.");
+        }
+
         if (Encoding.UTF8.GetByteCount(body) > MaxBodyBytes)
         {
             return new(413, "Body too large.");
@@ -202,7 +207,7 @@ public sealed class IncidentIntake(
             return new(400, "Body must have approved and responderUpn.");
         }
 
-        if (string.IsNullOrWhiteSpace(instanceId) || instanceId.Length > 100 || !await orchestrations.IsRunningAsync(instanceId, ct).ConfigureAwait(false))
+        if (!IsValidInstanceId(instanceId) || !await orchestrations.IsRunningAsync(instanceId, ct).ConfigureAwait(false))
         {
             return new(404, "No running orchestration with that ID.");
         }
@@ -212,9 +217,17 @@ public sealed class IncidentIntake(
         return new(202, "Decision received.", instanceId);
     }
 
-    internal IntakeResult? Authorize(string? principalHeader)
+    internal IntakeResult? Authorize(string? principalHeader) =>
+        Authorize(principalHeader, callers, options.CurrentValue, environment, logger);
+
+    internal static IntakeResult? Authorize(
+        string? principalHeader,
+        CallerAuthorizer callers,
+        SoarOptions config,
+        IHostEnvironment environment,
+        ILogger logger)
     {
-        if (options.CurrentValue.Callers.AllowUnauthenticatedLocal && environment.IsDevelopment())
+        if (config.Callers.AllowUnauthenticatedLocal && environment.IsDevelopment())
         {
             return null;
         }
@@ -225,7 +238,23 @@ public sealed class IncidentIntake(
             return null;
         }
 
-        logger.LogWarning("Caller refused: {Reason} (app {AppId})", check.Reason, check.CallerAppId);
-        return new(principalHeader is null ? 401 : 403, "Caller not authorised.");
+        logger.LogWarning("Caller refused: {Reason} (app {AppId})", check.Reason, SanitizeForLog(check.CallerAppId));
+        return new(string.IsNullOrWhiteSpace(principalHeader) ? 401 : 403, "Caller not authorised.");
+    }
+
+    internal static bool IsValidInstanceId(string? instanceId) =>
+        !string.IsNullOrWhiteSpace(instanceId)
+        && instanceId.Length <= 100
+        && !instanceId.Any(c => char.IsControl(c) || c is '/' or '\\' or '#' or '?');
+
+    private static string? SanitizeForLog(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return value;
+        }
+
+        var cleaned = string.Concat(value.Take(64).Select(c => char.IsControl(c) ? ' ' : c));
+        return value.Length > 64 ? cleaned + "..." : cleaned;
     }
 }

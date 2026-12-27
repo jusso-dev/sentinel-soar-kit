@@ -22,17 +22,36 @@ public static class ResourceNames
 /// <summary>Bound from the <c>SoarHarness</c> section (appsettings, user secrets or <c>--SoarHarness:Fixture=...</c>).</summary>
 public sealed record HarnessSettings(string Fixture, string Playbook, string Mode, bool PersistStorage)
 {
+    private static readonly string[] ValidModes = ["Off", "DryRun", "ApprovalOnly", "Enforce"];
+
     public static HarnessSettings From(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection("SoarHarness");
         var fixture = section["Fixture"] ?? "identity-high.json";
-        if (fixture.Contains('/', StringComparison.Ordinal) || fixture.Contains('\\', StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(fixture)
+            || fixture is "." or ".."
+            || fixture.Contains("..", StringComparison.Ordinal)
+            || fixture.Contains('/', StringComparison.Ordinal)
+            || fixture.Contains('\\', StringComparison.Ordinal)
+            || Path.GetFileName(fixture) != fixture)
         {
             throw new InvalidOperationException("SoarHarness:Fixture is a file name in tests/fixtures/incidents, not a path.");
         }
 
-        return new(fixture, section["Playbook"] ?? "respond-user", section["Mode"] ?? "DryRun", section.GetValue<bool>("PersistStorage"));
+        var rawPlaybook = section["Playbook"];
+        var playbook = string.IsNullOrWhiteSpace(rawPlaybook) ? "respond-user" : rawPlaybook.Trim();
+        if (playbook.Contains('/', StringComparison.Ordinal) || playbook.Contains('\\', StringComparison.Ordinal) || playbook.Any(char.IsControl))
+        {
+            throw new InvalidOperationException("SoarHarness:Playbook must be a playbook route name.");
+        }
+
+        var rawMode = section["Mode"];
+        var mode = string.IsNullOrWhiteSpace(rawMode) ? "DryRun" : rawMode.Trim();
+        var canonicalMode = ValidModes.FirstOrDefault(m => string.Equals(m, mode, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException($"SoarHarness:Mode must be one of {string.Join(", ", ValidModes)}.");
+
+        return new(fixture, playbook, canonicalMode, section.GetValue<bool>("PersistStorage"));
     }
 }
 

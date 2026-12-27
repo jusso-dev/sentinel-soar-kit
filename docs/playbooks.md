@@ -182,14 +182,14 @@ These names are filled in from the incident. Each is a list, so use `in (account
 | `senders` | Email sender addresses, lower case. |
 | `messageIds` | Network message IDs of the emails, lower case. |
 
-GitHub checks the KQL for mistakes. A query can only read this tenant's own Sentinel and Defender tables, returns at most 50 rows, and can look back at most 30 days.
+GitHub checks the KQL for mistakes. A lookup must be a single read-only query (only `let` statements may precede a semicolon; dot management commands, control statements such as `set`/`alias`/`declare`/`restrict`, operators reaching outside this tenant, and `evaluate` plugins outside `bag_unpack`, `pivot`, `narrow`, `autocluster`, `basket` and `diffpatterns` are refused). Each query returns at most 50 rows, can look back at most 30 days (720 hours), and a playbook can have at most 5 lookups and 20 steps.
 
 ### limits
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `maxRunsPerHour` | 25 | After this many runs in an hour, everything needs approval. Catches a playbook that matches far more than you meant |
-| `approvalMinutes` | The client's setting | How long approvers have. After that, nothing happens and the incident is tagged `soar-skipped:timed-out` |
+| `maxRunsPerHour` | 25 (range 1–500) | After this many runs in an hour, everything needs approval. Catches a playbook that matches far more than you meant |
+| `approvalMinutes` | The client's setting (range 5–1440) | How long approvers have. After that, nothing happens and the incident is tagged `soar-skipped:timed-out` |
 
 ### tests
 

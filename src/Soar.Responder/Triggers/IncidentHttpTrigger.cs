@@ -23,11 +23,9 @@ public sealed class IncidentHttpTrigger(IServiceProvider services)
         [DurableClient] DurableTaskClient client)
     {
         ArgumentNullException.ThrowIfNull(req);
-        var principal = req.Headers[CallerAuthorizer.PrincipalHeader].FirstOrDefault();
-        var intake = ActivatorUtilities.CreateInstance<IncidentIntake>(services, new DurableOrchestrationGateway(client));
-        if (intake.Authorize(principal) is { } refused)
+        if (!RequestBody.TryAuthorize(req.Headers, services, out var principal, out var refused))
         {
-            return HttpResults.From(refused);
+            return HttpResults.From(refused!);
         }
 
         var (tooLarge, bytes) = await RequestBody.ReadBytesAsync(req, IncidentIntake.MaxBodyBytes, req.HttpContext.RequestAborted).ConfigureAwait(false);
@@ -36,6 +34,7 @@ public sealed class IncidentHttpTrigger(IServiceProvider services)
             return new StatusCodeResult(StatusCodes.Status413PayloadTooLarge);
         }
 
+        var intake = ActivatorUtilities.CreateInstance<IncidentIntake>(services, new DurableOrchestrationGateway(client));
         var body = Encoding.UTF8.GetString(bytes);
         var result = await intake.AcceptIncidentAsync(principal, playbookType, body, req.HttpContext.RequestAborted).ConfigureAwait(false);
 

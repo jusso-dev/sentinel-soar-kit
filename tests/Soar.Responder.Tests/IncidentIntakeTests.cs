@@ -501,6 +501,115 @@ public class IncidentIntakeTests
         Assert.Equal(413, approval413.StatusCode);
     }
 
+    [Fact]
+    public async Task Triggers_reject_duplicate_principal_headers_and_unauthenticated_callers_without_resolving_playbooks()
+    {
+        // Intentionally omit JsonPlaybookService and IAlertLedger to prove auth short-circuits before resolving intake deps.
+        var minimalServices = new ServiceCollection()
+            .AddSingleton<IOptionsMonitor<SoarOptions>>(_kit.Options)
+            .AddSingleton<CallerAuthorizer>()
+            .AddSingleton<IHostEnvironment>(new Env(Environments.Production))
+            .AddSingleton<ILogger<IncidentIntake>>(NullLogger<IncidentIntake>.Instance)
+            .BuildServiceProvider();
+        var client = Substitute.For<DurableTaskClient>("test");
+
+        var missing = new DefaultHttpContext();
+        missing.Request.Body = new ThrowingStream();
+        var inc401 = Assert.IsType<ObjectResult>(await new IncidentHttpTrigger(minimalServices).Run(missing.Request, PlaybookTypes.Notify, client));
+        Assert.Equal(401, inc401.StatusCode);
+
+        var dup = new DefaultHttpContext();
+        dup.Request.Headers.Append(CallerAuthorizer.PrincipalHeader, Valid);
+        dup.Request.Headers.Append(CallerAuthorizer.PrincipalHeader, Valid);
+        dup.Request.Body = new ThrowingStream();
+        var inc403 = Assert.IsType<ObjectResult>(await new IncidentHttpTrigger(minimalServices).Run(dup.Request, PlaybookTypes.Notify, client));
+        Assert.Equal(403, inc403.StatusCode);
+
+        var app403 = Assert.IsType<ObjectResult>(await new ApprovalCallbackTrigger(minimalServices).Run(dup.Request, "inst", client));
+        Assert.Equal(403, app403.StatusCode);
+    }
+
+    [Fact]
+    public async Task Request_body_reader_handles_content_length_fast_path_and_bounds()
+    {
+        var over = new DefaultHttpContext();
+        over.Request.ContentLength = 1025;
+        over.Request.Body = new ThrowingStream();
+        var (tooLarge, bytes) = await RequestBody.ReadBytesAsync(over.Request, 1024, default);
+        Assert.True(tooLarge);
+        Assert.Empty(bytes);
+
+        var withLen = new DefaultHttpContext();
+        var payload = Encoding.UTF8.GetBytes("""{"ok":true}""");
+        withLen.Request.ContentLength = payload.Length;
+        withLen.Request.Body = new MemoryStream(payload);
+        var (tooLarge2, read) = await RequestBody.ReadBytesAsync(withLen.Request, 1024, default);
+        Assert.False(tooLarge2);
+        Assert.Equal(payload, read);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => RequestBody.ReadBytesAsync(withLen.Request, -1, default));
+    }
+
+    [Fact]
+    public async Task Partial_claim_race_starts_follow_up_for_only_the_alerts_won()
+    {
+        IncidentIntake At(IAlertLedger l) => new(new CallerAuthorizer(_kit.Options), _gateway, _kit.JsonPlaybooks, l, _kit.Options, new Env(_environment), NullLogger<IncidentIntake>.Instance);
+
+        // Trigger A claims Token first.
+        await At(_kit.Ledger).AcceptIncidentAsync(Valid, PlaybookTypes.RespondIoc, With(Token), default);
+        Assert.Single(_gateway.Started);
+
+        // Trigger B arrives concurrently (saw an empty ledger on FindAsync) with both Token and Phish, winning only Phish.
+        var result = await At(new Late(_kit.Ledger)).AcceptIncidentAsync(Valid, PlaybookTypes.RespondIoc, With(Token, Phish), default);
+        Assert.Equal(202, result.StatusCode);
+        Assert.Equal(2, _gateway.Started.Count);
+        var followUp = _gateway.Started[result.InstanceId!];
+        Assert.True(followUp.FollowUp);
+        Assert.Equal([Phish], followUp.AlertIds!);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("bad/id")]
+    [InlineData("bad\\id")]
+    [InlineData("bad#id")]
+    [InlineData("bad?id")]
+    [InlineData("bad\nid")]
+    public async Task Approval_rejects_malformed_or_table_unsafe_instance_ids(string badId)
+    {
+        var result = await Intake.AcceptApprovalAsync(Valid, badId, new(true, Kit.ApproverUpn), default);
+        Assert.Equal(404, result.StatusCode);
+        Assert.Empty(_gateway.Raised);
+    }
+
+    [Fact]
+    public async Task Null_body_is_400_whitespace_principal_is_401_and_logged_app_id_is_sanitized()
+    {
+        Assert.Equal(400, (await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondUser, null!, default)).StatusCode);
+        Assert.Equal(401, (await Intake.AcceptIncidentAsync("   ", PlaybookTypes.RespondUser, Fixtures.Json("identity-high"), default)).StatusCode);
+
+        var logs = new List<string>();
+        var logger = new ListLogger<IncidentIntake>(logs);
+        var intake = new IncidentIntake(new CallerAuthorizer(_kit.Options), _gateway, _kit.JsonPlaybooks, _kit.Ledger, _kit.Options, new Env(_environment), logger);
+        var noisyApp = Principals.Encode(("tid", Kit.TenantId), ("azp", "bad\r\napp-" + new string('x', 80)), ("roles", "Responder.Invoke"));
+        var res = await intake.AcceptIncidentAsync(noisyApp, PlaybookTypes.RespondUser, Fixtures.Json("identity-high"), default);
+
+        Assert.Equal(403, res.StatusCode);
+        var line = Assert.Single(logs);
+        Assert.DoesNotContain('\n', line);
+        Assert.DoesNotContain('\r', line);
+        Assert.Contains("...", line, StringComparison.Ordinal);
+    }
+
+    private sealed class ListLogger<T>(List<string> messages) : ILogger<T>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            messages.Add(formatter(state, exception));
+    }
+
     private sealed class ThrowingStream : Stream
     {
         public override bool CanRead => true;

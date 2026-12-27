@@ -79,9 +79,12 @@ internal sealed class OfflineClients(ILogger<OfflineClients> logger, IOptionsMon
         return Task.FromResult<IReadOnlyList<System.Text.Json.Nodes.JsonObject>>([]);
     }
 
-    public Task PostCardAsync(System.Text.Json.Nodes.JsonObject card, bool priority, CardEmail? email, CancellationToken ct) =>
-        Log($"post card{(priority ? " (priority)" : "")}{(email is null ? "" : $" and email {email.To.Count}")}: {card.ToJsonString().Length} chars, "
-            + $"heading \"{card["body"]?[0]?["text"]}\"", "teams");
+    public Task PostCardAsync(System.Text.Json.Nodes.JsonObject card, bool priority, CardEmail? email, CancellationToken ct)
+    {
+        var heading = card["body"] is System.Text.Json.Nodes.JsonArray body && body.Count > 0 ? body[0]?["text"] : null;
+        return Log($"post card{(priority ? " (priority)" : "")}{(email is null ? "" : $" and email {email.To.Count}")}: {card.ToJsonString().Length} chars, "
+            + $"heading \"{heading}\"", "teams");
+    }
 
     public async Task<string?> CloseAsync(string incidentArmId, Soar.Core.Model.IncidentClassification classification, string comment, AssessedIncident assessed, CancellationToken ct)
     {

@@ -3,14 +3,18 @@ using Microsoft.DurableTask.Client;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using Soar.Core.Approvals;
+using Soar.Core.Decisions;
+using Soar.Core.Model;
+using Soar.Core.Reporting;
 using Soar.Core.Workflow;
+using Soar.Responder.Activities;
 using Soar.Responder.Intake;
 using Soar.Responder.Orchestrations;
 using Soar.Testing;
 
 namespace Soar.Responder.Tests;
 
-/// <summary>The thin Durable adapters: instance dedupe and restart, and approval timeouts.</summary>
+/// <summary>The thin Durable adapters: instance dedupe and restart, orchestrator wiring, and approval timeouts.</summary>
 public class DurableGlueTests
 {
     private static readonly WorkflowInput Input = new(Fixtures.Incident("identity-high"), "respond-user", "c1");
@@ -69,19 +73,107 @@ public class DurableGlueTests
         Assert.Equal(running, await new DurableOrchestrationGateway(Client(status)).IsRunningAsync("inst", default));
 
     [Fact]
-    public async Task Approval_timeout_becomes_null()
+    public async Task Missing_instance_is_not_running_and_raise_approval_forwards_event()
     {
-        var context = Substitute.For<TaskOrchestrationContext>();
-        context.WaitForExternalEvent<ApprovalDecision>(IncidentOrchestrator.ApprovalEvent, Arg.Any<TimeSpan>())
-            .ThrowsAsync(new TaskCanceledException());
-        Assert.Null(await new DurableWorkflowOperations(context).WaitForApprovalAsync(TimeSpan.FromMinutes(30)));
+        var client = Client(null);
+        var gateway = new DurableOrchestrationGateway(client);
+        Assert.False(await gateway.IsRunningAsync("inst", default));
+
+        var decision = new ApprovalDecision(true, Kit.ApproverUpn, "ok");
+        await gateway.RaiseApprovalAsync("inst", decision, default);
+        await client.Received(1).RaiseEventAsync("inst", IncidentOrchestrator.ApprovalEvent, decision, Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public void Workflow_time_comes_from_the_replay_safe_clock()
+    public async Task Approval_timeout_becomes_null_and_decision_is_returned_on_answer()
+    {
+        var timeoutCtx = Substitute.For<TaskOrchestrationContext>();
+        timeoutCtx.WaitForExternalEvent<ApprovalDecision>(IncidentOrchestrator.ApprovalEvent, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new TaskCanceledException());
+        Assert.Null(await new DurableWorkflowOperations(timeoutCtx).WaitForApprovalAsync(TimeSpan.FromMinutes(30)));
+
+        var answerCtx = Substitute.For<TaskOrchestrationContext>();
+        var decision = new ApprovalDecision(true, Kit.ApproverUpn);
+        answerCtx.CreateTimer(Arg.Any<DateTime>(), Arg.Any<CancellationToken>()).Returns(new TaskCompletionSource().Task);
+        answerCtx.WaitForExternalEvent<ApprovalDecision>(IncidentOrchestrator.ApprovalEvent, Arg.Any<CancellationToken>())
+            .Returns(decision);
+        Assert.Equal(decision, await new DurableWorkflowOperations(answerCtx).WaitForApprovalAsync(TimeSpan.FromMinutes(30)));
+    }
+
+    [Theory]
+    [InlineData(DateTimeKind.Utc)]
+    [InlineData(DateTimeKind.Unspecified)]
+    [InlineData(DateTimeKind.Local)]
+    public void Workflow_time_comes_from_the_replay_safe_clock(DateTimeKind kind)
     {
         var context = Substitute.For<TaskOrchestrationContext>();
-        context.CurrentUtcDateTime.Returns(new DateTime(2026, 11, 18, 2, 0, 0, DateTimeKind.Utc));
-        Assert.Equal(new DateTimeOffset(2026, 11, 18, 2, 0, 0, TimeSpan.Zero), new DurableWorkflowOperations(context).UtcNow);
+        var utc = new DateTime(2026, 11, 18, 2, 0, 0, DateTimeKind.Utc);
+        var clock = kind switch
+        {
+            DateTimeKind.Local => utc.ToLocalTime(),
+            DateTimeKind.Unspecified => DateTime.SpecifyKind(utc, DateTimeKind.Unspecified),
+            _ => utc,
+        };
+        context.CurrentUtcDateTime.Returns(clock);
+        Assert.Equal(new DateTimeOffset(utc, TimeSpan.Zero), new DurableWorkflowOperations(context).UtcNow);
+    }
+
+    [Fact]
+    public async Task Durable_workflow_operations_delegate_every_activity_with_expected_retry_policy()
+    {
+        var context = Substitute.For<TaskOrchestrationContext>();
+        var step = new PlannedStep(ActionNames.RevokeSessions, TargetKind.User, Kit.AliceId, ActionMode.Auto, "reason");
+        var plan = new ResponsePlan(PlaybookTypes.RespondUser, [step], []);
+        var planResult = new PlanResult(plan, SoarMode.Enforce, TimeSpan.FromMinutes(30));
+        var actionResult = ActionResult.Succeeded("ok");
+        var approvalCheck = ApprovalCheck.Ok();
+        var approvalRequest = new ApprovalRequest("inst", Kit.IncidentArmId, "title", IncidentSeverity.High, [step], [], TimeSpan.FromMinutes(30), "c1");
+        var validateInput = new ValidateApprovalInput(new ApprovalDecision(true, Kit.ApproverUpn), [step]);
+        var runStepInput = new RunStepInput(Input, step, null);
+        var writeBackInput = new WriteBackInput(Input, plan, SoarMode.Enforce, [new StepOutcome(step, actionResult)]);
+
+        context.CallActivityAsync<PlanResult>(nameof(SoarActivities.PlanActivity), Input, Arg.Is<TaskOptions?>(o => o != null))
+            .Returns(planResult);
+        context.CallActivityAsync<ActionResult>(nameof(SoarActivities.RunStepActivity), runStepInput, null)
+            .Returns(actionResult);
+        context.CallActivityAsync<ApprovalCheck>(nameof(SoarActivities.ValidateApprovalActivity), validateInput, Arg.Is<TaskOptions?>(o => o != null))
+            .Returns(approvalCheck);
+
+        var ops = new DurableWorkflowOperations(context);
+        Assert.Same(planResult, await ops.PlanAsync(Input));
+        Assert.Same(actionResult, await ops.RunStepAsync(runStepInput));
+        await ops.RequestApprovalAsync(approvalRequest);
+        Assert.Same(approvalCheck, await ops.ValidateApprovalAsync(validateInput));
+        await ops.AuditNotRunAsync(writeBackInput);
+        await ops.WriteBackAsync(writeBackInput);
+
+        // RunStepActivity must NEVER have a Durable retry policy.
+        await context.Received(1).CallActivityAsync<ActionResult>(nameof(SoarActivities.RunStepActivity), runStepInput, null);
+        await context.Received(1).CallActivityAsync(nameof(SoarActivities.RequestApprovalActivity), approvalRequest, Arg.Is<TaskOptions?>(o => o != null));
+        await context.Received(1).CallActivityAsync(nameof(SoarActivities.AuditNotRunActivity), writeBackInput, Arg.Is<TaskOptions?>(o => o != null));
+        await context.Received(1).CallActivityAsync(nameof(SoarActivities.WriteBackActivity), writeBackInput, Arg.Is<TaskOptions?>(o => o != null));
+    }
+
+    [Fact]
+    public async Task Incident_orchestrator_requires_input_and_executes_workflow()
+    {
+        var emptyCtx = Substitute.For<TaskOrchestrationContext>();
+        emptyCtx.GetInput<WorkflowInput>().Returns((WorkflowInput?)null);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => IncidentOrchestrator.Run(emptyCtx));
+
+        var step = new PlannedStep(ActionNames.RevokeSessions, TargetKind.User, Kit.AliceId, ActionMode.Auto, "reason");
+        var plan = new ResponsePlan(PlaybookTypes.RespondUser, [step], []);
+        var ctx = Substitute.For<TaskOrchestrationContext>();
+        ctx.InstanceId.Returns("inst-1");
+        ctx.GetInput<WorkflowInput>().Returns(Input);
+        ctx.CallActivityAsync<PlanResult>(nameof(SoarActivities.PlanActivity), Input, Arg.Any<TaskOptions?>())
+            .Returns(new PlanResult(plan, SoarMode.Enforce, TimeSpan.FromMinutes(30)));
+        ctx.CallActivityAsync<ActionResult>(nameof(SoarActivities.RunStepActivity), Arg.Any<RunStepInput>(), Arg.Any<TaskOptions?>())
+            .Returns(ActionResult.Succeeded("revoked"));
+
+        var outcomes = await IncidentOrchestrator.Run(ctx);
+        var outcome = Assert.Single(outcomes);
+        Assert.Equal(ActionStatus.Succeeded, outcome.Result.Status);
+        await ctx.Received(1).CallActivityAsync(nameof(SoarActivities.WriteBackActivity), Arg.Any<WriteBackInput>(), Arg.Any<TaskOptions?>());
     }
 }

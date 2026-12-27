@@ -11,11 +11,11 @@ It is standalone: it shares no code with `src/`. Read it top to bottom in about 
 
 | | |
 |---|---|
-| Function | [`function/SoftDeletePhishFunction.cs`](function/SoftDeletePhishFunction.cs): HTTP endpoint, 50 lines |
+| Function | [`function/SoftDeletePhishFunction.cs`](function/SoftDeletePhishFunction.cs): HTTP endpoint, 75 lines |
 | Backend logic | [`function/PhishRemediator.cs`](function/PhishRemediator.cs): validation, DryRun and the Graph call |
 | Logic App | [`logicapp/workflow.json`](logicapp/workflow.json): trigger, approval email, function call, comments |
 | Infrastructure | [`infra/main.bicep`](infra/main.bicep): every resource, identity and permission |
-| Tests | [`tests/`](tests): 13 unit tests, no Azure needed. CI runs them |
+| Tests | [`tests/`](tests): 22 unit tests, no Azure needed. CI runs them |
 | Sample input | [`sample-request.json`](sample-request.json): what the Logic App sends the function |
 
 A PDF of this document is at [DESIGN.pdf](DESIGN.pdf).
@@ -82,7 +82,7 @@ Soft delete moves the message to the mailbox's Recoverable Items. It can be undo
 | 200 | DryRun, or Graph accepted the soft delete | `{ "status": "dryRun" \| "submitted", "count": 1, "trackingUrl": "...", "summary": "..." }` |
 | 400 | Not JSON; no `incidentId`; 0 or more than 50 messages; a message ID that isn't a GUID; a recipient that isn't a plain address | `{ "error": "..." }` |
 | 401 | Any caller other than `id-phish-logic` (Easy Auth; the code never runs) | none |
-| 413 | Body over 64 KB | none |
+| 413 | Body over 64 KiB (including chunked streams without `Content-Length`) | none |
 | 502 | Graph refused (for example 403 because the permission isn't granted yet) | Same shape as 200 with `status: "failed"`; nothing was deleted |
 
 The function validates everything it receives, even though only the Logic App can call it, because it acts on the incident's entity data. Entity values come from email headers, which an attacker writes. Duplicate message and recipient pairs are removed (case-insensitive) before calling Graph. The Logic App's HTTP action has `retryPolicy: none`, so a slow Graph call can't submit the same remediation twice.

@@ -222,8 +222,8 @@ All settings are app settings with `__` as the separator. Client values come fro
 | `Soar__BusinessHours__TimeZone`, `Start`, `End`, `Days__n` | none | For Medium-severity cards (7.3). Windows or IANA time zone. An unknown zone counts as in hours. |
 | `Soar__NoiseReduction__KnownBenign__n__*` | none | `name`, `alertNamePattern` (or its old name, `titlePattern`), `owner`, `addedOn`, `reviewBy`, `dryRunUntil` (7.10) |
 | `Soar__NoiseReduction__DuplicateWindow` / `DefaultDryRunPeriod` | 1 day / 14 days | 7.10 |
-| `Soar__Phishing__CopySearchWindow`, `MaxCopies`, `ForcePasswordChangeWithoutRiskPolicy`, `CloseClean` | 7 days, ..., `false`, ... | 7.1. The password change is off by default; it needs `User-PasswordProfile.ReadWrite.All`. |
-| `Soar__Enrichment__SignInTable`, `SignInLookback`, `RelatedIncidentLookback`, `MaxEntities` | `EntraIdSignInEvents`, ... | 7.2 |
+| `Soar__Phishing__CopySearchWindow`, `MaxCopies`, `ForcePasswordChangeWithoutRiskPolicy`, `CloseClean` | `7 days`, `200`, `false`, `true` | 7.1. The password change is off by default; it needs `User-PasswordProfile.ReadWrite.All`. |
+| `Soar__Enrichment__SignInTable`, `SignInLookback`, `RelatedIncidentLookback`, `MaxEntities` | `EntraIdSignInEvents`, `7 days`, `7 days`, `10` | 7.2 |
 | `Soar__Licences__*` | see schema | `EntraIdP2` gates confirm compromised and user risk; `DefenderForOffice365Plan` 2 gates click follow-up; `DefenderForEndpointPlan` 0 skips device actions and enrichment. `DefenderForCloudApps` and `WorkloadIdPremium` are reserved. |
 | `Soar__Report__Schedule` | `0 0 22 * * 0` | Weekly report NCRONTAB, **UTC** (Flex Consumption has no `WEBSITE_TIME_ZONE`). Must exist or the host won't start; Bicep always sets it. |
 | `Soar__Report__EmailTo__n` | none | Also email the weekly report |
@@ -243,16 +243,16 @@ Body: the Sentinel incident trigger payload, unchanged. `playbookType` is one of
 | 400 | Not a Sentinel incident payload |
 | 401 / 403 | No principal / principal or Sentinel workspace refused |
 | 404 | Unknown playbook type |
-| 413 | Body over 4 MB |
+| 413 | Body over 4 MiB (UTF-8 bytes, including chunked streams without `Content-Length`) |
 | 503 | `respond-playbooks` only: the playbooks couldn't be loaded. The Logic App tries again |
 
 ### `POST /api/approvals/{instanceId}`
 
-Body: `{"approved": true, "responderUpn": "user@tenant", "comment": "optional"}` (max 64 KB; returns 413 if larger). Returns 202, or 404 when no orchestration with that ID is waiting. The responder re-checks the approver before acting.
+Body: `{"approved": true, "responderUpn": "user@tenant", "comment": "optional"}` (max 64 KiB UTF-8 bytes, including chunked streams; returns 413 if larger). Returns 202, or 404 when no orchestration with that ID is waiting. The responder re-checks the approver before acting.
 
 ### Approval workflow request
 
-What the responder POSTs to the `approval` Logic App: `instanceId`, `incidentArmId`, `incidentTitle`, `severity`, `playbook`, `steps` (action, target, mode, reason, parameters), `notes`, `timeoutMinutes`, `correlationId`, `callbackUrl` and `card` (Adaptive Card 1.4). The card's Approve and Deny buttons submit `{"action":"approve"}` or `{"action":"deny"}`; the comment input's id is `comment`. The workflow posts the card, waits, then POSTs `{"approved", "responderUpn", "comment"}` to `callbackUrl` with its managed identity.
+What the responder POSTs to the `approval` Logic App: `instanceId`, `incidentArmId`, `incidentTitle`, `severity`, `playbook`, `steps` (action, target, mode, reason, parameters), `notes`, `timeoutMinutes`, `correlationId` and `card` (Adaptive Card 1.4). The card's Approve and Deny buttons submit `{"action":"approve"}` or `{"action":"deny"}`; the comment input's id is `comment`. The workflow posts the card, waits, then builds the callback URL itself from its own `responderBaseUrl` app setting (`{responderBaseUrl}/api/approvals/{instanceId}`) — never from the request body — and POSTs `{"approved", "responderUpn", "comment"}` with its managed identity.
 
 ### Post-card workflow request
 
@@ -260,4 +260,4 @@ What the responder POSTs to the `approval` Logic App: `instanceId`, `incidentArm
 
 ### Incident labels set by analytics rules
 
-`soar-breakglass` (7.7), `soar-privileged-role` (7.8) and `soar-oauth-consent` (7.9). Added by order-1 automation rules keyed on the analytics rule IDs, because analytics rules can't set labels themselves. The `notify` playbook turns the first two into priority cards; they never act on the account.
+`soar-breakglass` (7.7), `soar-privileged-role` (7.8), `soar-oauth-consent` (7.9) and `soar-audit` (the kit's 3 audit rules about itself, so JSON playbooks skip them). Added by order-1 automation rules keyed on the analytics rule IDs, because analytics rules can't set labels themselves. The `notify` playbook turns the first two into priority cards; they never act on the account.

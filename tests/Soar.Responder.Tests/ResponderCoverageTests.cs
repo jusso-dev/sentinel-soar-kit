@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.DurableTask.Client;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -12,6 +13,7 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using Soar.Core.Abstractions;
 using Soar.Core.Approvals;
+using Soar.Core.Audit;
 using Soar.Core.Decisions;
 using Soar.Core.Model;
 using Soar.Core.Options;
@@ -26,6 +28,7 @@ using Soar.Responder.Local;
 using Soar.Responder.Orchestrations;
 using Soar.Responder.Timers;
 using Soar.Responder.Triggers;
+using Soar.ServiceDefaults;
 using Soar.Testing;
 
 namespace Soar.Responder.Tests;
@@ -38,13 +41,19 @@ public sealed class ResponderCoverageTests : IDisposable
     [Fact]
     public async Task Folder_playbook_source_loads_valid_playbooks_ignores_catalog_and_records_invalid_files()
     {
-        File.WriteAllText(Path.Combine(_tempDir, "catalog.json"), """{ "not": "a playbook" }""");
-        File.WriteAllText(Path.Combine(_tempDir, "good.json"), """
+        File.WriteAllText(Path.Combine(_tempDir, "CATALOG.JSON"), """{ "not": "a playbook" }""");
+        File.WriteAllText(Path.Combine(_tempDir, "a-good.json"), """
             { "id": "good", "name": "Good", "description": "D", "owner": "O",
               "trigger": { "alertNameContains": ["travel"] },
               "steps": [ { "do": "revoke-sessions" } ] }
             """);
+        File.WriteAllText(Path.Combine(_tempDir, "b-duplicate.json"), """
+            { "id": "good", "name": "Duplicate", "description": "D", "owner": "O",
+              "trigger": { "alertNameContains": ["travel"] },
+              "steps": [ { "do": "revoke-sessions" } ] }
+            """);
         File.WriteAllText(Path.Combine(_tempDir, "broken.json"), """{ "id": "broken", "steps": [] }""");
+        File.WriteAllText(Path.Combine(_tempDir, "huge.json"), new string(' ', PlaybookBundle.MaxBytes + 1));
 
         var source = new FolderPlaybookSource(_tempDir, NullLogger<FolderPlaybookSource>.Instance);
         var set = await source.GetAsync(default);
@@ -52,7 +61,10 @@ public sealed class ResponderCoverageTests : IDisposable
         Assert.Equal("local", set.Commit);
         var loaded = Assert.Single(set.Playbooks);
         Assert.Equal(("good", SoarMode.Enforce), (loaded.Definition.Id, loaded.Mode));
-        Assert.Contains("broken.json", Assert.Single(set.Rejected), StringComparison.Ordinal);
+        Assert.Equal(3, set.Rejected.Count);
+        Assert.Contains(set.Rejected, r => r.Contains("b-duplicate.json", StringComparison.Ordinal) && r.Contains("duplicate", StringComparison.Ordinal));
+        Assert.Contains(set.Rejected, r => r.Contains("broken.json", StringComparison.Ordinal));
+        Assert.Contains(set.Rejected, r => r.Contains("huge.json", StringComparison.Ordinal) && r.Contains("exceeds", StringComparison.Ordinal));
 
         var missing = new FolderPlaybookSource(Path.Combine(_tempDir, "does-not-exist"), NullLogger<FolderPlaybookSource>.Instance);
         await Assert.ThrowsAsync<PlaybooksUnavailableException>(() => missing.GetAsync(default));
@@ -98,6 +110,7 @@ public sealed class ResponderCoverageTests : IDisposable
         await offline.SetForceChangePasswordAsync("alice", true, default);
 
         Assert.Equal("Finance", (await offline.GetProfileAsync("alice", default))!.Department);
+        Assert.Equal("alice@contoso.com", (await offline.GetProfileAsync("alice@contoso.com", default))!.UserPrincipalName);
         Assert.Equal("medium", await offline.GetRiskLevelAsync("alice", default));
         Assert.Equal(2, (await offline.ListInboxRulesAsync("alice", default)).Count);
         Assert.Equal("Newsletters", await offline.GetFolderNameAsync("alice", "f1", default));
@@ -112,6 +125,7 @@ public sealed class ResponderCoverageTests : IDisposable
 
         Assert.Empty(await offline.QueryAsync("a\nb\nc\nd\nSigninLogs | count", TimeSpan.FromHours(1), default));
         await offline.PostCardAsync(new JsonObject { ["body"] = new JsonArray(new JsonObject { ["text"] = "Hi" }) }, true, new CardEmail(["soc@contoso.com"], "s", "<p>x</p>"), default);
+        await offline.PostCardAsync(new JsonObject { ["body"] = new JsonArray() }, false, null, default);
         Assert.Null(await offline.CloseAsync(Kit.IncidentArmId, IncidentClassification.BenignPositive, "c", new AssessedIncident(1, IncidentSeverity.Low), default));
 
         Assert.Equal("offline-device", (await offline.GetMachineAsync(Kit.Workstation, default))!.ComputerDnsName);
@@ -191,6 +205,112 @@ public sealed class ResponderCoverageTests : IDisposable
         await activities.AuditNotRunActivity(new WriteBackInput(workflowInput, plan.Plan, SoarMode.Enforce, [new Soar.Core.Reporting.StepOutcome(approvalStep, Soar.Core.Model.ActionResult.Skipped("denied", GuardCodes.Denied))]), context);
         await activities.WriteBackActivity(new WriteBackInput(workflowInput, plan.Plan, SoarMode.Enforce, [new Soar.Core.Reporting.StepOutcome(autoStep, stepResult)]), context);
         Assert.NotEmpty(kit.Incidents.Comments);
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() => activities.ValidateApprovalActivity(null!, context));
+        await activities.WriteBackActivity(new WriteBackInput(workflowInput, plan.Plan, SoarMode.Enforce, [new Soar.Core.Reporting.StepOutcome(autoStep, stepResult)]), null!);
+    }
+
+    [Fact]
+    public void Responder_host_wires_valid_di_graph_clamps_invalid_mode_and_gates_offline_to_development()
+    {
+        var prodBuilder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Production });
+        prodBuilder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Soar:GitSha"] = "  abc1234  ",
+            ["Soar:Mode"] = "99",
+            ["Soar:TenantId"] = Kit.TenantId,
+            ["Soar:Callers:AllowedAppIds:0"] = Kit.LogicAppId,
+            ["Soar:Clients:Offline"] = "true",
+            ["Soar:Clients:PlaybooksFolder"] = _tempDir,
+        });
+        ResponderHost.Configure(prodBuilder);
+
+        // ValidateScopes + ValidateOnBuild verifies zero missing services or captive DI lifetimes across all functions.
+        using (var prod = prodBuilder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }))
+        {
+            Assert.Equal("abc1234", prod.GetRequiredService<BuildInfo>().GitSha);
+            Assert.Equal(SoarMode.DryRun, prod.GetRequiredService<IOptionsMonitor<SoarOptions>>().CurrentValue.Mode);
+            Assert.IsNotType<OfflineClients>(prod.GetRequiredService<IUserDirectory>());
+            Assert.IsNotType<FolderPlaybookSource>(prod.GetRequiredService<IPlaybookSource>());
+
+            using var scope = prod.CreateScope();
+            Assert.NotNull(ActivatorUtilities.CreateInstance<IncidentHttpTrigger>(scope.ServiceProvider));
+            Assert.NotNull(ActivatorUtilities.CreateInstance<ApprovalCallbackTrigger>(scope.ServiceProvider));
+            Assert.NotNull(ActivatorUtilities.CreateInstance<SoarActivities>(scope.ServiceProvider));
+            Assert.NotNull(ActivatorUtilities.CreateInstance<WeeklyReportTimer>(scope.ServiceProvider));
+        }
+
+        // In Development with Offline + PlaybooksFolder + Aspire flag: replaces IPlaybookSource cleanly and enables Aspire telemetry.
+        var devBuilder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
+        devBuilder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [Extensions.AspireHostedKey] = "true",
+            ["Soar:GitSha"] = "   ",
+            ["Soar:Clients:Offline"] = "true",
+            ["Soar:Clients:PlaybooksFolder"] = _tempDir,
+        });
+        ResponderHost.Configure(devBuilder);
+
+        using var dev = devBuilder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        Assert.Equal("unknown", dev.GetRequiredService<BuildInfo>().GitSha);
+        Assert.IsType<OfflineClients>(dev.GetRequiredService<IUserDirectory>());
+        Assert.IsType<FolderPlaybookSource>(Assert.Single(dev.GetServices<IPlaybookSource>()));
+    }
+
+    [Fact]
+    public async Task Startup_config_validator_reports_unsafe_production_settings_without_logging_secrets()
+    {
+        var secretUrl = "https://la.example/triggers/manual?sig=SUPER-SECRET-SAS";
+        var badProd = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Soar:Mode"] = "99",
+            ["Soar:Callers:AllowUnauthenticatedLocal"] = "true",
+            ["Soar:Callers:AllowedWorkspaceResourceId"] = "not-a-workspace",
+            ["Soar:Clients:Offline"] = "true",
+            ["Soar:Clients:ApprovalWorkflowUrl"] = secretUrl,
+        }).Build();
+
+        var logged = new List<(LogLevel Level, string Message)>();
+        var validator = new StartupConfigValidator(badProd, new Env(Environments.Production), new CaptureLogger<StartupConfigValidator>(logged));
+        await validator.StartAsync(default);
+        await validator.StopAsync(default);
+
+        Assert.Contains(logged, l => l.Level == LogLevel.Error && l.Message.Contains("Soar:Mode", StringComparison.Ordinal));
+        Assert.Contains(logged, l => l.Level == LogLevel.Error && l.Message.Contains("AllowedWorkspaceResourceId", StringComparison.Ordinal));
+        Assert.Contains(logged, l => l.Level == LogLevel.Error && l.Message.Contains("AllowUnauthenticatedLocal", StringComparison.Ordinal));
+        Assert.Contains(logged, l => l.Level == LogLevel.Error && l.Message.Contains("Soar:Clients:Offline", StringComparison.Ordinal));
+        Assert.Contains(logged, l => l.Level == LogLevel.Error && l.Message.Contains("Soar:TenantId", StringComparison.Ordinal));
+        Assert.Contains(logged, l => l.Level == LogLevel.Error && l.Message.Contains("AllowedAppIds", StringComparison.Ordinal));
+        Assert.Contains(logged, l => l.Level == LogLevel.Warning && l.Message.Contains("ProtectedIdentities:GroupId", StringComparison.Ordinal));
+        Assert.Contains(logged, l => l.Level == LogLevel.Warning && l.Message.Contains("Approvals:ApproverGroupId", StringComparison.Ordinal));
+        Assert.All(logged, l => Assert.DoesNotContain("SUPER-SECRET-SAS", l.Message, StringComparison.Ordinal));
+
+        var goodProd = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Soar:Mode"] = "DryRun",
+            ["Soar:TenantId"] = Kit.TenantId,
+            ["Soar:Callers:AllowedAppIds:0"] = Kit.LogicAppId,
+            ["Soar:Callers:AllowedWorkspaceResourceId"] = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel",
+            ["Soar:ProtectedIdentities:GroupId"] = Kit.ProtectedGroupId,
+            ["Soar:Approvals:ApproverGroupId"] = Kit.ApproverGroupId,
+        }).Build();
+        Assert.Empty(StartupConfigValidator.Diagnose(goodProd, new Env(Environments.Production)));
+
+        var goodDev = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Soar:Mode"] = "Enforce",
+            ["Soar:Callers:AllowUnauthenticatedLocal"] = "true",
+            ["Soar:Clients:Offline"] = "true",
+        }).Build();
+        Assert.Empty(StartupConfigValidator.Diagnose(goodDev, new Env(Environments.Development)));
+    }
+
+    private sealed class CaptureLogger<T>(List<(LogLevel Level, string Message)> entries) : ILogger<T>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            entries.Add((logLevel, formatter(state, exception)));
     }
 
     [Fact]

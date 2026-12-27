@@ -46,6 +46,39 @@ public class SoftDeletePhishFunctionTests
         Assert.Equal(StatusCodes.Status413PayloadTooLarge, result.StatusCode);
     }
 
+    [Fact]
+    public async Task Graph_failure_returns_502_and_accepted_returns_200()
+    {
+        var body = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "sample-request.json"), TestContext.Current.CancellationToken);
+
+        var failFn = new SoftDeletePhishFunction(new PhishRemediator(
+            new HttpClient(new StatusHandler(HttpStatusCode.Forbidden)) { BaseAddress = PhishRemediator.GraphBaseUrl },
+            new StubCredential(), new PhishSettings(DryRun: false), NullLogger<PhishRemediator>.Instance));
+        var failResult = Assert.IsType<ObjectResult>(await failFn.Run(Request(body)));
+        Assert.Equal(StatusCodes.Status502BadGateway, failResult.StatusCode);
+        Assert.Equal("failed", Assert.IsType<SoftDeleteResult>(failResult.Value).Status);
+
+        var okFn = new SoftDeletePhishFunction(new PhishRemediator(
+            new HttpClient(new StatusHandler(HttpStatusCode.Accepted)) { BaseAddress = PhishRemediator.GraphBaseUrl },
+            new StubCredential(), new PhishSettings(DryRun: false), NullLogger<PhishRemediator>.Instance));
+        var okResult = Assert.IsType<OkObjectResult>(await okFn.Run(Request(body)));
+        Assert.Equal("submitted", Assert.IsType<SoftDeleteResult>(okResult.Value).Status);
+    }
+
+    private sealed class StubCredential : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            new("token", DateTimeOffset.UtcNow.AddHours(1));
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
+    }
+
+    private sealed class StatusHandler(HttpStatusCode status) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent("{}") });
+    }
+
     private static SoftDeletePhishFunction Function() =>
         new(new PhishRemediator(new HttpClient(new NeverHandler()), new NoCredential(), new PhishSettings(DryRun: true), NullLogger<PhishRemediator>.Instance));
 

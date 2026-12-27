@@ -18,6 +18,7 @@ param workspaceName string
 param approverEmail string
 
 @description('Short lower-case name used in every resource name.')
+@minLength(2)
 @maxLength(12)
 param prefix string = 'phish'
 
@@ -33,6 +34,7 @@ param deployAutomationRule bool = true
 param grantSentinelPlaybookPermission bool = true
 
 var suffix = uniqueString(resourceGroup().id, prefix)
+var storagePrefix = replace(toLower(prefix), '-', '')
 var functionAppName = 'func-${prefix}-${suffix}'
 var functionRoute = 'phish/soft-delete'
 
@@ -66,7 +68,7 @@ resource functionIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023
 // Function app: Flex Consumption, .NET 10 isolated, identity-based storage, Easy Auth in front.
 
 resource storage 'Microsoft.Storage/storageAccounts@2024-01-01' = {
-  name: take('st${prefix}${suffix}', 24)
+  name: take('st${storagePrefix}${suffix}', 24)
   location: location
   kind: 'StorageV2'
   sku: { name: 'Standard_LRS' }
@@ -192,6 +194,9 @@ resource functionAuth 'Microsoft.Web/sites/config@2024-11-01' = {
           defaultAuthorizationPolicy: {
             allowedApplications: [ logicIdentity.properties.clientId ]
             allowedPrincipals: { identities: [ logicIdentity.properties.principalId ] }
+          }
+          jwtClaimChecks: {
+            allowedClientApplications: [ logicIdentity.properties.clientId ]
           }
         }
       }

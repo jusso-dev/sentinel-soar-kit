@@ -1,3 +1,4 @@
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Soar.Core.Model;
 using Soar.Core.Playbooks;
@@ -19,27 +20,79 @@ internal sealed class FolderPlaybookSource(string folder, ILogger<FolderPlaybook
 
         var playbooks = new List<ActivePlaybook>();
         var rejected = new List<string>();
-        foreach (var path in Directory.EnumerateFiles(folder, "*.json").Where(p => Path.GetFileName(p) != "catalog.json").Order(StringComparer.Ordinal))
+        var files = Directory.EnumerateFiles(folder, "*.json")
+            .Where(p => !string.Equals(Path.GetFileName(p), "catalog.json", StringComparison.OrdinalIgnoreCase))
+            .Order(StringComparer.Ordinal);
+
+        foreach (var path in files)
         {
-            if (new FileInfo(path).Length > PlaybookBundle.MaxBytes)
+            var fileName = Path.GetFileName(path);
+            string json;
+            try
             {
-                rejected.Add($"{Path.GetFileName(path)}: exceeds {PlaybookBundle.MaxBytes} bytes.");
-                logger.LogError("Playbook {File} rejected: exceeds {MaxBytes} bytes", Path.GetFileName(path), PlaybookBundle.MaxBytes);
+                var (tooLarge, text) = await ReadBoundedUtf8Async(path, PlaybookBundle.MaxBytes, ct).ConfigureAwait(false);
+                if (tooLarge)
+                {
+                    rejected.Add($"{fileName}: exceeds {PlaybookBundle.MaxBytes} bytes.");
+                    logger.LogError("Playbook {File} rejected: exceeds {MaxBytes} bytes", fileName, PlaybookBundle.MaxBytes);
+                    continue;
+                }
+
+                json = text!;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                rejected.Add($"{fileName}: couldn't be read ({ex.GetType().Name}).");
+                logger.LogError(ex, "Playbook {File} rejected: couldn't be read", fileName);
                 continue;
             }
 
-            var read = PlaybookReader.Read(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false));
-            if (read.Playbook is { } playbook)
+            var read = PlaybookReader.Read(json);
+            if (read.Playbook is not { } playbook)
             {
-                playbooks.Add(new(playbook, SoarMode.Enforce));
+                rejected.Add($"{fileName}: {string.Join(" ", read.Errors)}");
+                logger.LogError("Playbook {File} rejected: {Errors}", fileName, string.Join(" ", read.Errors));
+            }
+            else if (playbooks.Any(p => string.Equals(p.Definition.Id, playbook.Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                rejected.Add($"{fileName}: duplicate playbook id \"{playbook.Id}\".");
+                logger.LogError("Playbook {File} rejected: duplicate playbook id {PlaybookId}", fileName, playbook.Id);
             }
             else
             {
-                rejected.Add($"{Path.GetFileName(path)}: {string.Join(" ", read.Errors)}");
-                logger.LogError("Playbook {File} rejected: {Errors}", Path.GetFileName(path), string.Join(" ", read.Errors));
+                playbooks.Add(new(playbook, SoarMode.Enforce));
             }
         }
 
         return new PlaybookSet("local", playbooks, rejected);
+    }
+
+    private static async Task<(bool TooLarge, string? Text)> ReadBoundedUtf8Async(string path, int maxBytes, CancellationToken ct)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, useAsync: true);
+        if (stream.CanSeek && stream.Length > maxBytes)
+        {
+            return (true, null);
+        }
+
+        using var buffer = new MemoryStream(stream.CanSeek ? (int)Math.Min(stream.Length, 64 * 1024) : 4096);
+        var chunk = new byte[16 * 1024];
+        var total = 0;
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return (false, Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length));
+            }
+
+            total += read;
+            if (total > maxBytes)
+            {
+                return (true, null);
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
     }
 }

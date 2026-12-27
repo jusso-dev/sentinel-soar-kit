@@ -18,6 +18,8 @@ public class PhishRemediatorTests
 
     [Theory]
     [InlineData("not-a-guid", "hannah.jarvis@contoso.com")]
+    [InlineData("{73ca4154-58d8-43d0-a890-08dc18c52e6d}", "hannah.jarvis@contoso.com")]
+    [InlineData("73ca415458d843d0a89008dc18c52e6d", "hannah.jarvis@contoso.com")]
     [InlineData(MessageId, "x")]
     [InlineData(MessageId, "user@localhost")]
     [InlineData(MessageId, "Hannah <hannah.jarvis@contoso.com>")]
@@ -30,11 +32,13 @@ public class PhishRemediatorTests
         Assert.NotNull(PhishRemediator.Validate(new SoftDeleteRequest("inc-1", "a@contoso.com", [null!])));
 
     [Fact]
-    public void Validate_rejects_no_messages_and_no_incident()
+    public void Validate_rejects_no_messages_and_bad_incident_ids()
     {
         Assert.NotNull(PhishRemediator.Validate(null));
         Assert.NotNull(PhishRemediator.Validate(Request()));
         Assert.NotNull(PhishRemediator.Validate(new SoftDeleteRequest(" ", null, [new(MessageId, "a@contoso.com")])));
+        Assert.NotNull(PhishRemediator.Validate(new SoftDeleteRequest("inc-1\nforged", null, [new(MessageId, "a@contoso.com")])));
+        Assert.NotNull(PhishRemediator.Validate(new SoftDeleteRequest(new string('a', 501), null, [new(MessageId, "a@contoso.com")])));
     }
 
     [Fact]
@@ -73,6 +77,23 @@ public class PhishRemediatorTests
         Assert.Equal("softDelete", json.RootElement.GetProperty("action").GetString());
         Assert.False(json.RootElement.GetProperty("remediateSendersCopy").GetBoolean());
         Assert.Equal(2, json.RootElement.GetProperty("analyzedEmails").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Empty_approver_and_missing_location_header_produce_clean_output()
+    {
+        var handler = new StubHandler(HttpStatusCode.Accepted, location: null);
+        var result = await Remediator(handler, dryRun: false).SoftDeleteAsync(
+            new SoftDeleteRequest("/subscriptions/x/Incidents/inc-2/", "   ", [new PhishMessage(MessageId, "hannah.jarvis@contoso.com")]),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal("submitted", result.Status);
+        Assert.Null(result.TrackingUrl);
+        Assert.DoesNotContain(": ", result.Summary, StringComparison.Ordinal);
+
+        using var json = JsonDocument.Parse(Assert.Single(handler.Bodies));
+        Assert.Equal("Phishing starter: incident inc-2", json.RootElement.GetProperty("displayName").GetString());
+        Assert.Contains("Approved by an approver", json.RootElement.GetProperty("description").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]

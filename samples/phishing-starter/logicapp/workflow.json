@@ -198,7 +198,7 @@
                 "path": "/Incidents/Comment",
                 "body": {
                   "incidentArmId": "@triggerBody()?['object']?['id']",
-                  "message": "<p>Phishing starter: approved, but the soft-delete function failed (HTTP @{outputs('Call_function')?['statusCode']}). Nothing was deleted, or check the Defender action centre. Response: @{string(body('Call_function'))}</p>"
+                  "message": "<p>Phishing starter: approved, but the soft-delete function failed (HTTP @{coalesce(outputs('Call_function')?['statusCode'], 'NoResponse')}). Nothing was deleted, or check the Defender action centre. Response: @{string(coalesce(body('Call_function'), 'none'))}</p>"
                 }
               }
             },
@@ -207,7 +207,8 @@
               "runAfter": {
                 "Comment_failure": [
                   "Succeeded",
-                  "Failed"
+                  "Failed",
+                  "TimedOut"
                 ]
               },
               "inputs": {

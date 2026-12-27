@@ -2,7 +2,7 @@
 
 Shared runbook for every client deployment (DESIGN.md section 15). Client-specific values (resource names, groups, approvers) are in `clients/<name>/soar.config.json` and `ONBOARDING.md`.
 
-Status: matches the code and Bicep as built. Not yet exercised against a real tenant; confirm resource names and steps during the first dev-tenant deployment. Deployment and onboarding are in [deployment.md](deployment.md).
+Status: matches the code and Bicep as built. Exercised in the dev tenant (tier `none`, no Defender licences; see [dev-testing.md](dev-testing.md)); confirm private-network and Defender-licensed steps during the first client onboarding. Deployment and onboarding are in [deployment.md](deployment.md).
 
 ## Kill switch
 
@@ -11,10 +11,11 @@ Fastest first (DESIGN.md 9.3).
 Use `scripts/Set-KillSwitch.ps1` for all three levels. It shows the impact, asks for confirmation, and supports `-WhatIf`.
 
 ```powershell
-./scripts/Set-KillSwitch.ps1 -Client <client> -ResourceGroup rg-soar-prod -Mode Off                         # level 1
-./scripts/Set-KillSwitch.ps1 -Client <client> -ResourceGroup rg-soar-prod -Action IsolateDevice -Enabled $false
-./scripts/Set-KillSwitch.ps1 -Client <client> -ResourceGroup rg-soar-prod -Level AutomationRules -Mode Off   # level 3a
-./scripts/Set-KillSwitch.ps1 -Client <client> -ResourceGroup rg-soar-prod -Level LogicApps -Mode Off         # level 3b
+./scripts/Set-KillSwitch.ps1 -Client <client> -ResourceGroup rg-soar-prod -FunctionAppName func-soar-<client>-<hash> -Mode Off                                 # level 1
+./scripts/Set-KillSwitch.ps1 -Client <client> -ResourceGroup rg-soar-prod -FunctionAppName func-soar-<client>-<hash> -Action IsolateDevice -Enabled $false      # level 2
+./scripts/Set-KillSwitch.ps1 -Client <client> -ResourceGroup rg-soar-prod -Level AutomationRules -Mode Off -LogicAppName la-soar-<client>-<hash> `
+  -WorkspaceResourceGroup <sentinel-rg> -WorkspaceName <workspace>                                                                                              # level 3a
+./scripts/Set-KillSwitch.ps1 -Client <client> -ResourceGroup rg-soar-prod -Level LogicApps -Mode Off -LogicAppName la-soar-<client>-<hash>                      # level 3b
 ```
 
 **Without a terminal:** Actions > **Kill switch** > Run workflow. Choose the client, the environment and the mode. It takes effect in seconds once the run starts, and can only make things stricter. It has its own runner, so it never waits for a deployment. It needs the `<client>-<environment>-killswitch` environment ([gitops.md](gitops.md#set-it-up)).
@@ -124,6 +125,8 @@ An undone action is audited as `<action>:rollback`, with who approved it.
 | `soar-skipped:allowlisted` | Indicator on the client allowlist |
 | `soar-skipped:already-pending` | The same Defender machine action was already pending |
 | `soar-clean` | Phishing report judged clean (7.1) and closed as false positive |
+| `soar-duplicate` | Likely duplicate of an earlier incident with the same alerts and a shared entity (7.10); no Teams card |
+| `soar-would-close` | Matches a known-benign rule still in its DryRun period (7.10); comment only |
 | `soar-audit` | The kit raised this incident about itself: a protected target, runaway automation or a failed action. JSON playbooks skip these, so they can't set themselves off |
 | `soar-breakglass`, `soar-privileged-role`, `soar-oauth-consent` | Set by the 7.7, 7.8 and 7.9 analytics rules. Break-glass and privileged-role incidents get a priority card. |
 | `soar-skipped:already-owned` | A playbook would have assigned the incident, but someone owns it |
@@ -141,7 +144,8 @@ The responder refuses the action and tags `soar-skipped:protected`. Treat it as 
 ## Approvals
 
 - Only members of `SOAR-Approvers` can approve. The responder checks this itself; the Teams card alone isn't trusted.
-- You can't approve an action on your own account.
+- You can't approve an action on your own account (including revoking an OAuth grant on your own account). A response from a non-approver, self-approver, or failed Graph lookup re-posts the card for the remaining time (up to 3 rounds), so they can't cancel containment either.
+- Plans with more than 20 approval steps split into sequential cards ("Card 1 of N") sharing one deadline. If posting a card fails, the responder releases its `asked-` lease so another run or retry can ask cleanly.
 - Time limits: 30 minutes for High incidents, 4 hours otherwise. On timeout nothing happens and the incident is tagged `soar-skipped:timed-out`.
 - If an approval card never appears: the approval workflow can't report a failed Teams post back to the responder (the card post and the wait for a response are one step), so the orchestration keeps waiting until the time limit and then skips with `soar-skipped:timed-out`. Check the Logic App's `approval` workflow run history and the Logic App run-failure alert; the usual cause is the `teams` connection needing re-authorisation. Notify and report cards don't have this gap: the post-card workflow returns an error when the Teams post fails, and the responder records the failure.
 - Before approving isolation: check the device isn't a server the business needs, and whether it's on a full-tunnel VPN (it will lose contact with Defender once isolated).

@@ -37,9 +37,9 @@ public sealed class PhishRemediator(HttpClient http, TokenCredential credential,
             return "Body is missing.";
         }
 
-        if (string.IsNullOrWhiteSpace(request.IncidentId))
+        if (string.IsNullOrWhiteSpace(request.IncidentId) || request.IncidentId.Length > 500 || request.IncidentId.Any(char.IsControl))
         {
-            return "incidentId is required.";
+            return "incidentId is required and must be a single line of at most 500 characters.";
         }
 
         if (request.Messages is not { Count: > 0 and <= MaxMessages })
@@ -54,7 +54,7 @@ public sealed class PhishRemediator(HttpClient http, TokenCredential credential,
                 return "Every message must be an object.";
             }
 
-            if (!Guid.TryParse(m.NetworkMessageId, out _))
+            if (m.NetworkMessageId is not { Length: 36 } || !Guid.TryParseExact(m.NetworkMessageId, "D", out _))
             {
                 return "Every networkMessageId must be a GUID.";
             }
@@ -82,10 +82,12 @@ public sealed class PhishRemediator(HttpClient http, TokenCredential credential,
                 $"DryRun: would soft delete {messages.Count} message(s). Nothing was changed. Set Phish__DryRun to false to act.");
         }
 
+        var incidentLabel = Truncate(Sanitize(request.IncidentId!.Trim().TrimEnd('/').Split('/')[^1]), 60);
+        var approver = string.IsNullOrWhiteSpace(request.ApprovedBy) ? "an approver" : Truncate(Sanitize(request.ApprovedBy.Trim()), 120);
         var body = new
         {
-            displayName = $"Phishing starter: incident {Truncate(request.IncidentId!.Split('/')[^1], 60)}",
-            description = $"Approved by {request.ApprovedBy ?? "an approver"} from a Sentinel approval email.",
+            displayName = $"Phishing starter: incident {incidentLabel}",
+            description = $"Approved by {approver} from a Sentinel approval email.",
             severity = "medium",
             action = "softDelete",
             remediateSendersCopy = false,
@@ -110,8 +112,10 @@ public sealed class PhishRemediator(HttpClient http, TokenCredential credential,
 
         var tracking = response.Headers.Location?.ToString();
         logger.LogInformation("Soft delete submitted for {Count} message(s), incident {IncidentId}", messages.Count, request.IncidentId);
-        return new("submitted", messages.Count, tracking,
-            $"Soft delete submitted to Defender for {messages.Count} message(s). Track it in the Defender action centre: {tracking}");
+        var summary = tracking is null
+            ? $"Soft delete submitted to Defender for {messages.Count} message(s). Check the Defender action centre for status."
+            : $"Soft delete submitted to Defender for {messages.Count} message(s). Track it in the Defender action centre: {tracking}";
+        return new("submitted", messages.Count, tracking, summary);
     }
 
     private static bool IsEmailAddress(string? value) =>
@@ -121,6 +125,8 @@ public sealed class PhishRemediator(HttpClient http, TokenCredential credential,
         && MailAddress.TryCreate(value, out var address)
         && string.Equals(address.Address, value, StringComparison.OrdinalIgnoreCase)
         && address.Host.Contains('.', StringComparison.Ordinal);
+
+    private static string Sanitize(string value) => string.Concat(value.Select(c => char.IsControl(c) ? ' ' : c));
 
     private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];
 }

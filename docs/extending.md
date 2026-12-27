@@ -35,7 +35,7 @@ Is there a Sentinel incident type the kit ignores today?
            different rules only -> edit that playbook's Plan method in DecisionEngine
 ```
 
-The 19 existing actions are listed in [architecture.md section 12](architecture.md#12-the-action-pipeline), and the 7 playbooks in [section 13](architecture.md#13-playbook-catalogue). A new playbook that only reuses existing actions needs no new Graph or Defender permissions beyond what those actions already have.
+The 19 existing actions are listed in [architecture.md section 12](architecture.md#12-the-action-pipeline), and the 7 built-in playbooks (plus `respond-playbooks` and `respond-undo`) in [section 13](architecture.md#13-playbook-catalogue). A new playbook that only reuses existing actions needs no new Graph or Defender permissions beyond what those actions already have.
 
 ### What you never write
 
@@ -43,7 +43,7 @@ The kit's safety comes from code every automation shares, so a new automation ge
 
 | Already done for you | Where |
 |---|---|
-| Caller authentication, payload size limits, parsing, entity validation | `IncidentHttpTrigger`, `IncidentIntake`, `EntityValidator` |
+| Caller authentication, Sentinel workspace binding, bounded payload limits, parsing, entity validation | `IncidentHttpTrigger`, `IncidentIntake`, `EntityValidator` |
 | One orchestration per incident, dedupe, approval cards, timeouts, approver checks, write-back | `IncidentWorkflow`, the `approval` workflow |
 | Kill switch, per-action switch, idempotency, guards, DryRun, audit row | `ResponseActionBase` |
 | Fan-out caps, `ApprovalOnly` and `DryRun` modes | `DecisionEngine.ApplyFanOutCap`, `ModePolicy` |
@@ -181,6 +181,10 @@ dotnet build SentinelSoarKit.slnx -c Release -warnaserror
 dotnet test --project tests/Soar.Core.Tests -c Release
 dotnet test --project tests/Soar.Clients.Tests -c Release
 dotnet test --project tests/Soar.Responder.Tests -c Release
+dotnet test --project tests/Soar.Cli.Tests -c Release
+dotnet test --project samples/phishing-starter/tests -c Release
+dotnet run --project tools/soar -- check
+dotnet run --project tools/soar -- catalog --check
 pwsh scripts/Test-Workflows.ps1
 pwsh scripts/Test-ClientConfig.ps1
 pwsh -c 'Invoke-Pester scripts/tests'

@@ -1,6 +1,6 @@
 # Deployment and onboarding
 
-How one client goes from nothing to a running kit. Follows DESIGN.md sections 13, 17 and 18. **Nothing here has been run against a real tenant yet**: the steps are built and statically checked, and the first dev-tenant deployment (phase K0) is what proves them. Items marked *to verify* are listed at the end.
+How one client goes from nothing to a running kit. Follows DESIGN.md sections 13, 17 and 18. The core deployment path has been exercised in a dev tenant (tier `none`, no Defender or Entra P2 licences; see [dev-testing.md](dev-testing.md)). Private VNet tiers (`standard`/`strict`) and Defender/P2-licensed actions remain to verify against a live tenant; items marked *to verify* are listed at the end.
 
 ## What runs where
 
@@ -43,7 +43,7 @@ Give each environment a deployment branch rule that allows `main` only (Settings
 
 ## 2. Client folder
 
-`clients/_template/` is the starter template for a client. Copy it:
+`clients/_template/` is the starter template for a client. Copy it into your private deployment repository (in the public kit repo, `clients/dev/` is git-ignored so local dev-tenant IDs never get committed):
 
 ```sh
 cp -r clients/_template clients/<client>
@@ -144,7 +144,7 @@ Started by `gitops.yml` when something changes, or by hand with `client`, `envir
 7. Reads the `approval` and `post-card` workflow callback URLs and writes them to Key Vault (`approval-workflow-url`, `post-card-workflow-url`), masked. Then it refreshes the Function app's Key Vault references (`config/configreferences/appsettings/refresh`), restarts the app and fails unless both references report `Resolved`. A restart alone left the reference on the old value in the dev tenant.
 8. Publishes the client's JSON playbooks (`Publish-Playbooks.ps1`), built by the `soar` tool from the release. On a first deployment this waits up to 5 minutes for the deploy identity's new role on the container.
 9. Runs `Test-AppRoles.ps1` and fails on drift.
-10. Smoke test: posts a fixture to `/api/incidents/notify` from inside the VNet. It only runs while the client is in `DryRun` or `Off`.
+10. Smoke test: rewrites a sanitised fixture's incident ARM ID to this client's Sentinel workspace (so `AllowedWorkspaceResourceId` accepts it) and posts it to `/api/incidents/notify` from inside the VNet. It only runs while the client is in `DryRun` or `Off`.
 
 `az deployment group create` can't take a `.bicepparam` together with `main.json`, so the job compiles the bicepparam to JSON first (`az bicep build-params`) and adds the overrides after it.
 

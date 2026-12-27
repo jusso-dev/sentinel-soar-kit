@@ -34,7 +34,7 @@ public static class Extensions
     public static bool IsAspireHosted(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        return configuration.GetValue<bool>(AspireHostedKey);
+        return bool.TryParse(configuration[AspireHostedKey], out var hosted) && hosted;
     }
 
     /// <summary>
