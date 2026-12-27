@@ -49,6 +49,11 @@ public sealed class PhishRemediator(HttpClient http, TokenCredential credential,
 
         foreach (var m in request.Messages)
         {
+            if (m is null)
+            {
+                return "Every message must be an object.";
+            }
+
             if (!Guid.TryParse(m.NetworkMessageId, out _))
             {
                 return "Every networkMessageId must be a GUID.";
@@ -111,8 +116,11 @@ public sealed class PhishRemediator(HttpClient http, TokenCredential credential,
 
     private static bool IsEmailAddress(string? value) =>
         !string.IsNullOrWhiteSpace(value)
+        && value.Length <= 254
+        && !value.Any(char.IsControl)
         && MailAddress.TryCreate(value, out var address)
-        && string.Equals(address.Address, value, StringComparison.OrdinalIgnoreCase);
+        && string.Equals(address.Address, value, StringComparison.OrdinalIgnoreCase)
+        && address.Host.Contains('.', StringComparison.Ordinal);
 
     private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];
 }

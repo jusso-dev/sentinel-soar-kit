@@ -34,6 +34,11 @@ public sealed class CallerAuthorizer(IOptionsMonitor<SoarOptions> options)
             return new(false, "Soar:Callers:AllowedAppIds is empty.");
         }
 
+        if (string.IsNullOrWhiteSpace(config.Callers.RequiredRole))
+        {
+            return new(false, "Soar:Callers:RequiredRole is not configured.");
+        }
+
         if (string.IsNullOrEmpty(encodedPrincipal) || encodedPrincipal.Length > 32_768)
         {
             return new(false, "No authenticated principal.");
@@ -43,8 +48,10 @@ public sealed class CallerAuthorizer(IOptionsMonitor<SoarOptions> options)
         try
         {
             var json = Encoding.UTF8.GetString(Convert.FromBase64String(encodedPrincipal));
-            using var doc = JsonDocument.Parse(json);
-            if (!doc.RootElement.TryGetProperty("claims", out var arr) || arr.ValueKind != JsonValueKind.Array)
+            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 16 });
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("claims", out var arr)
+                || arr.ValueKind != JsonValueKind.Array)
             {
                 return new(false, "Principal has no claims.");
             }

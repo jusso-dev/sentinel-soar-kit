@@ -138,4 +138,15 @@ public class PlaybookVocabularyTests
     [InlineData("Microsoft Defender for Endpoint", "Microsoft Defender for Identity", false)]
     [InlineData("Contoso Scanner", "contoso scanner", true)]
     public void Old_and_new_product_names_match(string a, string b, bool same) => Assert.Equal(same, ProductNames.Same(a, b));
+
+    [Theory]
+    [InlineData("not-an-email")]
+    [InlineData("@bad.example")]
+    [InlineData("alice@")]
+    public void Sender_domain_is_unknown_when_sender_is_not_an_email_address(string sender)
+    {
+        var mail = new MailMessageEntity("m1", Kit.AliceUpn, sender, "s", [], "Delivered");
+        var context = new FactContext(new IncidentContext { IncidentArmId = "x", MailMessages = [mail] }, new SoarOptions()) { Mail = mail };
+        Assert.False(PlaybookFacts.Read("email.senderDomain", context).Known);
+    }
 }

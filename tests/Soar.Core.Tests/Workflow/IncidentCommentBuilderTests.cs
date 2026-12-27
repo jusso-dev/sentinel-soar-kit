@@ -34,6 +34,22 @@ public class IncidentCommentBuilderTests
     }
 
     [Fact]
+    public void Html_truncation_never_cuts_mid_tag_entity_or_surrogate_pair()
+    {
+        var withTag = "<p>hello</p><li>item</li>extra text to exceed max";
+        var cutTag = IncidentCommentBuilder.TruncateHtml(withTag, 27);
+        Assert.Equal("<p>hello</p>… (truncated)", cutTag);
+
+        var withEntity = "<p>1234567890&amp;more text to exceed max</p>";
+        var cutEntity = IncidentCommentBuilder.TruncateHtml(withEntity, 29);
+        Assert.Equal("<p>1234567890… (truncated)", cutEntity);
+
+        var withEmoji = "<p>123456789\U0001F6A8rest of text to exceed max</p>";
+        var cutEmoji = IncidentCommentBuilder.TruncateHtml(withEmoji, 26);
+        Assert.Equal("<p>123456789… (truncated)", cutEmoji);
+    }
+
+    [Fact]
     public void Tags_follow_the_design()
     {
         var tags = IncidentCommentBuilder.Tags(SoarMode.Enforce,

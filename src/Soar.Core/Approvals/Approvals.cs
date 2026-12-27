@@ -81,7 +81,8 @@ public sealed class ApprovalValidator(
             foreach (var person in steps.Select(Subject).OfType<string>())
             {
                 if (string.Equals(person, approver.Id, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(person, approver.UserPrincipalName, StringComparison.OrdinalIgnoreCase))
+                    || string.Equals(person, approver.UserPrincipalName, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(person, decision.ResponderUpn, StringComparison.OrdinalIgnoreCase))
                 {
                     return ApprovalCheck.Reject(GuardCodes.SelfApproval, "An approver can't approve an action against their own account.");
                 }

@@ -12,6 +12,7 @@ public class SoftDeletePhishFunctionTests
     [Theory]
     [InlineData("not json")]
     [InlineData("{\"incidentId\":\"inc-1\",\"messages\":[]}")]
+    [InlineData("{\"incidentId\":\"inc-1\",\"messages\":[null]}")]
     public async Task Bad_bodies_get_400(string body)
     {
         var result = await Function().Run(Request(body));

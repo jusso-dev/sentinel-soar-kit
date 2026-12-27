@@ -6,6 +6,7 @@ using Soar.Core.Actions.Email;
 using Soar.Core.Decisions;
 using Soar.Core.Model;
 using Soar.Core.Options;
+using Soar.Core.Validation;
 
 namespace Soar.Core.Guards;
 
@@ -99,12 +100,12 @@ public sealed class PilotScope(IUserDirectory directory, IDefenderClient defende
     }
 
     private async Task<bool> IsPilotUserAsync(string person, PilotOptions pilot, CancellationToken ct) =>
-        pilot.UserGroupId.Length > 0 && person.Length > 0
+        EntityValidator.IsGuid(pilot.UserGroupId) && person.Length > 0
         && await directory.GetUserAsync(person, ct).ConfigureAwait(false) is { } user
         && await directory.IsMemberOfGroupAsync(user.Id, pilot.UserGroupId, ct).ConfigureAwait(false);
 
     private async Task<bool> IsPilotDeviceAsync(string machineId, PilotOptions pilot, CancellationToken ct) =>
-        pilot.DeviceTag.Length > 0
+        !string.IsNullOrWhiteSpace(pilot.DeviceTag)
         && await defender.GetMachineAsync(machineId, ct).ConfigureAwait(false) is { } machine
         && machine.MachineTags.Contains(pilot.DeviceTag, StringComparer.OrdinalIgnoreCase);
 }

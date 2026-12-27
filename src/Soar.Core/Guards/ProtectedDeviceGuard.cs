@@ -24,7 +24,7 @@ public sealed class ProtectedDeviceGuard(
         }
 
         var config = options.CurrentValue.ProtectedDevices;
-        if (config.Devices.Contains(targetId, StringComparer.OrdinalIgnoreCase))
+        if (config.Devices.Any(d => string.Equals(d.Trim(), targetId, StringComparison.OrdinalIgnoreCase)))
         {
             return GuardResult.Deny(GuardCodes.Protected, "Device is on the protected device list.");
         }
@@ -37,7 +37,7 @@ public sealed class ProtectedDeviceGuard(
                 return GuardResult.Deny(GuardCodes.NotFound, "Device not found in Defender for Endpoint.");
             }
 
-            var names = config.Devices.Where(d => !EntityValidator.IsMachineId(d)).ToList();
+            var names = config.Devices.Select(NormalizeName).Where(d => d.Length > 0 && !EntityValidator.IsMachineId(d)).ToList();
             if (names.Count > 0 && string.IsNullOrWhiteSpace(machine.ComputerDnsName))
             {
                 return GuardResult.Deny(GuardCodes.GuardError, "Defender has no name for this device, so it can't be checked against the protected device list.");
@@ -67,9 +67,16 @@ public sealed class ProtectedDeviceGuard(
         }
     }
 
+    private static string NormalizeName(string value) => value.Trim().TrimEnd('.');
+
     /// <summary>Either side can be the short name: Defender reports one for a device that isn't joined to a domain.</summary>
-    private static bool SameDevice(string a, string b) =>
-        string.Equals(a, b, StringComparison.OrdinalIgnoreCase)
-        || a.StartsWith(b + ".", StringComparison.OrdinalIgnoreCase)
-        || b.StartsWith(a + ".", StringComparison.OrdinalIgnoreCase);
+    private static bool SameDevice(string a, string b)
+    {
+        var left = NormalizeName(a);
+        var right = NormalizeName(b);
+        return left.Length > 0 && right.Length > 0
+            && (string.Equals(left, right, StringComparison.OrdinalIgnoreCase)
+                || left.StartsWith(right + ".", StringComparison.OrdinalIgnoreCase)
+                || right.StartsWith(left + ".", StringComparison.OrdinalIgnoreCase));
+    }
 }

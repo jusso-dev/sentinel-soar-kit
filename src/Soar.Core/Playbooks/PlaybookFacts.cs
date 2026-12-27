@@ -209,7 +209,7 @@ public static class PlaybookFacts
         Text("email.sender", FactScope.Email, null, "The sender's address.", "billing@example.net",
             c => FactValue.TextOrUnknown(c.Mail?.Sender)),
         Text("email.senderDomain", FactScope.Email, null, "The part of the sender's address after the @.", "example.net",
-            c => FactValue.TextOrUnknown(c.Mail?.Sender is { } s ? s[(s.IndexOf('@', StringComparison.Ordinal) + 1)..] : null)),
+            c => FactValue.TextOrUnknown(c.Mail?.Sender is { } s && s.LastIndexOf('@') is > 0 and var at ? s[(at + 1)..] : null)),
         Text("email.subject", FactScope.Email, null, "The email's subject.", "Overdue invoice",
             c => c.Mail is { } m ? FactValue.Text(m.Subject) : FactValue.Unknown),
         List("email.threats", FactScope.Email, null, "Defender's verdicts on the email, for example Phish or Malware.", "Phish",

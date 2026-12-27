@@ -19,10 +19,15 @@ public class PhishRemediatorTests
     [Theory]
     [InlineData("not-a-guid", "hannah.jarvis@contoso.com")]
     [InlineData(MessageId, "x")]
+    [InlineData(MessageId, "user@localhost")]
     [InlineData(MessageId, "Hannah <hannah.jarvis@contoso.com>")]
     [InlineData(null, "hannah.jarvis@contoso.com")]
     public void Validate_rejects_bad_messages(string? id, string recipient) =>
         Assert.NotNull(PhishRemediator.Validate(Request(new PhishMessage(id, recipient))));
+
+    [Fact]
+    public void Validate_rejects_null_message_entries() =>
+        Assert.NotNull(PhishRemediator.Validate(new SoftDeleteRequest("inc-1", "a@contoso.com", [null!])));
 
     [Fact]
     public void Validate_rejects_no_messages_and_no_incident()

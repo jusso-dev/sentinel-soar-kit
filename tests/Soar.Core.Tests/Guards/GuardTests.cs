@@ -159,6 +159,15 @@ public class ProtectedDeviceGuardTests
         Assert.Equal(GuardCodes.Protected, (await _kit.DeviceGuard.CheckAsync(Kit.Workstation, default)).Code);
     }
 
+    [Theory]
+    [InlineData(" ws-0042.corp.contoso.com. ")]
+    [InlineData(" WS-0042 ")]
+    public async Task Named_device_tolerates_whitespace_and_trailing_dns_dot(string configured)
+    {
+        _kit.Config.ProtectedDevices.Devices.Add(configured);
+        Assert.Equal(GuardCodes.Protected, (await _kit.DeviceGuard.CheckAsync(Kit.Workstation, default)).Code);
+    }
+
     [Fact]
     public async Task Unknown_device_is_refused() =>
         Assert.Equal(GuardCodes.NotFound, (await _kit.DeviceGuard.CheckAsync(new string('a', 40), default)).Code);
@@ -209,4 +218,48 @@ public class AllowlistGuardTests
     [Fact]
     public void Invalid_value_is_refused() =>
         Assert.Equal(GuardCodes.InvalidTarget, _kit.AllowlistGuard.Check(IndicatorType.IpAddress, "bad.example").Code);
+}
+
+public class PilotAndApprovalHardeningTests
+{
+    private readonly Kit _kit = new();
+
+    [Fact]
+    public async Task Pilot_with_non_guid_user_group_fails_closed_without_calling_graph()
+    {
+        _kit.Config.Pilot.UserGroupId = "not-a-guid";
+        var pilot = new PilotScope(_kit.Directory, _kit.Defender, _kit.Options, Microsoft.Extensions.Logging.Abstractions.NullLogger<PilotScope>.Instance);
+        var plan = new Soar.Core.Decisions.ResponsePlan(PlaybookTypes.RespondUser,
+            [new(ActionNames.RevokeSessions, TargetKind.User, Kit.AliceId, ActionMode.Auto, "r")], []);
+
+        var capped = await pilot.ApplyAsync(plan, default);
+
+        Assert.Equal(SoarMode.DryRun, Assert.Single(capped.Steps).ModeCap);
+        Assert.Equal(0, _kit.Directory.Lookups);
+    }
+
+    [Fact]
+    public async Task Approval_rejects_self_approval_when_responder_upn_alias_matches_step_target()
+    {
+        // Teams may send an email alias in responderUpn that differs from UserPrincipalName on the directory object.
+        var step = new Soar.Core.Decisions.PlannedStep(ActionNames.DisableUser, TargetKind.User, "alias@contoso.com", ActionMode.RequiresApproval, "r");
+        var validator = new Soar.Core.Approvals.ApprovalValidator(new AliasDirectory(), _kit.Options,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Soar.Core.Approvals.ApprovalValidator>.Instance);
+
+        var check = await validator.ValidateAsync(new Soar.Core.Approvals.ApprovalDecision(true, "alias@contoso.com"), [step], default);
+
+        Assert.False(check.Valid);
+        Assert.Equal(GuardCodes.SelfApproval, check.Code);
+    }
+
+    private sealed class AliasDirectory : Soar.Core.Abstractions.IUserDirectory
+    {
+        public Task<Soar.Core.Abstractions.DirectoryUser?> GetUserAsync(string idOrUpn, CancellationToken ct) =>
+            Task.FromResult<Soar.Core.Abstractions.DirectoryUser?>(new(Kit.ApproverId, "approver-primary@contoso.com", true));
+
+        public Task<bool> IsMemberOfGroupAsync(string userId, string groupId, CancellationToken ct) => Task.FromResult(true);
+
+        public Task<IReadOnlyCollection<string>> GetDirectoryRoleTemplateIdsAsync(string userId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyCollection<string>>([]);
+    }
 }

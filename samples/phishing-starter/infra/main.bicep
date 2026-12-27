@@ -119,6 +119,8 @@ resource functionApp 'Microsoft.Web/sites@2024-11-01' = {
     httpsOnly: true
     siteConfig: {
       minTlsVersion: '1.2'
+      scmMinTlsVersion: '1.2'
+      cors: { allowedOrigins: [] }
     }
     functionAppConfig: {
       deployment: {
@@ -137,6 +139,18 @@ resource functionApp 'Microsoft.Web/sites@2024-11-01' = {
   }
 }
 
+resource functionFtpPolicy 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-11-01' = {
+  parent: functionApp
+  name: 'ftp'
+  properties: { allow: false }
+}
+
+resource functionScmPolicy 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-11-01' = {
+  parent: functionApp
+  name: 'scm'
+  properties: { allow: false }
+}
+
 resource functionSettings 'Microsoft.Web/sites/config@2024-11-01' = {
   parent: functionApp
   name: 'appsettings'
@@ -145,6 +159,7 @@ resource functionSettings 'Microsoft.Web/sites/config@2024-11-01' = {
     AzureWebJobsStorage__credential: 'managedidentity'
     AzureWebJobsStorage__clientId: functionIdentity.properties.clientId
     AZURE_CLIENT_ID: functionIdentity.properties.clientId
+    WEBSITE_AUTH_AAD_ALLOWED_TENANTS: tenant().tenantId
     Phish__DryRun: string(dryRun)
   }
 }

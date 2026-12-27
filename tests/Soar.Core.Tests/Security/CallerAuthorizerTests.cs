@@ -47,7 +47,17 @@ public class CallerAuthorizerTests
     [InlineData("!!!not base64!!!")]
     [InlineData("bm90IGpzb24=")]
     [InlineData("e30=")]
+    [InlineData("bnVsbA==")]
+    [InlineData("W10=")]
+    [InlineData("MTIz")]
     public void Missing_or_malformed_principal_is_refused(string? header) => Assert.False(Authorizer.Check(header).Allowed);
+
+    [Fact]
+    public void Blank_required_role_refuses_everyone()
+    {
+        _kit.Config.Callers.RequiredRole = " ";
+        Assert.False(Authorizer.Check(ValidPrincipal()).Allowed);
+    }
 
     [Fact]
     public void Unconfigured_tenant_refuses_everyone()

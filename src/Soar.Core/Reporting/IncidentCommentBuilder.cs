@@ -66,7 +66,43 @@ public static class IncidentCommentBuilder
         AppendList(sb, "Rejected entities", incident.RejectedEntities);
 
         var html = sb.ToString();
-        return html.Length <= MaxCommentLength ? html : html[..(MaxCommentLength - 20)] + "… (truncated)";
+        return html.Length <= MaxCommentLength ? html : TruncateHtml(html, MaxCommentLength);
+    }
+
+    private const string TruncatedSuffix = "… (truncated)";
+
+    public static string TruncateHtml(string html, int maxLength)
+    {
+        ArgumentNullException.ThrowIfNull(html);
+        if (html.Length <= maxLength)
+        {
+            return html;
+        }
+
+        var cut = Math.Max(0, maxLength - TruncatedSuffix.Length);
+        if (cut > 0 && char.IsHighSurrogate(html[cut - 1]))
+        {
+            cut--;
+        }
+
+        var lastOpen = html.LastIndexOf('<', Math.Max(0, cut - 1));
+        var lastClose = html.LastIndexOf('>', Math.Max(0, cut - 1));
+        if (lastOpen > lastClose)
+        {
+            cut = lastOpen;
+        }
+
+        if (cut > 0)
+        {
+            var lastAmp = html.LastIndexOf('&', cut - 1);
+            var lastSemi = html.LastIndexOf(';', cut - 1);
+            if (lastAmp > lastSemi && cut - lastAmp <= 12)
+            {
+                cut = lastAmp;
+            }
+        }
+
+        return html[..cut] + TruncatedSuffix;
     }
 
     /// <summary>Tags from DESIGN.md 5.6: <c>soar-actioned</c>, <c>soar-approved-by:&lt;upn&gt;</c>, <c>soar-skipped:&lt;reason&gt;</c>, <c>soar-failed</c>, <c>soar-dryrun</c>.</summary>
