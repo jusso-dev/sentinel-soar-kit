@@ -53,6 +53,9 @@ public sealed class ResponderCoverageTests : IDisposable
         var loaded = Assert.Single(set.Playbooks);
         Assert.Equal(("good", SoarMode.Enforce), (loaded.Definition.Id, loaded.Mode));
         Assert.Contains("broken.json", Assert.Single(set.Rejected), StringComparison.Ordinal);
+
+        var missing = new FolderPlaybookSource(Path.Combine(_tempDir, "does-not-exist"), NullLogger<FolderPlaybookSource>.Instance);
+        await Assert.ThrowsAsync<PlaybooksUnavailableException>(() => missing.GetAsync(default));
     }
 
     [Fact]

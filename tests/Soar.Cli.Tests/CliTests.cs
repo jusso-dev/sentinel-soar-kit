@@ -116,6 +116,73 @@ public sealed class CliTests : IDisposable
         }
     }
 
+    /// <summary>Every KQL query embedded in Bicep analytics rules, monitoring alerts, and dev test rules must parse cleanly.</summary>
+    [Fact]
+    public void Bicep_kql_queries_parse()
+    {
+        var rx = new System.Text.RegularExpressions.Regex(@"'''\r?\n(.*?)\r?\n'''", System.Text.RegularExpressions.RegexOptions.Singleline);
+        var files = new (string Path, int ExpectedCount, Dictionary<string, string> Replacements)[]
+        {
+            (Path.Combine("infra", "modules", "sentinelAnalyticsRules.bicep"), 6, new()
+            {
+                ["__ACCOUNTS__"] = "[\"breakglass@contoso.com\"]",
+                ["__ROLES__"] = "[\"62e90394-69f5-4237-9190-012177145e10\"]",
+                ["__SCOPES__"] = "[\"Mail.\",\"offline_access\"]",
+                ["__THRESHOLD__"] = "5",
+            }),
+            (Path.Combine("infra", "modules", "monitoringAlerts.bicep"), 2, new()
+            {
+                ["__APP_NAME__"] = "func-soar-test",
+            }),
+            (Path.Combine("infra", "dev", "testIncidents.bicep"), 1, new()
+            {
+                ["__FILTER__"] = "isempty(NetworkMessageId) and isempty(AppId)",
+            }),
+        };
+
+        foreach (var (relPath, expectedCount, replacements) in files)
+        {
+            var bicep = File.ReadAllText(Path.Combine(RepoRoot(), relPath));
+            var matches = rx.Matches(bicep);
+            Assert.Equal(expectedCount, matches.Count);
+            foreach (System.Text.RegularExpressions.Match m in matches)
+            {
+                var query = m.Groups[1].Value;
+                foreach (var (k, v) in replacements)
+                {
+                    query = query.Replace(k, v, StringComparison.Ordinal);
+                }
+
+                var errors = Kusto.Language.KustoCode.Parse(query).GetDiagnostics().Where(d => d.Severity == "Error").ToList();
+                Assert.True(errors.Count == 0, $"{relPath}: {string.Join("; ", errors.Select(e => e.Message))}\n{query}");
+            }
+        }
+    }
+
+    /// <summary>Monitoring alert log filters and analytics rule OAuth scopes must stay in sync with C# code.</summary>
+    [Fact]
+    public void Bicep_alerts_and_high_risk_scopes_match_code()
+    {
+        var alertsBicep = File.ReadAllText(Path.Combine(RepoRoot(), "infra", "modules", "monitoringAlerts.bicep"));
+        var blobSource = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Soar.Clients", "Content", "BlobPlaybookSource.cs"));
+        var phrases = System.Text.RegularExpressions.Regex.Matches(alertsBicep, @"Message has ""([^""]+)""")
+            .Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(3, phrases.Count);
+        Assert.All(phrases, phrase => Assert.Contains(phrase, blobSource, StringComparison.Ordinal));
+
+        var rulesBicep = File.ReadAllText(Path.Combine(RepoRoot(), "infra", "modules", "sentinelAnalyticsRules.bicep"));
+        var block = System.Text.RegularExpressions.Regex.Match(rulesBicep, @"param highRiskScopes array = \[(.*?)\]", System.Text.RegularExpressions.RegexOptions.Singleline);
+        Assert.True(block.Success);
+        var bicepScopes = System.Text.RegularExpressions.Regex.Matches(block.Groups[1].Value, @"'([^']+)'")
+            .Select(m => m.Groups[1].Value).ToList();
+        Assert.NotEmpty(bicepScopes);
+
+        Assert.All(bicepScopes, s => Assert.True(Soar.Core.Enrichment.OAuthGrantEnrichmentSource.IsHighRisk(s), $"Bicep scope '{s}' isn't treated as high risk in C#."));
+        Assert.All(Soar.Core.Enrichment.OAuthGrantEnrichmentSource.HighRiskScopes, c =>
+            Assert.True(bicepScopes.Any(b => b.EndsWith('.') ? c.StartsWith(b, StringComparison.OrdinalIgnoreCase) : c.Equals(b, StringComparison.OrdinalIgnoreCase)),
+                $"C# high-risk scope '{c}' isn't covered by highRiskScopes in sentinelAnalyticsRules.bicep."));
+    }
+
     // ----- Checking -----
 
     [Fact]
