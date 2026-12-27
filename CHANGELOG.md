@@ -36,6 +36,7 @@ The last two go to the priority channel for a High incident and the SOC channel 
 
 - When a plan needs several approval cards, an answer that arrived twice could also approve the next card. Each answer now counts only for its own card. Deploy the workflows with the Function app for this to take effect.
 - When Defender put a phish and an unrelated message on one incident, both were deleted without asking. Now only the malicious message and its copies are, and the other one needs an approval. The same goes for JSON playbooks.
+- An incident that began as Low, or as Medium at night, and turned High later never got a Teams card. It does now, if it had none. Deploy the automation rules for this to take effect.
 - A repeat of an incident never got a Teams card, even when the first one came at night and got none either. It gets one now, unless somebody was told about the first.
 - One broken character in a title or a mail subject made the kit reject the whole incident. The character is replaced now, and the incident is handled.
 - The runbook said a deleted inbox rule's definition and an indicator's ID were in the audit table. They're in the kit's comment on the incident.

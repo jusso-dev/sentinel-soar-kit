@@ -100,7 +100,11 @@ public sealed class IncidentIntake(
     private static IntakeResult Result(Started run) =>
         new(202, run.New ? "Accepted." : "Already in progress or done.", run.InstanceId, run.New ? run.CorrelationId : null);
 
-    /// <summary>Starts a built-in playbook for the alerts it hasn't had yet. Notify is about the incident, so it runs once.</summary>
+    /// <summary>
+    /// Starts a built-in playbook for the alerts it hasn't had yet. Notify is about the incident, so it runs once, and once more
+    /// when the incident is High by then: one that began as Low, or as Medium in the night, got no card. The second run says
+    /// nothing if there was a card already.
+    /// </summary>
     private async Task<IntakeResult> RespondAsync(IncidentContext incident, string playbook, CancellationToken ct)
     {
         var match = playbook == PlaybookTypes.Notify ? new AlertMatch(true, []) : AlertRouting.ForBuiltIn(playbook, incident);
@@ -110,6 +114,12 @@ public sealed class IncidentIntake(
         }
 
         var runs = await StartRunsAsync(incident, playbook, match, await HandledAsync(match.Alerts, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        if (playbook == PlaybookTypes.Notify && incident.Severity == IncidentSeverity.High && !runs.Any(r => r.New))
+        {
+            var raised = new RunStart(IncidentWorkflow.InstanceIdFor(incident.IncidentArmId, playbook, ["raised to high"]), null, FollowUp: true, IsNew: true);
+            runs.Add(await StartAsync(incident, playbook, raised, ct).ConfigureAwait(false));
+        }
+
         return Result(runs.LastOrDefault(r => r.New) ?? runs[^1]);
     }
 

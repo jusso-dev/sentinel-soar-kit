@@ -493,6 +493,9 @@ public sealed partial class InfraContractTests
             $"drifted from expected [{string.Join(", ", expectedPlaybooks.Order(StringComparer.Ordinal))}].");
         Assert.DoesNotContain(PlaybookTypes.RespondUndo, bicepPlaybooks);
 
+        // An incident that turns High after it was created may not have had a card yet (DESIGN.md 7.3).
+        Assert.Contains("'notify'", autoBicep[autoBicep.IndexOf("resource raisedToHigh", StringComparison.Ordinal)..], StringComparison.Ordinal);
+
         // 3. Every qw(quickWins, '...') key exists in QuickWins.All.
         var validQuickWins = QuickWins.All.ToHashSet(StringComparer.Ordinal);
         var qwKeys = QwCallRx().Matches(autoBicep).Select(m => m.Groups[1].Value).ToList();

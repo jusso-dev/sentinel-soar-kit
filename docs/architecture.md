@@ -372,7 +372,7 @@ Every HTTP client shares one resilience policy (`Soar.Clients/Http/RetryPolicy.c
 
 ![The orchestration](architecture/img/09-orchestration.png)
 
-There is one orchestration per incident, playbook and set of alerts. The instance ID is `{playbook}-{first 32 hex of sha256(incident ARM ID, playbook, alert IDs)}`. `notify` leaves out the alerts, so it runs once per incident.
+There is one orchestration per incident, playbook and set of alerts. The instance ID is `{playbook}-{first 32 hex of sha256(incident ARM ID, playbook, alert IDs)}`. `notify` leaves out the alerts, so it runs once per incident, and once more if the incident turns High later. That second run posts a card only if there was none.
 
 **Alerts added later.** Before starting anything, `AlertRouting` compares the alerts the playbook is for with the alert ledger. New ones get a run of their own, marked as a follow-up. An alert keeps its ID when Defender merges incidents, so one that moved here isn't new. The ledger is written before the run starts: if starting fails, the Logic App's retry finds the row and leads back to the same run.
 
@@ -449,7 +449,7 @@ Each Sentinel automation rule runs one thin workflow when an incident is created
 |---|---|---|---|---|---|
 | 1 | Label rules | Incident from the kit's own analytics rules | none | `breakGlassPage`, `privilegedRoleOutsidePim`, `riskyOAuthConsent` | Add `soar-breakglass`, `soar-privileged-role` or `soar-oauth-consent` |
 | 2 | Notify: every new incident | none | `notify` | any of `enrichmentComment`, `severityNotify`, `breakGlassPage`, `privilegedRoleOutsidePim`, `noiseReduction` | `close-incident` when every alert is known benign (`noiseReduction`), otherwise a Teams card: priority card for break-glass and PIM labels, High always, Medium within business hours |
-| 10, 20 | Triage | High, Medium (and severity raised to High) | none | `severityNotify` | Labels `sev-high` / `sev-medium`, owner for High |
+| 10, 20 | Triage | High, Medium (and severity raised to High) | none; `notify` when raised to High | `severityNotify` | Labels `sev-high` / `sev-medium`, owner for High |
 | 50 | Respond: compromised user | Entra ID Protection, Defender for Identity or Defender for Cloud Apps alert with an Entra account | `respond-user` | `riskySignIn` | `revoke-sessions` auto; `confirm-compromised` auto for High, approval otherwise (P2 only); `disable-user` approval, High only |
 | 51 | Respond: compromised device | Defender for Endpoint, Medium or High | `respond-device` | `deviceMalware` | `run-av-scan` and `collect-package` auto, `isolate-device` approval, per host with a machine ID; file hashes with a TI match blocked |
 | 52 | Respond: phishing | Defender for Office 365. The responder checks for phishing and malware alerts | `respond-email` | `phishing` | Clean verdict: close as false positive (if `closeClean`). Malicious: `soft-delete-email` auto under the copy cap (200), approval above. Users who clicked: `revoke-sessions`, `confirm-compromised`, `force-password-change` (if enabled), all approval. Sender block stays manual |

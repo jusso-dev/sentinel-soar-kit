@@ -437,7 +437,7 @@ Justin rates phishing as the biggest win: it comes up often and the response is 
 
 | | |
 |---|---|
-| What | Automation rules assign High to on-call and tag by severity and source. Teams card for High at any time and Medium in business hours. |
+| What | Automation rules assign High to on-call and tag by severity and source. Teams card for High at any time and Medium in business hours. An incident that turns High later gets its card then, if it had none. |
 | Value | High. Makes sure nothing High sits unseen. |
 | Risk | Very low. |
 | Mode | Auto |

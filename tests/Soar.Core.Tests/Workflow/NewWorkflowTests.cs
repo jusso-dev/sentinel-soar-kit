@@ -99,6 +99,30 @@ public class NewWorkflowTests
         Assert.Single(_kit.Notifications.Posted);
     }
 
+    /// <summary>Notify runs again when an incident turns High. Only one that had no card gets one, and a comment.</summary>
+    [Theory]
+    [InlineData(SoarMode.Enforce)]
+    [InlineData(SoarMode.DryRun)]
+    public async Task The_run_for_an_incident_that_turned_high_says_nothing_if_there_was_a_card(SoarMode mode)
+    {
+        _kit.Config.Mode = mode;
+        var high = Fixtures.Incident("identity-high");
+        Task Notify(IncidentContext incident, bool followUp) => IncidentWorkflow.RunAsync(
+            new WorkflowInput(incident, PlaybookTypes.Notify, "c") { FollowUp = followUp }, "inst", new Ops(_kit, null));
+
+        await Notify(high with { Severity = IncidentSeverity.Low }, false);
+        Assert.Empty(_kit.Notifications.Posted);
+        var comments = _kit.Incidents.Comments.Count;
+
+        await Notify(high, true);
+        Assert.Single(_kit.Notifications.Posted);
+        Assert.Equal(comments + 1, _kit.Incidents.Comments.Count);
+
+        await Notify(high, true);
+        Assert.Single(_kit.Notifications.Posted);
+        Assert.Equal(comments + 1, _kit.Incidents.Comments.Count);
+    }
+
     [Fact]
     public async Task Notify_in_dry_run_still_posts_the_card()
     {

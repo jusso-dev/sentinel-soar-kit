@@ -15,10 +15,11 @@
 //   90  JSON playbooks          respond-playbooks      (always on; the responder matches each playbook's own trigger)
 // respond-undo has no rule: an analyst runs it by hand from an incident (Run playbook).
 // Update trigger (separate queue, runs after all create rules):
-//   10  Severity raised to High: assign on-call, tag sev-high.
+//   10  Severity raised to High: assign on-call, tag sev-high, and run notify again. An incident that began as Low, or as
+//       Medium in the night, had no card.
 //   50 to 90  The respond rules again, when an alert is added. Defender adds alerts to incidents that already exist,
 //       and moves them across when it merges two, so running only on new incidents would miss them (5.7).
-//       notify isn't repeated: one card per incident.
+//       notify isn't repeated for an alert: one card per incident.
 //
 // No condition here is on IncidentTitle. The Defender portal names incidents itself and renames them. The name of an
 // alert doesn't change, but the condition for it (IncidentAlertTitle) is only in preview API versions, so rules match
@@ -331,7 +332,7 @@ resource alertAdded 'Microsoft.SecurityInsights/automationRules@2025-09-01' = [f
 }]
 
 // 9.4: a rule on the update trigger must need a change that neither it nor the kit's write-back (comments, tags, tasks)
-// makes, or it can loop. "Changed to High" is one: this rule sets a tag and an owner. It has no condition on soar-* tags,
+// makes, or it can loop. "Changed to High" is one: this rule sets a tag and an owner, and notify adds a comment and tags. It has no condition on soar-* tags,
 // because an incident the kit has worked on that then turns High is one somebody needs to see.
 
 resource raisedToHigh 'Microsoft.SecurityInsights/automationRules@2025-09-01' = {
@@ -356,7 +357,7 @@ resource raisedToHigh 'Microsoft.SecurityInsights/automationRules@2025-09-01' = 
         }
       ]
     }
-    actions: concat([ label(1, 'sev-high') ], ownerAction)
+    actions: concat([ label(1, 'sev-high') ], ownerAction, [ union(playbook(logicAppId, tenant().tenantId, 'notify'), { order: 3 }) ])
   }
 }
 

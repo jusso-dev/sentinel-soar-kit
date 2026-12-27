@@ -89,7 +89,7 @@ public sealed class WorkflowServices(
         {
             var mode = ModePolicy.Cap(result.Mode, step.ModeCap);
             var asks = ModePolicy.Resolve(mode, step.Mode) == StepExecution.AwaitApproval;
-            if ((asks || (input.FollowUp && mode > SoarMode.DryRun)) && await RepeatAsync(input, step, asks ? result.ApprovalTimeout : null, ct).ConfigureAwait(false) is { } why)
+            if ((asks || (input.FollowUp && (mode > SoarMode.DryRun || step.Mode == ActionMode.Notify))) && await RepeatAsync(input, step, asks ? result.ApprovalTimeout : null, ct).ConfigureAwait(false) is { } why)
             {
                 notes.Add($"{step.ActionName} on {step.TargetId}: {why}");
                 continue;

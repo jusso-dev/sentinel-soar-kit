@@ -363,12 +363,32 @@ public class IncidentIntakeTests
         Assert.Empty(_gateway.Started);
     }
 
+    private static string IncidentSeverityOf(string body, string severity)
+    {
+        var json = System.Text.Json.Nodes.JsonNode.Parse(body)!;
+        json["object"]!["properties"]!["severity"] = severity;
+        return json.ToJsonString();
+    }
+
     [Fact]
     public async Task Notify_runs_once_however_many_alerts_arrive()
     {
-        await Send(PlaybookTypes.Notify, With(Token));
-        await Send(PlaybookTypes.Notify, With(Token, Malware));
+        await Send(PlaybookTypes.Notify, IncidentSeverityOf(With(Token), "Medium"));
+        await Send(PlaybookTypes.Notify, IncidentSeverityOf(With(Token, Malware), "Medium"));
         Assert.Null(Assert.Single(_gateway.Started).Value.AlertIds);
+    }
+
+    [Fact]
+    public async Task Notify_runs_once_more_when_the_incident_turns_high()
+    {
+        await Send(PlaybookTypes.Notify, IncidentSeverityOf(With(Token), "Medium"));
+        await Send(PlaybookTypes.Notify, IncidentSeverityOf(With(Token), "High"));
+        await Send(PlaybookTypes.Notify, IncidentSeverityOf(With(Token, Malware), "High"));
+
+        Assert.Equal(2, _gateway.Started.Count);
+        var again = _gateway.Started.Values.Single(i => i.FollowUp);
+        Assert.Equal((PlaybookTypes.Notify, IncidentSeverity.High), (again.Playbook, again.Incident.Severity));
+        Assert.Null(again.AlertIds);
     }
 
     /// <summary>The Logic App sends it again when this fails. The alert mustn't count as handled by a run that never began.</summary>
