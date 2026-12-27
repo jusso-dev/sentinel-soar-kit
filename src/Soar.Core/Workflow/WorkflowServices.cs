@@ -234,7 +234,7 @@ public sealed class WorkflowServices(
                 Action: o.Step.Undo is null ? o.Step.ActionName : $"{o.Step.ActionName}:rollback",
                 Target: o.Step.TargetId,
                 Mode: input.Mode.ToString(),
-                Decision: $"skip:{o.Result.ErrorCode}",
+                Decision: $"{(o.Result.Status == ActionStatus.Failed ? "fail" : "skip")}:{o.Result.ErrorCode}",
                 ApprovedBy: o.ApprovedBy,
                 Result: o.Result.Status.ToString(),
                 ErrorCode: o.Result.ErrorCode,

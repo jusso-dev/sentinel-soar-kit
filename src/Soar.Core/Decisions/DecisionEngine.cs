@@ -229,7 +229,9 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
             || copies.Any(c => reportedIds.Contains(c.NetworkMessageId) && c.Threats.Any(MaliciousThreats.Contains));
         var tiMatch = incident.Indicators.Any(i => i.ThreatIntelMatch) || (incident.Enrichment?.ThreatIntelMatches.Count ?? 0) > 0;
         var reportedCopies = copies.Where(c => reportedIds.Contains(c.NetworkMessageId)).ToList();
-        var authPassed = reportedCopies.Count > 0 && reportedCopies.All(c => c.Authentication.Passed);
+        var authPassed = reportedIds.Count > 0
+            && reportedIds.All(id => reportedCopies.Any(c => c.NetworkMessageId.Equals(id, StringComparison.OrdinalIgnoreCase)))
+            && reportedCopies.All(c => c.Authentication.Passed);
         var flaggedClicks = email?.Clicks.Where(c => c.Threats.Count > 0 || malicious).ToList() ?? [];
         var clicksKnownClean = email is { ClicksChecked: true } && flaggedClicks.Count == 0;
         // "Clean" must be evidence, not missing data (C19): no TI match only counts if the lookup ran.
@@ -244,8 +246,8 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
             ctx.Notes.Add("Copy search and click follow-up didn't run, so only the reported messages are covered.");
         }
 
-        // Clean: no malicious verdict, no TI match, authentication passed, no flagged clicks.
-        if (!malicious && !tiMatch && tiChecked && authPassed && clicksKnownClean)
+        // Clean: no malicious verdict, no TI match, authentication passed on every reported message, no flagged clicks, and copy search wasn't truncated.
+        if (!malicious && !tiMatch && tiChecked && authPassed && clicksKnownClean && email is not { CopiesTruncated: true })
         {
             ctx.Labels.Add(IncidentLabels.Clean);
             ctx.Notes.Add("Clean: no malicious Defender verdict, no threat intel match, authentication passed, no flagged clicks.");
@@ -350,11 +352,18 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
                 : "Inbox rules couldn't be listed, so nothing was checked.");
         }
 
-        foreach (var account in incident.Accounts.Where(a => a.Upn is not null))
+        foreach (var account in incident.Accounts)
         {
+            var upn = account.Upn
+                ?? incident.Enrichment?.Users.FirstOrDefault(u => string.Equals(u.TargetId, account.TargetId, StringComparison.OrdinalIgnoreCase))?.UserPrincipalName;
+            if (!EntityValidator.IsUpn(upn))
+            {
+                continue;
+            }
+
             ctx.Notes.Add($"Mailbox-level forwarding isn't visible to Graph. Check and clear it in Exchange Online PowerShell: "
-                + $"Get-Mailbox -Identity {SoarCards.PowerShellQuote(account.Upn!)} | Format-List ForwardingSmtpAddress,ForwardingAddress,DeliverToMailboxAndForward; "
-                + $"Set-Mailbox -Identity {SoarCards.PowerShellQuote(account.Upn!)} -ForwardingSmtpAddress $null -ForwardingAddress $null -DeliverToMailboxAndForward $false");
+                + $"Get-Mailbox -Identity {SoarCards.PowerShellQuote(upn!)} | Format-List ForwardingSmtpAddress,ForwardingAddress,DeliverToMailboxAndForward; "
+                + $"Set-Mailbox -Identity {SoarCards.PowerShellQuote(upn!)} -ForwardingSmtpAddress $null -ForwardingAddress $null -DeliverToMailboxAndForward $false");
         }
 
         return steps;

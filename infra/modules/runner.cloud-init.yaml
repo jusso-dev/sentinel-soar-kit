@@ -80,7 +80,7 @@ write_files:
           return 0
         fi
         TOKEN="$(cat "$TOKEN_FILE")"
-        su runner -c "./config.sh --unattended --url '$REPO_URL' --token '$TOKEN' --name '$2' --labels '$3' --no-default-labels --work _work --replace"
+        runuser -u runner -- ./config.sh --unattended --url "$REPO_URL" --token "$TOKEN" --name "$2" --labels "$3" --no-default-labels --work _work --replace
         ./svc.sh install runner
         ./svc.sh start
       }

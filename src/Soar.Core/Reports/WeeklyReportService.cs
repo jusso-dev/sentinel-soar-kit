@@ -48,7 +48,11 @@ public sealed class WeeklyReportService(
         var audit = await QueryOneAsync(SentinelQueries.AuditSummary(Window), "audit", notes, ct).ConfigureAwait(false);
         var incidents = await QueryOneAsync(SentinelQueries.IncidentSummary(Window), "incidents", notes, ct).ConfigureAwait(false);
 
-        double? mttc = incidents?["MeanMinutesToContain"] is JsonValue v && double.TryParse(v.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : null;
+        double? mttc = incidents?["MeanMinutesToContain"] is JsonValue v
+            && double.TryParse(v.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
+            && double.IsFinite(d)
+                ? d
+                : null;
         return new WeeklyReport(
             now - Window, now,
             Int(incidents, "Incidents"), Int(incidents, "High"), Int(incidents, "Medium"), Int(incidents, "Low"), Int(incidents, "Informational"),
@@ -75,7 +79,12 @@ public sealed class WeeklyReportService(
     }
 
     private static int Int(JsonObject? row, string name) =>
-        row?[name] is JsonValue v && double.TryParse(v.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? (int)d : 0;
+        row?[name] is JsonValue v
+        && double.TryParse(v.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
+        && double.IsFinite(d)
+        && d is >= int.MinValue and <= int.MaxValue
+            ? (int)d
+            : 0;
 
     private static List<string> Strings(JsonObject row, string name)
     {

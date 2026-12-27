@@ -350,6 +350,36 @@ public class PhishingDecisionTests
     }
 
     [Fact]
+    public void Truncated_copy_search_is_never_auto_closed_as_clean()
+    {
+        var plan = Plan("phish-user-reported", new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true, CopiesTruncated = true });
+        Assert.DoesNotContain(IncidentLabels.Clean, plan.Labels);
+        Assert.DoesNotContain(plan.Steps, s => s.ActionName == ActionNames.CloseIncident);
+        Assert.Contains(plan.Steps, s => s.ActionName == ActionNames.SoftDeleteEmail && s.Mode == ActionMode.RequiresApproval);
+    }
+
+    [Fact]
+    public void Clean_close_requires_authentication_evidence_for_every_reported_message()
+    {
+        var secondId = "6f1c0e2a-7b3d-4c8e-9a10-2b3c4d5e6f71";
+        var incident = Fixtures.Incident("phish-user-reported");
+        incident = incident with
+        {
+            MailMessages = [.. incident.MailMessages, new MailMessageEntity(secondId, "bob@contoso.com", "a@b.example", "Sub", [], null)],
+            Enrichment = new IncidentEnrichment
+            {
+                EnrichedAt = DateTimeOffset.UnixEpoch,
+                Email = new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true },
+                Sources = ["threat intel", "email"],
+            },
+        };
+
+        var plan = _kit.Decisions.Plan(incident, PlaybookTypes.RespondEmail);
+        Assert.DoesNotContain(IncidentLabels.Clean, plan.Labels);
+        Assert.DoesNotContain(plan.Steps, s => s.ActionName == ActionNames.CloseIncident);
+    }
+
+    [Fact]
     public void Not_clean_when_threat_intel_did_not_run()
     {
         var plan = Plan("phish-user-reported", new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true }, tiRan: false);
@@ -514,6 +544,44 @@ public class InboxRuleAndConsentDecisionTests
     {
         var plan = _kit.Decisions.Plan(Fixtures.Incident("inbox-rule"), PlaybookTypes.RespondInboxRule);
         Assert.Contains(plan.Notes, n => n.Contains("couldn't be listed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Inbox_rule_forwarding_note_uses_enriched_upn_for_object_id_only_accounts()
+    {
+        var incident = Fixtures.Incident("inbox-rule") with
+        {
+            Accounts = [new(null, Kit.AliceId)],
+            Enrichment = new IncidentEnrichment
+            {
+                Sources = ["users", "inbox rules"],
+                Users = [new UserEnrichment(Kit.AliceId, Kit.AliceUpn, "Alice", "Finance", "Analyst", true, "low", [])],
+            },
+        };
+
+        var plan = _kit.Decisions.Plan(incident, PlaybookTypes.RespondInboxRule);
+        Assert.Contains(plan.Notes, n => n.Contains("Set-Mailbox -Identity 'alice@contoso.com'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Weekly_report_ignores_non_finite_kql_numbers()
+    {
+        _kit.SentinelLogs.Respond = q =>
+        [
+            new System.Text.Json.Nodes.JsonObject
+            {
+                ["Incidents"] = "NaN",
+                ["High"] = "Infinity",
+                ["MeanMinutesToContain"] = "NaN",
+                ["Actions"] = 5,
+            },
+        ];
+
+        var report = await _kit.Reports.BuildAsync(default);
+        Assert.Equal(0, report.Incidents);
+        Assert.Equal(0, report.High);
+        Assert.Null(report.MeanMinutesToContain);
+        Assert.Equal(5, report.ActionsTaken);
     }
 
     private static OAuthGrantFinding Grant(string id, string principal, params string[] risky) =>

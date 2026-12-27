@@ -187,6 +187,7 @@ public class IncidentWorkflowTests
         var outcomes = await IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("identity-high"), PlaybookTypes.RespondUser, "c"), "i", ops);
 
         Assert.Equal("approval-request-failed", outcomes.Single(o => o.Step.ActionName == ActionNames.DisableUser).Result.ErrorCode);
+        Assert.Equal("fail:approval-request-failed", _kit.Audit.Records.Single(r => r.Action == ActionNames.DisableUser).Decision);
         Assert.Single(_kit.Incidents.Comments);
         Assert.Contains("soar-failed", Assert.Single(_kit.Incidents.Labels).Labels);
     }
