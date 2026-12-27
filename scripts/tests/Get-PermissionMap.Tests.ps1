@@ -20,7 +20,7 @@ Describe 'Get-PermissionMap' {
         @{ Name = 'phishing'; Graph = @('IdentityRiskyUser.ReadWrite.All', 'SecurityAnalyzedMessage.ReadWrite.All', 'User.RevokeSessions.All'); Mde = @() }
         @{ Name = 'riskySignIn'; Graph = @('IdentityRiskyUser.ReadWrite.All', 'User.EnableDisableAccount.All', 'User.RevokeSessions.All'); Mde = @() }
         @{ Name = 'inboxRules'; Graph = @('MailboxSettings.ReadWrite'); Mde = @() }
-        @{ Name = 'riskyOAuthConsent'; Graph = @('Application.Read.All', 'DelegatedPermissionGrant.ReadWrite.All'); Mde = @() }
+        @{ Name = 'riskyOAuthConsent'; Graph = @('Application.Read.All', 'DelegatedPermissionGrant.ReadWrite.All', 'User.RevokeSessions.All'); Mde = @() }
         @{ Name = 'deviceMalware'; Graph = @(); Mde = @('Machine.CollectForensics', 'Machine.Isolate', 'Machine.Read.All', 'Machine.RestrictExecution', 'Machine.Scan') }
         @{ Name = 'enrichmentComment'; Graph = @('IdentityRiskyUser.Read.All'); Mde = @('Machine.Read.All') }
         @{ Name = 'severityNotify'; Graph = @(); Mde = @() }
@@ -158,6 +158,11 @@ Describe 'Get-PermissionMap for JSON playbooks' {
     It 'warns about a playbook that doesn''t exist' {
         $null = & $script:Script -ConfigPath (New-TestConfig -Extra @{ playbooks = @{ nope = 'DryRun' } }) -WarningVariable warnings -WarningAction SilentlyContinue
         "$warnings" | Should -BeLike "*no playbook called 'nope'*"
+    }
+
+    It 'warns and refuses path traversal in playbook IDs' {
+        $null = & $script:Script -ConfigPath (New-TestConfig -Extra @{ playbooks = @{ '../escape' = 'DryRun' } }) -WarningVariable warnings -WarningAction SilentlyContinue
+        "$warnings" | Should -BeLike "*isn't a valid playbook ID*"
     }
 }
 

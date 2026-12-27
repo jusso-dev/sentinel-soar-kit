@@ -64,6 +64,7 @@
             Graph = @(
                 'DelegatedPermissionGrant.ReadWrite.All'  # DELETE oauth2PermissionGrants/{id} (least privileged)
                 'Application.Read.All'                    # app, publisher and permission details on the card
+                'User.RevokeSessions.All'                 # revoke sessions paired with grant removal (existing tokens outlive the grant)
             )
         }
         noiseReduction           = @{}

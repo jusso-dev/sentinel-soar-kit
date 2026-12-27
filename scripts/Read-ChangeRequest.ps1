@@ -34,7 +34,7 @@ $changes = @{
 }
 
 $answers = @{}
-foreach ($section in [regex]::Split($Body.Replace("`r`n", "`n"), '(?m)^### ') | Where-Object { $_.Trim() }) {
+foreach ($section in [regex]::Split($Body.Replace("`r`n", "`n").Replace("`r", "`n"), '(?m)^### ') | Where-Object { $_.Trim() }) {
     $heading, $text = $section -split "`n", 2
     $text = "$text".Trim()
     # The first answer wins, so text pasted into a later box can't replace an earlier one.
@@ -50,7 +50,9 @@ function Get-Answer {
 $choice = Get-Answer 'What do you want to change?'
 if (-not $changes.ContainsKey($choice)) { throw "'$choice' isn't a change this form can make." }
 
-$result = @{ Client = (Get-Answer 'Client'); Change = $changes[$choice] }
+$client = Get-Answer 'Client'
+if ($client.Contains("`n")) { throw 'The client must be one line.' }
+$result = @{ Client = $client; Change = $changes[$choice] }
 $value = Get-Answer 'Value'
 if ($value) {
     if ($value.Contains("`n")) { throw 'The value must be one line.' }
@@ -62,5 +64,8 @@ if ($mode -and $mode -ne 'Not needed') {
     $result.Mode = ($mode -split ':', 2)[0].Trim()
 }
 $owner = Get-Answer 'Owner'
-if ($owner) { $result.Owner = $owner }
+if ($owner) {
+    if ($owner.Contains("`n")) { throw 'The owner must be one line.' }
+    $result.Owner = $owner
+}
 return $result

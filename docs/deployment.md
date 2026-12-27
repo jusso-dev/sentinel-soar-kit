@@ -175,7 +175,7 @@ Then authorise the `teams` and `office365` API connections once, in the portal, 
 | riskySignIn | User.RevokeSessions.All, User.EnableDisableAccount.All, IdentityRiskyUser.ReadWrite.All | |
 | deviceMalware | | Machine.Read.All, Machine.Scan, Machine.CollectForensics, Machine.Isolate, Machine.RestrictExecution, Ti.ReadWrite.All |
 | inboxRules | MailboxSettings.ReadWrite | |
-| riskyOAuthConsent | DelegatedPermissionGrant.ReadWrite.All, Application.Read.All | |
+| riskyOAuthConsent | DelegatedPermissionGrant.ReadWrite.All, Application.Read.All, User.RevokeSessions.All | |
 | enrichmentComment | IdentityRiskyUser.Read.All (not needed if ReadWrite is granted) | Machine.Read.All |
 | severityNotify, breakGlassPage, privilegedRoleOutsidePim, noiseReduction, weeklyReport | none | none |
 

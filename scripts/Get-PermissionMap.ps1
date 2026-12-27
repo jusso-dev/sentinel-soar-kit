@@ -135,6 +135,10 @@ if ($running.Count -gt 0) {
     foreach ($a in $catalog.actions) { $actions[$a.name] = $a }
 
     foreach ($id in $running) {
+        if ($id -cnotmatch '^[a-z][a-z0-9]*(-[a-z0-9]+)*$') {
+            Write-Warning "playbooks.$id isn't a valid playbook ID; no API roles requested for it."
+            continue
+        }
         # The client's own copy wins over the library's, as in the bundle.
         $file = @((Join-Path (Split-Path -Parent $ConfigPath) "playbooks/$id.json"), (Join-Path $Root "playbooks/$id.json")) |
             Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1

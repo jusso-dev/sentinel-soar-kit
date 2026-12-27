@@ -103,6 +103,7 @@ Describe 'Test-ClientConfig' {
         @{ What = 'a bad version'; Json = '{ "updates": { "automatic": true }, "environments": { "prod": { "version": "latest" } } }'; Exit = 1 }
         @{ What = 'a typo'; Json = '{ "updates": { "automatic": true, "alow": "patch" }, "environments": { "prod": { "version": "" } } }'; Exit = 1 }
         @{ What = 'following an environment it does not have'; Json = '{ "updates": { "automatic": true }, "environments": { "prod": { "version": "", "follows": "pilot" } } }'; Exit = 1 }
+        @{ What = 'a follows cycle between environments'; Json = '{ "updates": { "automatic": true }, "environments": { "pilot": { "version": "", "follows": "prod" }, "prod": { "version": "", "follows": "pilot" } } }'; Exit = 1 }
         @{ What = 'a version for an environment with no parameters'; Json = '{ "updates": { "automatic": true }, "environments": { "dev": { "version": "v1.0.0" } } }'; Exit = 1 }
     ) {
         $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c }

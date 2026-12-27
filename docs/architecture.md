@@ -175,7 +175,7 @@ The source of truth is `scripts/SoarPermissionMap.psd1`. A client admin grants t
 | Graph | `ThreatHunting.Read.All` | Always | Advanced Hunting (`security/runHuntingQuery`) |
 | WindowsDefenderATP | `Ti.ReadWrite.All` | Always | IOC block and unblock |
 | Graph | `SecurityAnalyzedMessage.ReadWrite.All` | `phishing` | Email remediation (soft delete) |
-| Graph | `User.RevokeSessions.All` | `phishing`, `riskySignIn` | Revoke sign-in sessions |
+| Graph | `User.RevokeSessions.All` | `phishing`, `riskySignIn`, `riskyOAuthConsent` | Revoke sign-in sessions |
 | Graph | `IdentityRiskyUser.ReadWrite.All` | `phishing`, `riskySignIn` | Confirm compromised (needs Entra ID P2) |
 | Graph | `User.EnableDisableAccount.All` | `riskySignIn` | Disable account. Can't disable privileged admins, a platform limit under the kit's own guard |
 | Graph | `User-PasswordProfile.ReadWrite.All` | `phishing` and `forcePasswordChangeWithoutRiskPolicy` | Force password change at next sign-in (off by default) |

@@ -131,6 +131,18 @@ foreach ($file in @(Get-ChildItem -Path $searchRoot -Filter 'release.json' -Recu
             if ($follows -and ($follows -eq $name -or -not $environments.Contains($follows))) {
                 $problems += "$name follows '$follows', which isn't another environment in this file"
             }
+            elseif ($follows) {
+                $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                $null = $seen.Add($name)
+                $cursor = $follows
+                while ($cursor -and $environments.Contains($cursor)) {
+                    if (-not $seen.Add($cursor)) {
+                        $problems += "$name is part of a follows cycle through '$cursor'"
+                        break
+                    }
+                    $cursor = $environments[$cursor]['follows']
+                }
+            }
             if ($environments[$name]['version'] -and -not (Test-Path -LiteralPath (Join-Path $file.Directory.FullName "params.$name.bicepparam"))) {
                 $problems += "$name has a version but there's no params.$name.bicepparam"
             }

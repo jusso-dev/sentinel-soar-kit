@@ -217,8 +217,8 @@ AuditLogs
 
 // 7.9: user or admin consent to an app with high-risk delegated scopes.
 // CloudApplication is mapped by Name only: its AppId identifier is the numeric Defender for Cloud Apps ID, not
-// the Entra application (client) ID. The Entra app ID is in the custom detail AppId. The responder's parser
-// reads appId from the entity, so it needs to fall back to this custom detail (raised with the C# owner).
+// the Entra application (client) ID. The Entra app ID is in the custom detail AppId, which SentinelIncidentParser
+// falls back to when the entity has no GUID appId.
 resource oauthConsent 'Microsoft.SecurityInsights/alertRules@2025-09-01' = {
   scope: workspace
   name: ids.oauthConsent

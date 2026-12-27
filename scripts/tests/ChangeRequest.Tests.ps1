@@ -113,6 +113,8 @@ Describe 'Read-ChangeRequest' {
         { & $script:Read -Body 'please turn it off' } | Should -Throw '*SOAR change form*'
         { & $script:Read -Body (New-Body -Change 'Delete everything') } | Should -Throw "*isn't a change*"
         { & $script:Read -Body (New-Body -Value "a`nb") } | Should -Throw '*one line*'
+        { & $script:Read -Body (New-Body -Owner "a@contoso.com`nsecond line") } | Should -Throw '*one line*'
+        { & $script:Read -Body ((New-Body).Replace("acme", "acme`rsecond")) } | Should -Throw '*one line*'
     }
 
     It 'understands every choice and question on the issue form' {

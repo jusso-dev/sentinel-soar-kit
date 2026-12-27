@@ -310,7 +310,7 @@ $global:LASTEXITCODE = 0
     }
 
     It 'refuses a release that doesn''t read playbooks, or a setting that isn''t a blob' {
-        foreach ($url in '', 'https://evil.example/x', '@Microsoft.KeyVault(...)') {
+        foreach ($url in '', 'https://evil.example/x', 'https://acct.blob.evil.example/soar-content/playbooks.json', 'https://stsoarfnacme.blob.core.windows.net/soar-content/../other.json', '@Microsoft.KeyVault(...)') {
             $global:SoarTestUrl = $url
             { & (Join-Path $script:ScriptsRoot 'Publish-Playbooks.ps1') @script:Params } | Should -Throw '*no usable*'
         }

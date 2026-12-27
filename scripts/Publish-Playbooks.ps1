@@ -37,6 +37,7 @@ param(
     [string] $ResourceGroup,
 
     [Parameter(Mandatory)]
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9-]{1,59}$')]
     [string] $FunctionAppName,
 
     [Parameter(Mandatory)]
@@ -65,7 +66,7 @@ try {
 
     $url = Invoke-SoarAzCli -Raw -Arguments @('functionapp', 'config', 'appsettings', 'list', '-g', $ResourceGroup, '-n', $FunctionAppName,
         '--query', "[?name=='Soar__Clients__PlaybookBundleUrl'].value | [0]", '-o', 'tsv')
-    if ("$url".Trim() -notmatch '^https://([a-z0-9]{3,24})\.blob\.[a-z0-9.]+/([a-z0-9-]{3,63})/([A-Za-z0-9._/-]+)$') {
+    if ("$url".Trim() -notmatch '^https://([a-z0-9]{3,24})\.blob\.core\.(?:windows\.net|usgovcloudapi\.net|chinacloudapi\.cn|cloudapi\.de)/([a-z0-9-]{3,63})/([A-Za-z0-9._/-]+)$' -or $Matches[3] -match '(^|/)\.\.(/|$)') {
         throw "$FunctionAppName has no usable Soar__Clients__PlaybookBundleUrl setting. Deploy a release that supports JSON playbooks first."
     }
     $blob = @('--account-name', $Matches[1], '--container-name', $Matches[2], '--name', $Matches[3], '--auth-mode', 'login')
