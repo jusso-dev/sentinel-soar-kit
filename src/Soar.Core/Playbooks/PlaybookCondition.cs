@@ -59,13 +59,23 @@ public abstract record PlaybookCondition
 public sealed record AllOfCondition(IReadOnlyList<PlaybookCondition> Conditions) : PlaybookCondition
 {
     public override IEnumerable<string> Facts => Conditions.SelectMany(c => c.Facts);
-    public override ConditionResult Evaluate(FactContext context, bool everyMustMatch) => And(Conditions.Select(c => c.Evaluate(context, everyMustMatch)));
+
+    public override ConditionResult Evaluate(FactContext context, bool everyMustMatch)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return And(Conditions.Select(c => c.Evaluate(context, everyMustMatch)));
+    }
 }
 
 public sealed record AnyOfCondition(IReadOnlyList<PlaybookCondition> Conditions) : PlaybookCondition
 {
     public override IEnumerable<string> Facts => Conditions.SelectMany(c => c.Facts);
-    public override ConditionResult Evaluate(FactContext context, bool everyMustMatch) => Or(Conditions.Select(c => c.Evaluate(context, everyMustMatch)));
+
+    public override ConditionResult Evaluate(FactContext context, bool everyMustMatch)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return Or(Conditions.Select(c => c.Evaluate(context, everyMustMatch)));
+    }
 }
 
 public sealed record NotCondition(PlaybookCondition Condition) : PlaybookCondition
@@ -76,6 +86,7 @@ public sealed record NotCondition(PlaybookCondition Condition) : PlaybookConditi
     // a not. Without this, closing an incident "when not high risk" would pass if just one user was low risk.
     public override ConditionResult Evaluate(FactContext context, bool everyMustMatch)
     {
+        ArgumentNullException.ThrowIfNull(context);
         var inner = Condition.Evaluate(context, !everyMustMatch);
         return inner.Verdict switch
         {
@@ -110,8 +121,8 @@ public sealed record FactCondition(string Fact, FactKind Kind, FactScope Scope, 
         return value.Known && Compare(value.Items) is { } result ? ConditionResult.Of(result) : ConditionResult.Unknown(Fact);
     }
 
-    /// <summary>Null when the value can't be compared (a number that isn't one, a level not on the scale).</summary>
-    private bool? Compare(IReadOnlyList<string> items) => Operator switch
+    /// <summary>Null when the value can't be compared (a number that isn't one, a level not on the scale, or no values to compare against).</summary>
+    private bool? Compare(IReadOnlyList<string> items) => Values is not { Count: > 0 } ? null : Operator switch
     {
         ConditionOperator.Is => items.Any(i => Values.Any(v => Same(i, v))),
         ConditionOperator.IsNot => !items.Any(i => Values.Any(v => Same(i, v))),
@@ -123,15 +134,29 @@ public sealed record FactCondition(string Fact, FactKind Kind, FactScope Scope, 
     };
 
     private bool Contains(IReadOnlyList<string> items) => Kind == FactKind.List
-        ? items.Any(i => Values.Contains(i, StringComparer.OrdinalIgnoreCase))
-        : items.Any(i => Values.Any(v => i.Contains(v, StringComparison.OrdinalIgnoreCase)));
+        ? items.Any(i => i is not null && Values.Any(v => v is not null && string.Equals(i, v, StringComparison.OrdinalIgnoreCase)))
+        : items.Any(i => i is not null && Values.Any(v => v is not null && i.Contains(v, StringComparison.OrdinalIgnoreCase)));
 
-    private static bool Same(string item, string value) =>
-        TryNumber(item, out var a) && TryNumber(value, out var b) ? a == b : string.Equals(item, value, StringComparison.OrdinalIgnoreCase);
+    private static bool Same(string item, string value)
+    {
+        if (item is null || value is null)
+        {
+            return false;
+        }
+
+        if (TryDecimal(item, out var da) && TryDecimal(value, out var db))
+        {
+            return da == db;
+        }
+
+        return TryNumber(item, out var a) && TryNumber(value, out var b)
+            ? a == b
+            : string.Equals(item, value, StringComparison.OrdinalIgnoreCase);
+    }
 
     private int? Order(IReadOnlyList<string> items)
     {
-        if (items.Count != 1)
+        if (items.Count != 1 || Values.Count != 1)
         {
             return null;
         }
@@ -140,6 +165,11 @@ public sealed record FactCondition(string Fact, FactKind Kind, FactScope Scope, 
         {
             var (at, wanted) = (LevelIndex(items[0]), LevelIndex(Values[0]));
             return at < 0 || wanted < 0 ? null : at.CompareTo(wanted);
+        }
+
+        if (TryDecimal(items[0], out var da) && TryDecimal(Values[0], out var db))
+        {
+            return da.CompareTo(db);
         }
 
         return TryNumber(items[0], out var a) && TryNumber(Values[0], out var b) ? a.CompareTo(b) : null;
@@ -157,6 +187,9 @@ public sealed record FactCondition(string Fact, FactKind Kind, FactScope Scope, 
 
         return -1;
     }
+
+    private static bool TryDecimal(string value, out decimal number) =>
+        decimal.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out number);
 
     internal static bool TryNumber(string value, out double number) =>
         double.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out number)

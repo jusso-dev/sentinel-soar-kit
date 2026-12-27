@@ -116,4 +116,84 @@ public class PlaybookConditionTests
         // Numbers that overflow double to Infinity aren't finite and must fail closed as Unknown.
         Assert.Equal(Verdict.Unknown, condition.Evaluate(With(new string('9', 400)), false).Verdict);
     }
+
+    [Theory]
+    [InlineData(ConditionOperator.Is)]
+    [InlineData(ConditionOperator.IsNot)]
+    [InlineData(ConditionOperator.Contains)]
+    [InlineData(ConditionOperator.DoesNotContain)]
+    [InlineData(ConditionOperator.AtLeast)]
+    [InlineData(ConditionOperator.AtMost)]
+    public void Programmatic_condition_with_empty_values_fails_closed(ConditionOperator op)
+    {
+        var context = Context((Alice, "high")) with { Account = Alice };
+        var numberCondition = new FactCondition("incident.accountCount", FactKind.Number, FactScope.Incident, [], op, []);
+        var levelCondition = new FactCondition("user.riskLevel", FactKind.Level, FactScope.User, PlaybookFacts.RiskLevels, op, []);
+
+        Assert.Equal(Verdict.Unknown, numberCondition.Evaluate(context, false).Verdict);
+        Assert.Equal(Verdict.Unknown, levelCondition.Evaluate(context, false).Verdict);
+    }
+
+    [Theory]
+    [InlineData(ConditionOperator.AtLeast)]
+    [InlineData(ConditionOperator.AtMost)]
+    public void Programmatic_order_condition_with_multiple_values_fails_closed(ConditionOperator op)
+    {
+        var context = Context((Alice, "high")) with { Account = Alice };
+        var numberCondition = new FactCondition("incident.accountCount", FactKind.Number, FactScope.Incident, [], op, ["1", "2"]);
+        var levelCondition = new FactCondition("user.riskLevel", FactKind.Level, FactScope.User, PlaybookFacts.RiskLevels, op, ["low", "high"]);
+
+        Assert.Equal(Verdict.Unknown, numberCondition.Evaluate(context, false).Verdict);
+        Assert.Equal(Verdict.Unknown, levelCondition.Evaluate(context, false).Verdict);
+    }
+
+    [Fact]
+    public void Numeric_comparison_preserves_precision_for_large_integers_and_handles_special_values()
+    {
+        static FactContext With(string value) => new(new IncidentContext
+        {
+            IncidentArmId = Kit.IncidentArmId,
+            Enrichment = new IncidentEnrichment { Lookups = [new LookupResult("id", 1, new Dictionary<string, string> { ["Val"] = value }, [])] },
+        }, new SoarOptions());
+
+        // 2^53 and 2^53 + 1 collapse to the same double, so decimal precision is required.
+        var isExact = new FactCondition("lookup.id.Val", FactKind.Text, FactScope.Incident, [], ConditionOperator.Is, ["9007199254740993"]);
+        var atLeast = new FactCondition("lookup.id.Val", FactKind.Text, FactScope.Incident, [], ConditionOperator.AtLeast, ["9007199254740993"]);
+        Assert.Equal(Verdict.No, isExact.Evaluate(With("9007199254740992"), false).Verdict);
+        Assert.Equal(Verdict.Yes, isExact.Evaluate(With("9007199254740993"), false).Verdict);
+        Assert.Equal(Verdict.No, atLeast.Evaluate(With("9007199254740992"), false).Verdict);
+
+        // Equivalent numeric forms match, non-finite strings fail closed.
+        var isTen = new FactCondition("lookup.id.Val", FactKind.Text, FactScope.Incident, [], ConditionOperator.Is, ["10.0"]);
+        Assert.Equal(Verdict.Yes, isTen.Evaluate(With("10"), false).Verdict);
+        Assert.Equal(Verdict.Unknown, atLeast.Evaluate(With("NaN"), false).Verdict);
+        Assert.Equal(Verdict.Unknown, atLeast.Evaluate(With("Infinity"), false).Verdict);
+        Assert.Equal(Verdict.Unknown, atLeast.Evaluate(With("-Infinity"), false).Verdict);
+    }
+
+    [Fact]
+    public void Programmatic_nulls_unknown_operator_and_not_quantifier_behave_safely()
+    {
+        var context = Context((Alice, "low"), (Bob, "high"));
+        var nullValue = new FactCondition("user.department", FactKind.Text, FactScope.User, [], ConditionOperator.Contains, [null!]);
+        Assert.Equal(Verdict.No, nullValue.Evaluate(context with { Account = Alice }, false).Verdict);
+
+        var badOp = new FactCondition("incident.severity", FactKind.Level, FactScope.Incident, PlaybookFacts.Severities, (ConditionOperator)999, ["Medium"]);
+        Assert.Equal(Verdict.Unknown, badOp.Evaluate(context, false).Verdict);
+
+        // Double negation restores the quantifier: any user high (every:false) -> Yes, every user high (every:true) -> No.
+        const string doubleNot = """{ "not": { "not": { "fact": "user.riskLevel", "is": "high" } } }""";
+        Assert.Equal(Verdict.Yes, Eval(doubleNot, context, every: false));
+        Assert.Equal(Verdict.No, Eval(doubleNot, context, every: true));
+
+        Assert.Throws<ArgumentNullException>(() => new AllOfCondition([]).Evaluate(null!, false));
+        Assert.Throws<ArgumentNullException>(() => new AnyOfCondition([]).Evaluate(null!, false));
+        Assert.Throws<ArgumentNullException>(() => new NotCondition(badOp).Evaluate(null!, false));
+
+        var unknownLevelTarget = new FactCondition("user.riskLevel", FactKind.Level, FactScope.User, PlaybookFacts.RiskLevels, ConditionOperator.AtLeast, ["bogus"]);
+        Assert.Equal(Verdict.Unknown, unknownLevelTarget.Evaluate(context with { Account = Alice }, false).Verdict);
+
+        var nullSame = new FactCondition("user.department", FactKind.Text, FactScope.User, [], ConditionOperator.Is, [null!]);
+        Assert.Equal(Verdict.No, nullSame.Evaluate(context with { Account = Alice }, false).Verdict);
+    }
 }

@@ -39,9 +39,17 @@ public sealed class SoarOptions
     public ReportOptions Report { get; set; } = new();
 
     public bool IsActionEnabled(string actionName) =>
-        !Actions.TryGetValue(ActionNames.ToConfigKey(actionName), out var sw) || sw.Enabled;
+        string.IsNullOrEmpty(actionName)
+        || Actions is null
+        || !Actions.TryGetValue(ActionNames.ToConfigKey(actionName), out var sw)
+        || sw is null
+        || sw.Enabled;
 
-    public bool IsQuickWinEnabled(string key) => !QuickWins.TryGetValue(key, out var enabled) || enabled;
+    public bool IsQuickWinEnabled(string key) =>
+        string.IsNullOrEmpty(key)
+        || QuickWins is null
+        || !QuickWins.TryGetValue(key, out var enabled)
+        || enabled;
 }
 
 /// <summary>Who actions are limited to while a client is trying the kit out (DESIGN.md 13.1). Empty: everyone.</summary>
@@ -86,18 +94,22 @@ public sealed class BusinessHoursOptions
         [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday];
 
     /// <summary>
-    /// Whether <paramref name="utcNow"/> falls inside business hours. An unknown time zone counts as
-    /// inside, so a config mistake sends a card rather than hiding one.
+    /// Whether <paramref name="utcNow"/> falls inside business hours. An unknown time zone or invalid window
+    /// counts as inside, so a config mistake sends a card rather than hiding one.
     /// </summary>
     public bool IsWithin(DateTimeOffset utcNow)
     {
-        if (!TimeZoneInfo.TryFindSystemTimeZoneById(TimeZone, out var zone))
+        if (string.IsNullOrWhiteSpace(TimeZone)
+            || !TimeZoneInfo.TryFindSystemTimeZoneById(TimeZone, out var zone)
+            || Start < TimeSpan.Zero
+            || End <= Start
+            || End > TimeSpan.FromHours(24))
         {
             return true;
         }
 
         var local = TimeZoneInfo.ConvertTime(utcNow, zone);
-        var days = Days.Count > 0 ? (IReadOnlyCollection<DayOfWeek>)Days : Weekdays;
+        var days = Days is { Count: > 0 } ? (IReadOnlyCollection<DayOfWeek>)Days : Weekdays;
         return days.Contains(local.DayOfWeek) && local.TimeOfDay >= Start && local.TimeOfDay < End;
     }
 }
@@ -142,8 +154,8 @@ public sealed class KnownBenignRule
         }
 
         return incident.Alerts.Count == 0
-            ? Guards.Glob.IsMatch(incident.Title, Pattern)
-            : incident.Alerts.All(a => Guards.Glob.IsMatch(a.Name, Pattern) || (a.RuleName is { } rule && Guards.Glob.IsMatch(rule, Pattern)));
+            ? incident.Title is not null && Guards.Glob.IsMatch(incident.Title, Pattern)
+            : incident.Alerts.All(a => (a.Name is not null && Guards.Glob.IsMatch(a.Name, Pattern)) || (a.RuleName is { } rule && Guards.Glob.IsMatch(rule, Pattern)));
     }
 
     /// <summary>Named owner (DESIGN.md 7.10: every rule needs one).</summary>
@@ -159,9 +171,21 @@ public sealed class KnownBenignRule
     public DateTimeOffset? DryRunUntil { get; set; }
 
     /// <summary>Whether the rule may close now, or only comment "would have closed".</summary>
-    public bool IsInDryRun(DateTimeOffset now, TimeSpan defaultPeriod) =>
-        DryRunUntil is { } until ? now < until
-        : AddedOn is not { } added || now < added + defaultPeriod;
+    public bool IsInDryRun(DateTimeOffset now, TimeSpan defaultPeriod)
+    {
+        if (DryRunUntil is { } until)
+        {
+            return now < until;
+        }
+
+        if (AddedOn is not { } added)
+        {
+            return true;
+        }
+
+        var period = defaultPeriod < TimeSpan.Zero ? TimeSpan.Zero : defaultPeriod;
+        return period >= DateTimeOffset.MaxValue - added || now < added + period;
+    }
 
     public bool IsExpired(DateTimeOffset now) => ReviewBy is not { } review || now > review;
 }
@@ -172,8 +196,14 @@ public sealed class PhishingOptions
     /// <summary>Look-back for copies and near copies.</summary>
     public TimeSpan CopySearchWindow { get; set; } = TimeSpan.FromDays(7);
 
+    private int _maxCopies = 200;
+
     /// <summary>Most copies acted on per incident. Beyond this the soft delete needs approval.</summary>
-    public int MaxCopies { get; set; } = 200;
+    public int MaxCopies
+    {
+        get => _maxCopies;
+        set => _maxCopies = Math.Clamp(value, 0, 10_000);
+    }
 
     /// <summary>
     /// Plan <c>force-password-change</c> for users who clicked. For clients without a risk-based
@@ -194,8 +224,14 @@ public sealed class EnrichmentOptions
     public TimeSpan SignInLookback { get; set; } = TimeSpan.FromDays(7);
     public TimeSpan RelatedIncidentLookback { get; set; } = TimeSpan.FromDays(7);
 
+    private int _maxEntities = 10;
+
     /// <summary>Most users and devices enriched per incident.</summary>
-    public int MaxEntities { get; set; } = 10;
+    public int MaxEntities
+    {
+        get => _maxEntities;
+        set => _maxEntities = Math.Clamp(value, 1, 500);
+    }
 }
 
 /// <summary>Quick win 7.11.</summary>
@@ -285,21 +321,50 @@ public sealed class ApprovalOptions
     public TimeSpan HighSeverityTimeout { get; set; } = TimeSpan.FromMinutes(30);
     public TimeSpan DefaultTimeout { get; set; } = TimeSpan.FromHours(4);
 
-    public TimeSpan TimeoutFor(IncidentSeverity severity) =>
-        severity == IncidentSeverity.High ? HighSeverityTimeout : DefaultTimeout;
+    public TimeSpan TimeoutFor(IncidentSeverity severity)
+    {
+        var timeout = severity == IncidentSeverity.High ? HighSeverityTimeout : DefaultTimeout;
+        return timeout > TimeSpan.Zero
+            ? timeout
+            : severity == IncidentSeverity.High ? TimeSpan.FromMinutes(30) : TimeSpan.FromHours(4);
+    }
 }
 
 /// <summary>DESIGN.md 9.6: beyond these counts every action on that kind of target needs approval.</summary>
 public sealed class FanOutOptions
 {
-    public int MaxUsers { get; set; } = 5;
-    public int MaxDevices { get; set; } = 10;
-    public int MaxIndicators { get; set; } = 20;
+    private int _maxUsers = 5;
+    private int _maxDevices = 10;
+    private int _maxIndicators = 20;
+
+    public int MaxUsers
+    {
+        get => _maxUsers;
+        set => _maxUsers = Math.Max(0, value);
+    }
+
+    public int MaxDevices
+    {
+        get => _maxDevices;
+        set => _maxDevices = Math.Max(0, value);
+    }
+
+    public int MaxIndicators
+    {
+        get => _maxIndicators;
+        set => _maxIndicators = Math.Max(0, value);
+    }
 }
 
 public sealed class IndicatorOptions
 {
-    public int ExpiryDays { get; set; } = 30;
+    private int _expiryDays = 30;
+
+    public int ExpiryDays
+    {
+        get => _expiryDays;
+        set => _expiryDays = Math.Clamp(value, 1, 365);
+    }
 }
 
 /// <summary>Who may call the HTTP triggers (DESIGN.md 10.4, code-level check behind Easy Auth).</summary>

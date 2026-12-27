@@ -260,6 +260,71 @@ public class NotifyDecisionTests
     [Fact]
     public void Same_title_without_a_shared_entity_is_not_a_duplicate() =>
         Assert.Equal("Severity", Kind(Plan("identity-high", enrichment: Related(TimeSpan.FromHours(1), shared: []))));
+
+    [Fact]
+    public void Simultaneous_incidents_without_numbers_tie_break_deterministically_by_name()
+    {
+        var created = MondayMorningUtc - TimeSpan.FromMinutes(10);
+        const string firstName = "11111111-0001-4000-8000-000000000001";
+        const string secondName = "22222222-0002-4000-8000-000000000002";
+        const string prefix = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/";
+
+        IncidentEnrichment WithRelated(string otherName) => new()
+        {
+            Sources = ["protected identities"],
+            RelatedIncidents = [new RelatedIncident(otherName, null, "Impossible travel activity", "High", "Active", created, null, true, [Kit.AliceUpn])],
+        };
+
+        var firstPlan = Plan("identity-high", enrichment: WithRelated(secondName),
+            change: i => i with { IncidentArmId = prefix + firstName, IncidentNumber = null, CreatedTime = created });
+        var secondPlan = Plan("identity-high", enrichment: WithRelated(firstName),
+            change: i => i with { IncidentArmId = prefix + secondName, IncidentNumber = null, CreatedTime = created });
+
+        Assert.Equal("Severity", Kind(firstPlan));
+        Assert.DoesNotContain(IncidentLabels.Duplicate, firstPlan.Labels);
+
+        Assert.Null(Kind(secondPlan));
+        Assert.Contains(IncidentLabels.Duplicate, secondPlan.Labels);
+        Assert.Contains(secondPlan.Notes, n => n.Contains(firstName, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Duplicate_detection_ignores_self_non_positive_window_and_min_created_time()
+    {
+        var selfName = "a1b2c3d4-0001-4000-8000-000000000001";
+        var selfRelated = new IncidentEnrichment
+        {
+            Sources = ["protected identities"],
+            RelatedIncidents = [new RelatedIncident(selfName, 50, "Impossible travel activity", "High", "Active", MondayMorningUtc - TimeSpan.FromMinutes(5), null, true, [Kit.AliceUpn])],
+        };
+        Assert.Equal("Severity", Kind(Plan("identity-high", enrichment: selfRelated)));
+
+        // MinValue CreatedTime must not throw DateTimeOffset underflow.
+        var minPlan = Plan("identity-high", enrichment: Related(TimeSpan.FromHours(1)), change: i => i with { CreatedTime = DateTimeOffset.MinValue });
+        Assert.Equal("Severity", Kind(minPlan));
+
+        _kit.Config.NoiseReduction.DuplicateWindow = TimeSpan.Zero;
+        Assert.Equal("Severity", Kind(Plan("identity-high", enrichment: Related(TimeSpan.FromHours(1)))));
+    }
+
+    [Fact]
+    public void Simultaneous_incidents_with_numbers_tie_break_by_lower_number()
+    {
+        var created = MondayMorningUtc - TimeSpan.FromMinutes(10);
+        var lower = new IncidentEnrichment
+        {
+            Sources = ["protected identities"],
+            RelatedIncidents = [new RelatedIncident("other", 100, "Impossible travel activity", "High", "Active", created, null, true, [Kit.AliceUpn])],
+        };
+        var higher = new IncidentEnrichment
+        {
+            Sources = ["protected identities"],
+            RelatedIncidents = [new RelatedIncident("other", 102, "Impossible travel activity", "High", "Active", created, null, true, [Kit.AliceUpn])],
+        };
+
+        Assert.Contains(IncidentLabels.Duplicate, Plan("identity-high", enrichment: lower, change: i => i with { IncidentNumber = 101, CreatedTime = created }).Labels);
+        Assert.DoesNotContain(IncidentLabels.Duplicate, Plan("identity-high", enrichment: higher, change: i => i with { IncidentNumber = 101, CreatedTime = created }).Labels);
+    }
 }
 
 public class QuickWinToggleTests
@@ -509,6 +574,26 @@ public class PhishingDecisionTests
         var plan = Plan("phish-malicious", WithClicks);
         Assert.Contains(plan.Steps, s => s.ActionName == ActionNames.ForcePasswordChange && s.TargetId == "carol@contoso.com" && s.Mode == ActionMode.RequiresApproval);
     }
+
+    [Fact]
+    public void Invalid_clicker_upns_and_invalid_copies_are_skipped_safely()
+    {
+        var plan = Plan("phish-malicious", new EmailEnrichment
+        {
+            Copies = [Copy("not-a-guid", "bad-recipient", Fail)],
+            Clicks =
+            [
+                new UrlClick("not-a-upn", "https://evil-invoices.example/pay", "ClickAllowed", ["Phish"], DateTimeOffset.UnixEpoch, null),
+                new UrlClick("x' or 1==1", "https://evil-invoices.example/pay", "ClickedThrough", ["Phish"], DateTimeOffset.UnixEpoch, null),
+            ],
+            ClicksChecked = true,
+        });
+
+        Assert.DoesNotContain(plan.Steps, s => s.TargetKind == TargetKind.User);
+        Assert.Single(plan.Steps, s => s.ActionName == ActionNames.SoftDeleteEmail);
+        Assert.Contains(plan.Notes, n => n.Contains("invalid user UPN", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan.Notes, n => n.Contains("Nobody reached a URL", StringComparison.Ordinal));
+    }
 }
 
 public class InboxRuleAndConsentDecisionTests
@@ -606,5 +691,24 @@ public class InboxRuleAndConsentDecisionTests
         Assert.All(plan.Steps, s => Assert.Equal(ActionMode.RequiresApproval, s.Mode));
         Assert.Equal("User.Read Mail.ReadWrite", plan.Steps[0].Parameters!["scope"]);
         Assert.Contains(plan.Notes, n => n.Contains("no high-risk scopes", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Blank_machine_id_and_blank_grant_ids_are_skipped()
+    {
+        var deviceIncident = Fixtures.Incident("device-malware") with { Hosts = [new HostEntity("  ", "ws-no-id")] };
+        var devicePlan = _kit.Decisions.Plan(deviceIncident, PlaybookTypes.RespondDevice);
+        Assert.DoesNotContain(devicePlan.Steps, s => s.TargetKind == TargetKind.Device);
+        Assert.Contains(devicePlan.Notes, n => n.Contains("ws-no-id has no Defender machine ID", StringComparison.Ordinal));
+
+        var grantIncident = Fixtures.Incident("oauth-consent") with
+        {
+            Enrichment = new IncidentEnrichment
+            {
+                Sources = ["oauth grants"],
+                OAuthGrants = [Grant("  ", Kit.AliceId, "Mail.ReadWrite"), Grant("grant-valid", "  ", "Mail.ReadWrite")],
+            },
+        };
+        Assert.Empty(_kit.Decisions.Plan(grantIncident, PlaybookTypes.RespondOAuthConsent).Steps);
     }
 }

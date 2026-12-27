@@ -79,4 +79,86 @@ public class IncidentCommentBuilderTests
     [Fact]
     public void Dry_run_is_tagged() =>
         Assert.Equal(["soar-dryrun"], IncidentCommentBuilder.Tags(SoarMode.DryRun, [new(Step, ActionResult.DryRun("would"))]));
+
+    [Theory]
+    [InlineData(0, "")]
+    [InlineData(-10, "")]
+    [InlineData(5, "… (tr")]
+    [InlineData(13, "… (truncated)")]
+    public void Truncate_html_honours_small_and_non_positive_limits(int maxLength, string expected)
+    {
+        var result = IncidentCommentBuilder.TruncateHtml("<p>hello world and more</p>", maxLength);
+        Assert.Equal(expected, result);
+        Assert.True(result.Length <= Math.Max(0, maxLength));
+    }
+
+    [Fact]
+    public void Tags_sanitizes_control_chars_whitespace_and_overlong_segments()
+    {
+        var longUpn = new string('a', 120) + "@contoso.com";
+        var tags = IncidentCommentBuilder.Tags(SoarMode.Enforce,
+        [
+            new(Step, ActionResult.Succeeded("ok"), "   "),
+            new(Step, ActionResult.Succeeded("ok"), "\r\n\u0007"),
+            new(Step, ActionResult.Succeeded("ok"), "  Approver@Contoso.com\r\n"),
+            new(Step, ActionResult.Succeeded("ok"), "first\nsecond\tthird"),
+            new(Step, ActionResult.Succeeded("ok"), longUpn),
+            new(Step, ActionResult.Skipped("s", "   ")),
+            new(Step, ActionResult.Skipped("s", "\t\u0007")),
+            new(Step, ActionResult.Skipped("s", "  bad\ncode\u0007 ")),
+        ]);
+
+        Assert.Contains("soar-actioned", tags);
+        Assert.Contains("soar-approved-by:approver@contoso.com", tags);
+        Assert.Contains("soar-approved-by:first-second-third", tags);
+        Assert.Contains("soar-skipped:bad-code", tags);
+        Assert.DoesNotContain(tags, t => t is "soar-approved-by:" or "soar-skipped:");
+        Assert.All(tags, t =>
+        {
+            Assert.True(t.Length <= 100);
+            Assert.DoesNotContain(t, c => char.IsControl(c) || char.IsWhiteSpace(c));
+        });
+    }
+
+    [Fact]
+    public void Build_omits_blank_approved_by_and_encodes_enrichment()
+    {
+        var incident = Fixtures.Incident("identity-high") with
+        {
+            Enrichment = new IncidentEnrichment
+            {
+                Sources = ["users", "devices", "email"],
+                Users = [new(Kit.AliceId, null!, null, null, null, false, null, [])],
+                Devices = [new(Kit.Workstation, null, null, null, null, null, null, [])],
+                Email = new EmailEnrichment
+                {
+                    ClicksChecked = true,
+                    Copies = [new("73ca4154-58d8-43d0-a890-08dc18c52e6d", Kit.AliceUpn, null, null, [], null, null!, null, false)],
+                },
+            },
+        };
+        var html = IncidentCommentBuilder.Build(incident, new ResponsePlan("respond-user", [Step], []), SoarMode.Enforce,
+            [new(Step, ActionResult.Succeeded("ok"), "   ")], "c1");
+
+        Assert.DoesNotContain("Approved by", html, StringComparison.Ordinal);
+        Assert.Contains(Kit.AliceId, html, StringComparison.Ordinal);
+        Assert.Contains("unknown OS", html, StringComparison.Ordinal);
+
+        var withAuth = incident with
+        {
+            Enrichment = incident.Enrichment! with
+            {
+                Email = new EmailEnrichment
+                {
+                    ClicksChecked = true,
+                    Copies = [new("73ca4154-58d8-43d0-a890-08dc18c52e6d", Kit.AliceUpn, "s@x.example", "Sub", [], "Inbox", new EmailAuthResult("pass", "pass", "fail", "fail"), null, false)],
+                    Clicks = [new(Kit.AliceUpn, "https://bad.example", "ClickAllowed", ["Phish"], DateTimeOffset.UnixEpoch, null)],
+                },
+            },
+        };
+        var authHtml = IncidentCommentBuilder.Build(withAuth, new ResponsePlan("respond-email", [], []), SoarMode.Enforce, [], "c2");
+        Assert.Contains("Authentication: SPF pass, DKIM pass, DMARC fail, composite fail", authHtml, StringComparison.Ordinal);
+        Assert.Contains("reached https://bad.example", authHtml, StringComparison.Ordinal);
+        Assert.Equal("<p>short</p>", IncidentCommentBuilder.TruncateHtml("<p>short</p>", 50));
+    }
 }

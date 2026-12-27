@@ -164,9 +164,9 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         var steps = new List<PlannedStep>();
         foreach (var host in incident.Hosts)
         {
-            if (host.MachineId is null)
+            if (string.IsNullOrWhiteSpace(host.MachineId))
             {
-                ctx.Notes.Add($"Host {host.HostName} has no Defender machine ID, so no device actions.");
+                ctx.Notes.Add($"Host {host.HostName ?? "unknown"} has no Defender machine ID, so no device actions.");
                 continue;
             }
 
@@ -231,7 +231,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         var reportedCopies = copies.Where(c => reportedIds.Contains(c.NetworkMessageId)).ToList();
         var authPassed = reportedIds.Count > 0
             && reportedIds.All(id => reportedCopies.Any(c => c.NetworkMessageId.Equals(id, StringComparison.OrdinalIgnoreCase)))
-            && reportedCopies.All(c => c.Authentication.Passed);
+            && reportedCopies.All(c => c.Authentication?.Passed == true);
         var flaggedClicks = email?.Clicks.Where(c => c.Threats.Count > 0 || malicious).ToList() ?? [];
         var clicksKnownClean = email is { ClicksChecked: true } && flaggedClicks.Count == 0;
         // "Clean" must be evidence, not missing data (C19): no TI match only counts if the lookup ran.
@@ -260,17 +260,19 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
 
         // Soft delete every copy still in a mailbox. Copies of a malicious campaign inherit the verdict; mail that only
         // shares a link domain or an attachment with it doesn't, so a person decides.
+        var validCopies = copies.Where(c => EntityValidator.IsNetworkMessageId(c.NetworkMessageId) && EntityValidator.IsEmailAddress(c.Recipient));
         var byMessage = incident.MailMessages.Select(m => (m.NetworkMessageId, m.Recipient, Near: false, Shares: true))
-            .Concat(copies.Select(c => (c.NetworkMessageId, c.Recipient, Near: c.IsNearCopy, Shares: c.SharesVerdict)))
+            .Concat(validCopies.Select(c => (c.NetworkMessageId, c.Recipient, Near: c.IsNearCopy, Shares: c.SharesVerdict)))
             .GroupBy(x => x.NetworkMessageId, StringComparer.OrdinalIgnoreCase)
             .ToList();
         var totalRecipients = byMessage.Sum(g => g.Select(x => x.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Count());
-        var overCap = totalRecipients > ctx.Config.Phishing.MaxCopies || email is { CopiesTruncated: true };
+        var maxCopies = Math.Max(0, ctx.Config.Phishing.MaxCopies);
+        var overCap = totalRecipients > maxCopies || email is { CopiesTruncated: true };
         if (overCap)
         {
             ctx.Notes.Add(email is { CopiesTruncated: true }
-                ? $"More than {ctx.Config.Phishing.MaxCopies} copies, so the soft delete needs approval."
-                : $"{totalRecipients} mailboxes is over the cap of {ctx.Config.Phishing.MaxCopies}, so the soft delete needs approval.");
+                ? string.Create(CultureInfo.InvariantCulture, $"More than {maxCopies} copies, so the soft delete needs approval.")
+                : string.Create(CultureInfo.InvariantCulture, $"{totalRecipients} mailboxes is over the cap of {maxCopies}, so the soft delete needs approval."));
         }
 
         foreach (var group in byMessage)
@@ -287,8 +289,14 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         }
 
         // Users who reached a flagged URL: one approval each for revoke, confirm and (optionally) password change.
-        var clickers = email?.Clicks.Where(c => c.Reached && (malicious || tiMatch || c.Threats.Count > 0))
-            .Select(c => c.UserPrincipalName).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList() ?? [];
+        var flaggedReached = email?.Clicks.Where(c => c.Reached && (malicious || tiMatch || c.Threats.Count > 0)).ToList() ?? [];
+        var clickers = flaggedReached
+            .Select(c => c.UserPrincipalName)
+            .Where(EntityValidator.IsUpn)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var invalidClickers = flaggedReached.Count(c => !EntityValidator.IsUpn(c.UserPrincipalName));
         foreach (var upn in clickers)
         {
             steps.Add(new(ActionNames.RevokeSessions, TargetKind.User, upn, ActionMode.RequiresApproval, "Clicked a link in a phishing message"));
@@ -305,9 +313,14 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
 
         if (clickers.Count > 0)
         {
-            ctx.Notes.Add($"{clickers.Count} user(s) reached a flagged URL. If they entered credentials, check their recent sign-ins and inbox rules (quick win 7.6).");
+            ctx.Notes.Add(string.Create(CultureInfo.InvariantCulture, $"{clickers.Count} user(s) reached a flagged URL. If they entered credentials, check their recent sign-ins and inbox rules (quick win 7.6)."));
         }
-        else if (email is { ClicksChecked: true })
+
+        if (invalidClickers > 0)
+        {
+            ctx.Notes.Add(string.Create(CultureInfo.InvariantCulture, $"{invalidClickers} URL click(s) had an invalid user UPN and were skipped."));
+        }
+        else if (clickers.Count == 0 && email is { ClicksChecked: true })
         {
             ctx.Notes.Add("Nobody reached a URL from these messages.");
         }
@@ -383,7 +396,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         var users = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var grant in incident.Enrichment?.OAuthGrants ?? [])
         {
-            if (grant.PrincipalId is null)
+            if (string.IsNullOrWhiteSpace(grant.PrincipalId) || string.IsNullOrWhiteSpace(grant.GrantId))
             {
                 continue;
             }
@@ -524,14 +537,50 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
     private static bool MarkDuplicate(PlanContext ctx)
     {
         var window = ctx.Config.NoiseReduction.DuplicateWindow;
+        if (window <= TimeSpan.Zero)
+        {
+            return false;
+        }
+
         // Compare with this incident's own creation time, so two incidents in a burst can't each call the other
-        // the original. Equal times fall back to the lower incident number.
+        // the original. Equal times fall back to the lower incident number, then the incident name (GUID).
         var self = ctx.Incident.CreatedTime ?? ctx.Now;
+        var cutoff = window >= self - DateTimeOffset.MinValue ? DateTimeOffset.MinValue : self - window;
         var selfNumber = ctx.Incident.IncidentNumber ?? int.MaxValue;
+        var selfName = SoarCards.Tail(ctx.Incident.IncidentArmId);
+
+        bool PrecedesSelf(RelatedIncident r)
+        {
+            if (r.CreatedTime < self)
+            {
+                return true;
+            }
+
+            if (r.CreatedTime > self)
+            {
+                return false;
+            }
+
+            var otherNumber = r.IncidentNumber ?? int.MaxValue;
+            if (otherNumber != selfNumber)
+            {
+                return otherNumber < selfNumber;
+            }
+
+            return !string.IsNullOrEmpty(r.IncidentName)
+                && !string.IsNullOrEmpty(selfName)
+                && StringComparer.OrdinalIgnoreCase.Compare(r.IncidentName, selfName) < 0;
+        }
+
         var original = (ctx.Incident.Enrichment?.RelatedIncidents ?? [])
-            .Where(r => r.SameAlerts && (r.SharedEntities?.Count ?? 0) > 0 && r.CreatedTime >= self - window
-                && (r.CreatedTime < self || (r.CreatedTime == self && (r.IncidentNumber ?? int.MaxValue) < selfNumber)))
+            .Where(r => r.SameAlerts
+                && (r.SharedEntities?.Count ?? 0) > 0
+                && !(selfName.Length > 0 && string.Equals(r.IncidentName, selfName, StringComparison.OrdinalIgnoreCase))
+                && r.CreatedTime >= cutoff
+                && PrecedesSelf(r))
             .OrderBy(r => r.CreatedTime)
+            .ThenBy(r => r.IncidentNumber ?? int.MaxValue)
+            .ThenBy(r => r.IncidentName, StringComparer.OrdinalIgnoreCase)
             .FirstOrDefault();
         if (original is null)
         {
@@ -540,7 +589,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
 
         ctx.Labels.Add(IncidentLabels.Duplicate);
         ctx.Notes.Add($"Likely duplicate of incident #{original.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? original.IncidentName} "
-            + $"(same alerts and entity {original.SharedEntities![0]}, {original.CreatedTime:yyyy-MM-dd HH:mm} UTC)"
+            + string.Create(CultureInfo.InvariantCulture, $"(same alerts and entity {original.SharedEntities![0]}, {original.CreatedTime:yyyy-MM-dd HH:mm} UTC)")
             + (original.IncidentUrl is null ? "" : $": {original.IncidentUrl}") + ". No Teams card.");
         return true;
     }
@@ -567,15 +616,15 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         var result = steps;
         foreach (var (kind, cap) in new[]
         {
-            (TargetKind.User, caps.MaxUsers),
-            (TargetKind.Device, caps.MaxDevices),
-            (TargetKind.Indicator, caps.MaxIndicators),
+            (TargetKind.User, Math.Max(0, caps.MaxUsers)),
+            (TargetKind.Device, Math.Max(0, caps.MaxDevices)),
+            (TargetKind.Indicator, Math.Max(0, caps.MaxIndicators)),
         })
         {
             var targets = result.Where(s => s.TargetKind == kind).Select(s => s.TargetId).Distinct(StringComparer.OrdinalIgnoreCase).Count();
             if (targets > cap)
             {
-                notes.Add($"{targets} {kind} targets is over the cap of {cap}, so every {kind} action needs approval.");
+                notes.Add(string.Create(CultureInfo.InvariantCulture, $"{targets} {kind} targets is over the cap of {cap}, so every {kind} action needs approval."));
                 result = [.. result.Select(s => s.TargetKind == kind && s.Mode == ActionMode.Auto ? s with { Mode = ActionMode.RequiresApproval } : s)];
             }
         }

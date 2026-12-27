@@ -70,15 +70,17 @@ public sealed class AdaptiveCardBuilder
     /// <summary>A bulleted list of untrusted lines, capped.</summary>
     public AdaptiveCardBuilder List(IEnumerable<string> untrustedLines, int maxItems = 15, int maxLength = 300)
     {
+        ArgumentNullException.ThrowIfNull(untrustedLines);
+        var cap = Math.Max(0, maxItems);
         var lines = untrustedLines.ToList();
-        foreach (var line in lines.Take(maxItems))
+        foreach (var line in lines.Take(cap))
         {
             _body.Add(Rich("• " + line, false, "Default", maxLength));
         }
 
-        if (lines.Count > maxItems)
+        if (lines.Count > cap)
         {
-            _body.Add(Rich($"… and {lines.Count - maxItems} more", true, "Default", 100));
+            _body.Add(Rich($"… and {lines.Count - cap} more", true, "Default", 100));
         }
 
         return this;
@@ -100,7 +102,8 @@ public sealed class AdaptiveCardBuilder
 
     public AdaptiveCardBuilder Submit(string title, JsonObject data, string style = "default")
     {
-        _actions.Add(new JsonObject { ["type"] = "Action.Submit", ["title"] = title, ["style"] = style, ["data"] = data });
+        ArgumentNullException.ThrowIfNull(data);
+        _actions.Add(new JsonObject { ["type"] = "Action.Submit", ["title"] = title, ["style"] = style, ["data"] = data.DeepClone() });
         return this;
     }
 

@@ -17,6 +17,12 @@ public static class SentinelIncidentParser
     {
         context = null;
         error = null;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            error = "Body is empty.";
+            return false;
+        }
+
         try
         {
             using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32 });
@@ -62,13 +68,27 @@ public static class SentinelIncidentParser
             && props.TryGetProperty("relatedEntities", out var entities)
             && entities.ValueKind == JsonValueKind.Array)
         {
-            foreach (var entity in entities.EnumerateArray().Take(MaxEntities))
+            var count = 0;
+            foreach (var entity in entities.EnumerateArray())
             {
+                if (count >= MaxEntities)
+                {
+                    rejected.Add($"RelatedEntities: truncated at {MaxEntities}");
+                    break;
+                }
+
+                count++;
                 ParseEntity(entity, accounts, hosts, indicators, mails, apps, rejected);
             }
         }
 
-        var alerts = ParseAlerts(props, rejected);
+        var (alerts, alertsTruncated, rejectedAlerts) = ParseAlerts(props, rejected);
+        var reportedAlertCount = GetInt(props, "additionalData", "alertsCount") is { } rawCount && rawCount >= 0 ? rawCount : (int?)null;
+        var alertCount = alertsTruncated
+            ? Math.Max(reportedAlertCount ?? 0, alerts.Count + 1)
+            : rejectedAlerts > 0
+                ? Math.Max(reportedAlertCount ?? 0, alerts.Count + rejectedAlerts)
+                : reportedAlertCount;
 
         // The 7.9 analytics rule maps CloudApplication by name only (its AppId identifier is the numeric Defender
         // for Cloud Apps ID) and carries the Entra application ID in the custom detail "AppId". Use that when no
@@ -87,18 +107,18 @@ public static class SentinelIncidentParser
         {
             IncidentArmId = armId!,
             IncidentNumber = props.ValueKind == JsonValueKind.Object && props.TryGetProperty("incidentNumber", out var n)
-                && n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out var num) ? num : null,
+                && n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out var num) && num > 0 ? num : null,
             CreatedTime = DateTimeOffset.TryParse(GetString(props, "createdTimeUtc"), System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.AssumeUniversal, out var created) ? created : null,
             Title = Truncate(GetString(props, "title"), 512) ?? "",
             Severity = ParseSeverity(GetString(props, "severity")),
             ProductNames = GetStringArray(props, "additionalData", "alertProductNames"),
             Alerts = alerts,
-            AlertCount = GetInt(props, "additionalData", "alertsCount"),
+            AlertCount = alertCount,
             Labels = GetLabels(props),
             Tactics = GetStringArray(props, "additionalData", "tactics"),
-            Accounts = DistinctBy(accounts, a => (a.ObjectId ?? a.Upn)!.ToUpperInvariant()),
-            Hosts = DistinctBy(hosts, h => (h.MachineId ?? h.HostName ?? "").ToUpperInvariant()),
+            Accounts = MergeAccounts(accounts),
+            Hosts = MergeHosts(hosts),
             Indicators = DistinctBy(indicators, i => $"{i.Type}|{i.Value.ToUpperInvariant()}"),
             MailMessages = DistinctBy(mails, m => $"{m.NetworkMessageId}|{m.Recipient}".ToUpperInvariant()),
             Applications = DistinctBy(apps, a => a.AppId.ToUpperInvariant()),
@@ -165,7 +185,10 @@ public static class SentinelIncidentParser
         && IsArmName(parts[8]);
 
     private static bool IsArmName(string part) =>
-        part.Length is > 0 and <= 90 && part.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or '(' or ')');
+        part.Length is > 0 and <= 90
+        && part is not "." and not ".."
+        && !part.EndsWith('.')
+        && part.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or '(' or ')');
 
     private static void ParseEntity(
         JsonElement entity,
@@ -194,8 +217,8 @@ public static class SentinelIncidentParser
                     var objectId = GetString(p, "aadUserId");
                     var name = GetString(p, "accountName");
                     var suffix = GetString(p, "upnSuffix");
-                    var upn = name is not null && suffix is not null ? $"{name}@{suffix}" : null;
-                    objectId = EntityValidator.IsGuid(objectId) ? objectId : null;
+                    var upn = BuildUpn(name, suffix);
+                    objectId = EntityValidator.IsGuid(objectId) ? objectId!.ToLowerInvariant() : null;
                     upn = EntityValidator.IsUpn(upn) ? upn : null;
                     if (objectId is null && upn is null)
                     {
@@ -209,11 +232,12 @@ public static class SentinelIncidentParser
 
             case "Host":
                 {
-                    var machineId = GetString(p, "additionalData", "MdatpDeviceId") ?? GetString(p, "mdatpDeviceId") ?? GetString(p, "MdatpDeviceId");
-                    var hostName = GetString(p, "hostName");
-                    var dns = GetString(p, "dnsDomain");
-                    var fqdn = hostName is null ? null : dns is null ? hostName : $"{hostName}.{dns}";
-                    machineId = EntityValidator.IsMachineId(machineId) ? machineId!.ToLowerInvariant() : null;
+                    var machineId = FirstValid(EntityValidator.IsMachineId,
+                        GetString(p, "additionalData", "MdatpDeviceId"), GetString(p, "mdatpDeviceId"), GetString(p, "MdatpDeviceId"));
+                    var hostName = CleanHostPart(GetString(p, "hostName"), trimLeadingDot: false);
+                    var dns = CleanHostPart(GetString(p, "dnsDomain"), trimLeadingDot: true);
+                    var fqdn = BuildHostFqdn(hostName, dns);
+                    machineId = machineId?.ToLowerInvariant();
                     fqdn = fqdn is not null && (EntityValidator.IsDomain(fqdn) || IsNetBiosName(fqdn)) ? fqdn : null;
                     if (machineId is null && fqdn is null)
                     {
@@ -266,14 +290,15 @@ public static class SentinelIncidentParser
                         return;
                     }
 
-                    var sender = GetString(p, "p2Sender") ?? GetString(p, "p1Sender") ?? GetString(p, "sender");
+                    var sender = FirstValid(EntityValidator.IsEmailAddress,
+                        GetString(p, "p2Sender"), GetString(p, "p1Sender"), GetString(p, "sender"));
                     mails.Add(new MailMessageEntity(
                         id!.ToLowerInvariant(),
                         recipient!,
-                        EntityValidator.IsEmailAddress(sender) ? sender : null,
+                        sender,
                         Truncate(GetString(p, "subject"), 256),
                         GetStringArray(p, "threats"),
-                        GetString(p, "deliveryAction")));
+                        Truncate(GetString(p, "deliveryAction"), 128)));
                     return;
                 }
 
@@ -281,14 +306,15 @@ public static class SentinelIncidentParser
                 {
                     // appId is the Entra application (client) ID. Defender for Cloud Apps uses a numeric appId
                     // for SaaS apps; only GUIDs identify an OAuth client we can act on.
-                    var appId = GetString(p, "aadApplicationId") ?? GetString(p, "appId") ?? GetString(p, "applicationId");
-                    if (!EntityValidator.IsGuid(appId))
+                    var appId = FirstValid(EntityValidator.IsGuid,
+                        GetString(p, "aadApplicationId"), GetString(p, "appId"), GetString(p, "applicationId"));
+                    if (appId is null)
                     {
                         rejected.Add("CloudApplication: no Entra application ID");
                         return;
                     }
 
-                    apps.Add(new ApplicationEntity(appId!.ToLowerInvariant(), Truncate(GetString(p, "name") ?? GetString(p, "friendlyName"), 256)));
+                    apps.Add(new ApplicationEntity(appId.ToLowerInvariant(), Truncate(FirstNonBlank(GetString(p, "name"), GetString(p, "friendlyName")), 256)));
                     return;
                 }
 
@@ -315,25 +341,38 @@ public static class SentinelIncidentParser
     /// The incident's alerts. The names of these fields come from a published trigger payload (Azure/logicapps issue
     /// 1093); <c>Analytic Rule Name</c> is only there for alerts from Sentinel's own rules.
     /// </summary>
-    private static List<IncidentAlert> ParseAlerts(JsonElement props, List<string> rejected)
+    private static (List<IncidentAlert> Alerts, bool Truncated, int Rejected) ParseAlerts(JsonElement props, List<string> rejected)
     {
         if (props.ValueKind != JsonValueKind.Object
             || !props.TryGetProperty("alerts", out var items)
             || items.ValueKind != JsonValueKind.Array)
         {
-            return [];
+            return ([], false, 0);
         }
 
         var alerts = new List<IncidentAlert>();
-        foreach (var item in items.EnumerateArray().Take(MaxEntities))
+        var truncated = false;
+        var rejectedCount = 0;
+        var seen = 0;
+        foreach (var item in items.EnumerateArray())
         {
+            if (seen >= MaxEntities)
+            {
+                truncated = true;
+                rejected.Add($"Alert: truncated at {MaxEntities}");
+                break;
+            }
+
+            seen++;
             // Both the alert and its entity record are GUIDs; the ARM ID's last segment covers a payload without systemAlertId.
-            var armId = GetString(item, "id");
-            var id = GetString(item, "properties", "systemAlertId") ?? armId?[(armId.LastIndexOf('/') + 1)..];
+            var armId = GetString(item, "id")?.TrimEnd('/');
+            var rawSystemId = GetString(item, "properties", "systemAlertId");
+            var id = !string.IsNullOrWhiteSpace(rawSystemId) ? rawSystemId : armId?[(armId.LastIndexOf('/') + 1)..];
             var name = Truncate(GetString(item, "properties", "alertDisplayName") ?? GetString(item, "properties", "friendlyName"), 256);
             if (!IsAlertId(id) || string.IsNullOrWhiteSpace(name))
             {
                 rejected.Add("Alert: no valid ID or name");
+                rejectedCount++;
                 continue;
             }
 
@@ -349,7 +388,7 @@ public static class SentinelIncidentParser
             });
         }
 
-        return DistinctBy(alerts, a => a.Id);
+        return (DistinctBy(alerts, a => a.Id), truncated, rejectedCount);
     }
 
     /// <summary>
@@ -371,10 +410,10 @@ public static class SentinelIncidentParser
                 return [];
             }
 
-            IEnumerable<JsonElement> values = value.ValueKind == JsonValueKind.Array ? value.EnumerateArray() : [value];
+            IEnumerable<JsonElement> values = value.ValueKind == JsonValueKind.Array ? value.EnumerateArray().Take(MaxEntities) : [value];
             return [.. values
                 .Where(v => v.ValueKind == JsonValueKind.String && EntityValidator.IsGuid(v.GetString()))
-                .Select(v => v.GetString()!.ToLowerInvariant()).Distinct(StringComparer.Ordinal).Take(MaxEntities)];
+                .Select(v => v.GetString()!.ToLowerInvariant()).Distinct(StringComparer.Ordinal)];
         }
         catch (JsonException)
         {
@@ -387,7 +426,156 @@ public static class SentinelIncidentParser
         value is { Length: > 0 and <= 128 } && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
     private static bool IsNetBiosName(string value) =>
-        value.Length is > 0 and <= 15 && value.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
+        value.Length is > 0 and <= 15
+        && char.IsAsciiLetterOrDigit(value[0])
+        && char.IsAsciiLetterOrDigit(value[^1])
+        && value.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
+
+    private static string? CleanHostPart(string? value, bool trimLeadingDot)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var cleaned = value.Trim();
+        cleaned = trimLeadingDot ? cleaned.Trim('.') : cleaned.TrimEnd('.');
+        return cleaned.Length == 0 ? null : cleaned;
+    }
+
+    private static string? BuildHostFqdn(string? hostName, string? dns)
+    {
+        if (hostName is null)
+        {
+            return null;
+        }
+
+        if (dns is null
+            || hostName.Equals(dns, StringComparison.OrdinalIgnoreCase)
+            || hostName.EndsWith("." + dns, StringComparison.OrdinalIgnoreCase))
+        {
+            return hostName;
+        }
+
+        return $"{hostName}.{dns}";
+    }
+
+    private static List<AccountEntity> MergeAccounts(List<AccountEntity> accounts)
+    {
+        var merged = new List<AccountEntity>(accounts.Count);
+        foreach (var account in accounts)
+        {
+            var matched = -1;
+            for (var i = 0; i < merged.Count; i++)
+            {
+                if (SameAccount(merged[i], account))
+                {
+                    if (matched < 0)
+                    {
+                        merged[i] = new AccountEntity(merged[i].Upn ?? account.Upn, merged[i].ObjectId ?? account.ObjectId);
+                        matched = i;
+                    }
+                    else if (SameAccount(merged[matched], merged[i]))
+                    {
+                        // A third entity carrying both ObjectId and UPN can bridge two earlier partial records,
+                        // but a UPN-only entity must never collapse two distinct ObjectIds.
+                        merged[matched] = new AccountEntity(merged[matched].Upn ?? merged[i].Upn, merged[matched].ObjectId ?? merged[i].ObjectId);
+                        merged.RemoveAt(i);
+                        i--;
+                    }
+                }
+            }
+
+            if (matched < 0)
+            {
+                merged.Add(account);
+            }
+        }
+
+        return merged;
+    }
+
+    private static bool SameAccount(AccountEntity a, AccountEntity b) =>
+        (a.ObjectId is not null && b.ObjectId is not null && string.Equals(a.ObjectId, b.ObjectId, StringComparison.OrdinalIgnoreCase))
+        || (a.Upn is not null && b.Upn is not null && string.Equals(a.Upn, b.Upn, StringComparison.OrdinalIgnoreCase) && (a.ObjectId is null || b.ObjectId is null));
+
+    private static List<HostEntity> MergeHosts(List<HostEntity> hosts)
+    {
+        var merged = new List<HostEntity>(hosts.Count);
+        foreach (var host in hosts)
+        {
+            var matched = -1;
+            for (var i = 0; i < merged.Count; i++)
+            {
+                if (SameHost(merged[i], host))
+                {
+                    if (matched < 0)
+                    {
+                        merged[i] = new HostEntity(merged[i].MachineId ?? host.MachineId, merged[i].HostName ?? host.HostName);
+                        matched = i;
+                    }
+                    else if (SameHost(merged[matched], merged[i]))
+                    {
+                        merged[matched] = new HostEntity(merged[matched].MachineId ?? merged[i].MachineId, merged[matched].HostName ?? merged[i].HostName);
+                        merged.RemoveAt(i);
+                        i--;
+                    }
+                }
+            }
+
+            if (matched < 0)
+            {
+                merged.Add(host);
+            }
+        }
+
+        return merged;
+    }
+
+    private static bool SameHost(HostEntity a, HostEntity b) =>
+        (a.MachineId is not null && b.MachineId is not null && string.Equals(a.MachineId, b.MachineId, StringComparison.OrdinalIgnoreCase))
+        || (a.HostName is not null && b.HostName is not null && string.Equals(a.HostName, b.HostName, StringComparison.OrdinalIgnoreCase) && (a.MachineId is null || b.MachineId is null));
+
+    private static string? BuildUpn(string? name, string? suffix)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(suffix))
+        {
+            return name.Contains('@', StringComparison.Ordinal) ? name : null;
+        }
+
+        return name.EndsWith("@" + suffix, StringComparison.OrdinalIgnoreCase) ? name : $"{name}@{suffix}";
+    }
+
+    private static string? FirstValid(Func<string?, bool> isValid, params string?[] values)
+    {
+        foreach (var value in values)
+        {
+            if (isValid(value))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? FirstNonBlank(params string?[] values)
+    {
+        foreach (var value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
 
     private static IncidentSeverity ParseSeverity(string? value) =>
         TryParseSeverity(value) ?? IncidentSeverity.Informational;
@@ -408,6 +596,7 @@ public static class SentinelIncidentParser
         }
 
         return [.. labels.EnumerateArray()
+            .Take(MaxEntities)
             .Select(l => l.ValueKind == JsonValueKind.Object ? GetString(l, "labelName") : null)
             .OfType<string>()
             .Select(l => Truncate(l, 256)!)];
@@ -450,11 +639,30 @@ public static class SentinelIncidentParser
         }
 
         return element.ValueKind == JsonValueKind.Array
-            ? [.. element.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => Truncate(e.GetString(), 128)!)]
+            ? [.. element.EnumerateArray().Take(MaxEntities).Where(e => e.ValueKind == JsonValueKind.String).Select(e => Truncate(e.GetString(), 128)!)]
             : [];
     }
 
-    private static string? Truncate(string? value, int max) => value is null || value.Length <= max ? value : value[..max];
+    private static string? Truncate(string? value, int max)
+    {
+        if (value is null || value.Length <= max)
+        {
+            return value;
+        }
+
+        if (max <= 0)
+        {
+            return "";
+        }
+
+        var cut = max;
+        if (char.IsHighSurrogate(value[cut - 1]))
+        {
+            cut--;
+        }
+
+        return value[..cut];
+    }
 
     private static List<T> DistinctBy<T>(List<T> items, Func<T, string> key) => [.. items.DistinctBy(key, StringComparer.Ordinal)];
 }

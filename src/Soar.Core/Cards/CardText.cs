@@ -13,7 +13,7 @@ public static class CardText
 {
     public static string Safe(string? value, int max = 300)
     {
-        if (string.IsNullOrEmpty(value))
+        if (string.IsNullOrEmpty(value) || max <= 0)
         {
             return "";
         }
@@ -21,13 +21,23 @@ public static class CardText
         var sb = new StringBuilder(Math.Min(value.Length, max) + 16);
         foreach (var c in value)
         {
+            if (IsBidiControl(c))
+            {
+                continue;
+            }
+
             if (sb.Length >= max)
             {
+                if (sb.Length > 0 && char.IsHighSurrogate(sb[^1]))
+                {
+                    sb.Length--;
+                }
+
                 sb.Append('…');
                 break;
             }
 
-            if (char.IsControl(c))
+            if (char.IsControl(c) || c is '\u2028' or '\u2029')
             {
                 sb.Append(' ');
             }
@@ -49,13 +59,18 @@ public static class CardText
 
     /// <summary>A link is only emitted when it's https on a Microsoft portal host, with no userinfo or custom port.</summary>
     public static bool IsSafeLink(string? url) =>
-        url is not null
-        && !url.Any(char.IsControl)
+        url is { Length: > 0 and <= 2048 }
+        && !char.IsWhiteSpace(url[0])
+        && !char.IsWhiteSpace(url[^1])
+        && !url.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029' || IsBidiControl(c))
         && Uri.TryCreate(url, UriKind.Absolute, out var uri)
         && uri.Scheme == Uri.UriSchemeHttps
         && string.IsNullOrEmpty(uri.UserInfo)
         && uri.IsDefaultPort
         && AllowedHosts.Contains(uri.Host, StringComparer.OrdinalIgnoreCase);
+
+    internal static bool IsBidiControl(char c) =>
+        c is '\u061C' or '\u200E' or '\u200F' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
 
     public static IReadOnlyList<string> AllowedHosts { get; } =
         ["portal.azure.com", "security.microsoft.com", "defender.microsoft.com", "entra.microsoft.com", "admin.microsoft.com"];

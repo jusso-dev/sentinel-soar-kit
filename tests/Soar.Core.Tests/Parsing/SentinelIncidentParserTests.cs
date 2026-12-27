@@ -266,4 +266,374 @@ public class AlertParsingTests
     [InlineData("\"bookmarksCount\": 1", true)]
     public void Knows_when_alerts_are_missing_from_the_payload(string count, bool all) =>
         Assert.Equal(all, Parse("\"alertsCount\": 1", count).AllAlertsListed);
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(500)]
+    public void More_than_500_alerts_sets_all_alerts_listed_to_false(int? reportedCount)
+    {
+        var alerts = new System.Text.Json.Nodes.JsonArray(Enumerable.Range(0, 501).Select(i => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+        {
+            ["properties"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["systemAlertId"] = $"alert-{i}",
+                ["alertDisplayName"] = $"Alert {i}",
+            },
+        }).ToArray());
+        var additionalData = new System.Text.Json.Nodes.JsonObject();
+        if (reportedCount is { } c)
+        {
+            additionalData["alertsCount"] = c;
+        }
+
+        var payload = new System.Text.Json.Nodes.JsonObject
+        {
+            ["object"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["id"] = Kit.IncidentArmId,
+                ["properties"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["title"] = "Flood",
+                    ["additionalData"] = additionalData,
+                    ["alerts"] = alerts,
+                },
+            },
+        };
+
+        Assert.True(SentinelIncidentParser.TryParse(payload.ToJsonString(), out var incident, out _));
+        Assert.Equal(500, incident!.Alerts.Count);
+        Assert.False(incident.AllAlertsListed);
+        Assert.True(incident.AlertCount > 500);
+        Assert.Contains(incident.RejectedEntities, r => r.StartsWith("Alert: truncated", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Rejected_alert_marks_all_alerts_listed_false_when_alerts_count_omitted()
+    {
+        var payload = $$"""
+        {
+          "object": {
+            "id": "{{Kit.IncidentArmId}}",
+            "properties": {
+              "title": "Mixed alerts",
+              "alerts": [
+                { "properties": { "systemAlertId": "valid-1", "alertDisplayName": "Nessus scan from 10.0.0.1" } },
+                { "properties": { "systemAlertId": "bad id!", "alertDisplayName": "Ransomware" } }
+              ]
+            }
+          }
+        }
+        """;
+
+        Assert.True(SentinelIncidentParser.TryParse(payload, out var incident, out _));
+        Assert.Single(incident!.Alerts);
+        Assert.False(incident.AllAlertsListed);
+        Assert.Equal(2, incident.AlertCount);
+    }
+
+    [Fact]
+    public void Negative_alerts_count_and_non_positive_incident_numbers_are_ignored()
+    {
+        var payload = $$"""
+        {
+          "object": {
+            "id": "{{Kit.IncidentArmId}}",
+            "properties": {
+              "title": "Bad numbers",
+              "incidentNumber": -42,
+              "additionalData": { "alertsCount": -1 },
+              "alerts": []
+            }
+          }
+        }
+        """;
+
+        Assert.True(SentinelIncidentParser.TryParse(payload, out var incident, out _));
+        Assert.Null(incident!.IncidentNumber);
+        Assert.Null(incident.AlertCount);
+        Assert.False(incident.AllAlertsListed);
+
+        Assert.True(SentinelIncidentParser.TryParse(payload.Replace("-42", "0", StringComparison.Ordinal), out var zero, out _));
+        Assert.Null(zero!.IncidentNumber);
+    }
+
+    [Fact]
+    public void Unbounded_arrays_are_capped_at_500_items()
+    {
+        var entities = new System.Text.Json.Nodes.JsonArray(Enumerable.Range(0, 520).Select(i => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+        {
+            ["kind"] = "Ip",
+            ["properties"] = new System.Text.Json.Nodes.JsonObject { ["address"] = $"198.51.{i / 256}.{i % 256}" },
+        }).ToArray());
+        var labels = new System.Text.Json.Nodes.JsonArray(Enumerable.Range(0, 600).Select(i => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+        {
+            ["labelName"] = $"label-{i}",
+        }).ToArray());
+        var strings = new System.Text.Json.Nodes.JsonArray(Enumerable.Range(0, 600).Select(i => (System.Text.Json.Nodes.JsonNode)System.Text.Json.Nodes.JsonValue.Create($"item-{i}")!).ToArray());
+        var payload = new System.Text.Json.Nodes.JsonObject
+        {
+            ["object"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["id"] = Kit.IncidentArmId,
+                ["properties"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["title"] = "Capped",
+                    ["labels"] = labels,
+                    ["additionalData"] = new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["alertProductNames"] = strings.DeepClone(),
+                        ["tactics"] = strings.DeepClone(),
+                    },
+                    ["relatedEntities"] = entities,
+                },
+            },
+        };
+
+        Assert.True(SentinelIncidentParser.TryParse(payload.ToJsonString(), out var incident, out _));
+        Assert.Equal(500, incident!.Indicators.Count);
+        Assert.Equal(500, incident.Labels.Count);
+        Assert.Equal(500, incident.ProductNames.Count);
+        Assert.Equal(500, incident.Tactics.Count);
+        Assert.Contains(incident.RejectedEntities, r => r.StartsWith("RelatedEntities: truncated", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Truncation_never_splits_surrogate_pairs_in_title_or_subject()
+    {
+        var title = new string('a', 511) + "\U0001F6A8rest";
+        var subject = new string('b', 255) + "\U0001F6A8rest";
+        var payload = new System.Text.Json.Nodes.JsonObject
+        {
+            ["object"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["id"] = Kit.IncidentArmId,
+                ["properties"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["title"] = title,
+                    ["relatedEntities"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject
+                        {
+                            ["kind"] = "MailMessage",
+                            ["properties"] = new System.Text.Json.Nodes.JsonObject
+                            {
+                                ["networkMessageId"] = "73ca4154-58d8-43d0-a890-08dc18c52e6d",
+                                ["recipient"] = "alice@contoso.com",
+                                ["subject"] = subject,
+                                ["deliveryAction"] = new string('c', 200),
+                            },
+                        },
+                    },
+                },
+            },
+        };
+
+        Assert.True(SentinelIncidentParser.TryParse(payload.ToJsonString(), out var incident, out _));
+        Assert.Equal(511, incident!.Title.Length);
+        Assert.False(char.IsHighSurrogate(incident.Title[^1]));
+        var mail = Assert.Single(incident.MailMessages);
+        Assert.Equal(255, mail.Subject!.Length);
+        Assert.False(char.IsHighSurrogate(mail.Subject[^1]));
+        Assert.Equal(128, mail.DeliveryAction!.Length);
+    }
+
+    [Theory]
+    [InlineData("ws-0042.corp.contoso.com", "corp.contoso.com", "ws-0042.corp.contoso.com")]
+    [InlineData("ws-0042", "", "ws-0042")]
+    [InlineData("ws-0042", "   ", "ws-0042")]
+    [InlineData(" ws-0042. ", " .corp.contoso.com. ", "ws-0042.corp.contoso.com")]
+    [InlineData("corp.contoso.com", "corp.contoso.com", "corp.contoso.com")]
+    public void Host_fqdn_handles_already_qualified_names_and_whitespace(string hostName, string dnsDomain, string expected)
+    {
+        var payload = new System.Text.Json.Nodes.JsonObject
+        {
+            ["object"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["id"] = Kit.IncidentArmId,
+                ["properties"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["title"] = "Host test",
+                    ["relatedEntities"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject
+                        {
+                            ["kind"] = "Host",
+                            ["properties"] = new System.Text.Json.Nodes.JsonObject
+                            {
+                                ["hostName"] = hostName,
+                                ["dnsDomain"] = dnsDomain,
+                            },
+                        },
+                    },
+                },
+            },
+        };
+
+        Assert.True(SentinelIncidentParser.TryParse(payload.ToJsonString(), out var incident, out _));
+        Assert.Equal(expected, Assert.Single(incident!.Hosts).HostName);
+    }
+
+    [Fact]
+    public void Host_rejects_invalid_netbios_hyphens_and_falls_back_to_valid_machine_id()
+    {
+        var payload = $$"""
+        {
+          "object": {
+            "id": "{{Kit.IncidentArmId}}",
+            "properties": {
+              "title": "Host edge",
+              "relatedEntities": [
+                { "kind": "Host", "properties": { "hostName": "---" } },
+                { "kind": "Host", "properties": { "additionalData": { "MdatpDeviceId": "" }, "mdatpDeviceId": "{{Kit.Workstation}}", "hostName": "ws-01" } }
+              ]
+            }
+          }
+        }
+        """;
+
+        Assert.True(SentinelIncidentParser.TryParse(payload, out var incident, out _));
+        var host = Assert.Single(incident!.Hosts);
+        Assert.Equal((Kit.Workstation, "ws-01"), (host.MachineId, host.HostName));
+        Assert.Single(incident.RejectedEntities);
+    }
+
+    [Fact]
+    public void Account_and_host_deduplication_merges_partial_records_without_merging_distinct_ids()
+    {
+        var payload = $$"""
+        {
+          "object": {
+            "id": "{{Kit.IncidentArmId}}",
+            "properties": {
+              "title": "Merge test",
+              "relatedEntities": [
+                { "kind": "Account", "properties": { "accountName": "alice", "upnSuffix": "contoso.com" } },
+                { "kind": "Account", "properties": { "aadUserId": "{{Kit.AliceId.ToUpperInvariant()}}" } },
+                { "kind": "Account", "properties": { "aadUserId": "{{Kit.AliceId}}", "accountName": "alice", "upnSuffix": "contoso.com" } },
+                { "kind": "Account", "properties": { "aadUserId": "{{Kit.BobId}}", "accountName": "alice", "upnSuffix": "contoso.com" } },
+                { "kind": "Host", "properties": { "hostName": "ws-0042", "dnsDomain": "corp.contoso.com" } },
+                { "kind": "Host", "properties": { "mdatpDeviceId": "{{Kit.Workstation}}", "hostName": "ws-0042.corp.contoso.com" } },
+                { "kind": "Host", "properties": { "mdatpDeviceId": "{{Kit.DomainController}}", "hostName": "ws-0042.corp.contoso.com" } }
+              ]
+            }
+          }
+        }
+        """;
+
+        Assert.True(SentinelIncidentParser.TryParse(payload, out var incident, out _));
+        Assert.Equal(2, incident!.Accounts.Count);
+        Assert.Equal((Kit.AliceId, Kit.AliceUpn), (incident.Accounts[0].ObjectId, incident.Accounts[0].Upn));
+        Assert.Equal((Kit.BobId, Kit.AliceUpn), (incident.Accounts[1].ObjectId, incident.Accounts[1].Upn));
+
+        Assert.Equal(2, incident.Hosts.Count);
+        Assert.Equal((Kit.Workstation, "ws-0042.corp.contoso.com"), (incident.Hosts[0].MachineId, incident.Hosts[0].HostName));
+        Assert.Equal((Kit.DomainController, "ws-0042.corp.contoso.com"), (incident.Hosts[1].MachineId, incident.Hosts[1].HostName));
+    }
+
+    [Fact]
+    public void Partial_name_only_entity_does_not_collapse_distinct_account_or_host_ids()
+    {
+        var payload = $$"""
+        {
+          "object": {
+            "id": "{{Kit.IncidentArmId}}",
+            "properties": {
+              "title": "Distinct IDs with trailing partial",
+              "relatedEntities": [
+                { "kind": "Account", "properties": { "aadUserId": "{{Kit.AliceId}}", "accountName": "alice", "upnSuffix": "contoso.com" } },
+                { "kind": "Account", "properties": { "aadUserId": "{{Kit.BobId}}", "accountName": "alice", "upnSuffix": "contoso.com" } },
+                { "kind": "Account", "properties": { "accountName": "alice", "upnSuffix": "contoso.com" } },
+                { "kind": "Host", "properties": { "mdatpDeviceId": "{{Kit.Workstation}}", "hostName": "ws-0042", "dnsDomain": "corp.contoso.com" } },
+                { "kind": "Host", "properties": { "mdatpDeviceId": "{{Kit.DomainController}}", "hostName": "ws-0042", "dnsDomain": "corp.contoso.com" } },
+                { "kind": "Host", "properties": { "hostName": "ws-0042", "dnsDomain": "corp.contoso.com" } }
+              ]
+            }
+          }
+        }
+        """;
+
+        Assert.True(SentinelIncidentParser.TryParse(payload, out var incident, out _));
+        Assert.Equal([Kit.AliceId, Kit.BobId], incident!.Accounts.Select(a => a.ObjectId));
+        Assert.Equal([Kit.Workstation, Kit.DomainController], incident.Hosts.Select(h => h.MachineId));
+    }
+
+    [Fact]
+    public void Account_upn_in_account_name_and_fallback_sender_and_app_id_work()
+    {
+        var payload = $$"""
+        {
+          "object": {
+            "id": "{{Kit.IncidentArmId}}",
+            "properties": {
+              "title": "Fallback test",
+              "relatedEntities": [
+                { "kind": "Account", "properties": { "accountName": "alice@contoso.com" } },
+                { "kind": "Account", "properties": { "accountName": "bob@contoso.com", "upnSuffix": "contoso.com" } },
+                { "kind": "Account", "properties": { "accountName": "evil@other.example", "upnSuffix": "contoso.com" } },
+                { "kind": "MailMessage", "properties": { "networkMessageId": "73ca4154-58d8-43d0-a890-08dc18c52e6d", "recipient": "alice@contoso.com", "p2Sender": "Billing <bad@evil.example>", "p1Sender": "bad@evil.example" } },
+                { "kind": "CloudApplication", "properties": { "appId": "11161", "applicationId": "7a7a7a7a-1111-2222-3333-444444444444", "friendlyName": "App" } }
+              ]
+            }
+          }
+        }
+        """;
+
+        Assert.True(SentinelIncidentParser.TryParse(payload, out var incident, out _));
+        Assert.Equal([Kit.AliceUpn, Kit.BobUpn], incident!.Accounts.Select(a => a.Upn));
+        Assert.Single(incident.RejectedEntities, r => r.StartsWith("Account:", StringComparison.Ordinal));
+        Assert.Equal("bad@evil.example", Assert.Single(incident.MailMessages).Sender);
+        Assert.Equal(("7a7a7a7a-1111-2222-3333-444444444444", "App"), (Assert.Single(incident.Applications).AppId, Assert.Single(incident.Applications).Name));
+    }
+
+    [Theory]
+    [InlineData("/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/../providers/Microsoft.OperationalInsights/workspaces/law-sec/providers/Microsoft.SecurityInsights/Incidents/1")]
+    [InlineData("/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/./providers/Microsoft.SecurityInsights/Incidents/1")]
+    [InlineData("/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/law/providers/Microsoft.SecurityInsights/Incidents/..")]
+    [InlineData("/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/law/providers/Microsoft.SecurityInsights/Incidents/bad.")]
+    public void Arm_id_rejects_dot_segments_and_trailing_dots(string armId)
+    {
+        Assert.False(SentinelIncidentParser.IsIncidentArmId(armId));
+    }
+
+    [Fact]
+    public void Try_parse_handles_null_input_without_throwing()
+    {
+        Assert.False(SentinelIncidentParser.TryParse((string)null!, out var context, out var error));
+        Assert.Null(context);
+        Assert.NotNull(error);
+    }
+
+    [Fact]
+    public void Host_machine_id_only_bridge_merge_hashes_and_overlong_arm_ids()
+    {
+        var payload = $$"""
+        {
+          "object": {
+            "id": "{{Kit.IncidentArmId}}",
+            "properties": {
+              "title": "Misc entities",
+              "relatedEntities": [
+                { "kind": "Host", "properties": { "hostName": "ws-bridge.corp.contoso.com" } },
+                { "kind": "Host", "properties": { "mdatpDeviceId": "{{Kit.Workstation}}" } },
+                { "kind": "Host", "properties": { "mdatpDeviceId": "{{Kit.Workstation}}", "hostName": "ws-bridge.corp.contoso.com" } },
+                { "kind": "DnsResolution", "properties": { "domainName": "evil.example" } },
+                { "kind": "FileHash", "properties": { "algorithm": "MD5", "hashValue": "D41D8CD98F00B204E9800998ECF8427E" } },
+                { "kind": "FileHash", "properties": { "algorithm": "SHA512", "hashValue": "abcd" } },
+                "not-an-object",
+                { "kind": "Account" }
+              ]
+            }
+          }
+        }
+        """;
+
+        Assert.True(SentinelIncidentParser.TryParse(payload, out var incident, out _));
+        var host = Assert.Single(incident!.Hosts);
+        Assert.Equal((Kit.Workstation, "ws-bridge.corp.contoso.com"), (host.MachineId, host.HostName));
+        Assert.Contains(incident.Indicators, i => i == new IndicatorEntity(IndicatorType.DomainName, "evil.example"));
+        Assert.Contains(incident.Indicators, i => i == new IndicatorEntity(IndicatorType.FileMd5, "d41d8cd98f00b204e9800998ecf8427e"));
+        Assert.Contains(incident.RejectedEntities, r => r.Contains("unsupported algorithm", StringComparison.Ordinal));
+        Assert.False(SentinelIncidentParser.IsIncidentArmId(Kit.IncidentArmId + new string('a', 500)));
+        Assert.False(SentinelIncidentParser.IsWorkspaceResourceId(Kit.IncidentArmId[..120] + new string('a', 400)));
+    }
 }

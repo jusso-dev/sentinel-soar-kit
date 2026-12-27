@@ -36,7 +36,11 @@ public sealed record FactValue(bool Known, IReadOnlyList<string> Items)
     public static FactValue TextOrUnknown(string? value) => string.IsNullOrWhiteSpace(value) ? Unknown : new(true, [value]);
     public static FactValue Number(int value) => new(true, [value.ToString(CultureInfo.InvariantCulture)]);
     public static FactValue YesNo(bool value) => new(true, [value ? "true" : "false"]);
-    public static FactValue List(IEnumerable<string> values) => new(true, [.. values]);
+    public static FactValue List(IEnumerable<string> values)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        return new(true, [.. values.Where(v => v is not null)]);
+    }
 
     public string Display => !Known ? "unknown" : Items.Count == 0 ? "none" : string.Join(", ", Items);
 }
@@ -76,12 +80,14 @@ public sealed record FactContext(IncidentContext Incident, SoarOptions Config)
     internal bool Ran(string source) => Incident.Enrichment?.Sources.Contains(source) == true;
 
     internal UserEnrichment? User => Account is not { } a ? null : Enrichment?.Users.FirstOrDefault(u =>
-        string.Equals(u.TargetId, a.TargetId, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(u.UserPrincipalName, a.Upn, StringComparison.OrdinalIgnoreCase));
+        (!string.IsNullOrEmpty(u.TargetId) && string.Equals(u.TargetId, a.TargetId, StringComparison.OrdinalIgnoreCase))
+        || (!string.IsNullOrEmpty(a.Upn) && string.Equals(u.UserPrincipalName, a.Upn, StringComparison.OrdinalIgnoreCase)));
 
-    internal string? Upn => Account?.Upn ?? User?.UserPrincipalName;
+    internal string? Upn => !string.IsNullOrWhiteSpace(Account?.Upn) ? Account.Upn
+        : !string.IsNullOrWhiteSpace(User?.UserPrincipalName) ? User.UserPrincipalName
+        : null;
 
-    internal DeviceEnrichment? Device => Host is not { MachineId: { } id } ? null
+    internal DeviceEnrichment? Device => Host is not { MachineId: { } id } || string.IsNullOrWhiteSpace(id) ? null
         : Enrichment?.Devices.FirstOrDefault(d => string.Equals(d.MachineId, id, StringComparison.OrdinalIgnoreCase));
 }
 
@@ -147,7 +153,8 @@ public static class PlaybookFacts
         Number("incident.repeatCount", FactScope.Incident, SourceNames.Related, "Other recent incidents with the same alerts.", "3",
             c => c.Ran(SourceNames.Related) ? FactValue.Number(c.Enrichment!.RelatedIncidents.Count(r => r.SameAlerts)) : FactValue.Unknown),
         YesNo("incident.threatIntelMatch", FactScope.Incident, SourceNames.ThreatIntel, "Any indicator or email sender on the incident is in the client's threat intelligence.",
-            c => c.Ran(SourceNames.ThreatIntel) ? FactValue.YesNo(c.Incident.Indicators.Any(i => i.ThreatIntelMatch) || c.Enrichment!.ThreatIntelMatches.Count > 0)
+            c => c.Incident.Indicators.Any(i => i.ThreatIntelMatch) || (c.Enrichment?.ThreatIntelMatches.Count ?? 0) > 0 ? FactValue.YesNo(true)
+                : c.Ran(SourceNames.ThreatIntel) ? FactValue.YesNo(false)
                 : c.Incident.Indicators.Count == 0 && !c.Incident.MailMessages.Any(m => m.Sender is not null) ? FactValue.YesNo(false)
                 : FactValue.Unknown),
         YesNo("incident.involvesProtectedIdentity", FactScope.Incident, SourceNames.ProtectedIdentities, "Any account on the incident is protected (break-glass, admin or in the protected group).",
@@ -156,13 +163,13 @@ public static class PlaybookFacts
                 : FactValue.Unknown),
         Number("incident.usersWhoClickedCount", FactScope.Incident, SourceNames.Email, "How many people reached a link in the emails on this incident.", "2",
             c => c.Enrichment?.Email is { ClicksChecked: true } e
-                ? FactValue.Number(e.Clicks.Where(x => x.Reached).Select(x => x.UserPrincipalName).Distinct(StringComparer.OrdinalIgnoreCase).Count())
+                ? FactValue.Number(e.Clicks.Where(x => x.Reached && !string.IsNullOrWhiteSpace(x.UserPrincipalName)).Select(x => x.UserPrincipalName).Distinct(StringComparer.OrdinalIgnoreCase).Count())
                 : FactValue.Unknown),
         YesNo("time.businessHours", FactScope.Incident, null, "It's inside the client's business hours (soar.config.json, businessHours).",
             c => FactValue.YesNo(c.Config.BusinessHours.IsWithin(c.Enrichment?.EnrichedAt ?? DateTimeOffset.UtcNow))),
 
         Text("user.name", FactScope.User, null, "The user's sign-in name.", "alice@contoso.com",
-            c => FactValue.TextOrUnknown(c.Upn ?? c.Account?.ObjectId)),
+            c => FactValue.TextOrUnknown(FirstNonBlank(c.Upn, c.Account?.ObjectId))),
         Level("user.riskLevel", FactScope.User, SourceNames.Users, "Entra ID Protection's risk level for the user. Needs Entra ID P2.", "high", RiskLevels,
             c => c.User?.RiskLevel is { } r && RiskLevels.Contains(r, StringComparer.OrdinalIgnoreCase) ? FactValue.Text(r.ToLowerInvariant()) : FactValue.Unknown),
         Text("user.department", FactScope.User, SourceNames.Users, "The user's department in Entra ID.", "Finance",
@@ -185,7 +192,7 @@ public static class PlaybookFacts
             c => SignIn(c, s => FactValue.List(s.Countries), FactValue.List([]))),
 
         Text("device.name", FactScope.Device, null, "The device's name.", "ws-0042.corp.contoso.com",
-            c => FactValue.TextOrUnknown(c.Host?.HostName ?? c.Device?.ComputerDnsName ?? c.Host?.MachineId)),
+            c => FactValue.TextOrUnknown(FirstNonBlank(c.Host?.HostName, c.Device?.ComputerDnsName, c.Host?.MachineId))),
         Level("device.riskScore", FactScope.Device, SourceNames.Devices, "Defender for Endpoint's risk score for the device.", "High", DeviceRisk,
             c => LevelOrUnknown(c.Device?.RiskScore, DeviceRisk)),
         Level("device.exposure", FactScope.Device, SourceNames.Devices, "Defender's exposure level for the device.", "Medium", Exposure,
@@ -209,7 +216,7 @@ public static class PlaybookFacts
         Text("email.sender", FactScope.Email, null, "The sender's address.", "billing@example.net",
             c => FactValue.TextOrUnknown(c.Mail?.Sender)),
         Text("email.senderDomain", FactScope.Email, null, "The part of the sender's address after the @.", "example.net",
-            c => FactValue.TextOrUnknown(c.Mail?.Sender is { } s && s.LastIndexOf('@') is > 0 and var at ? s[(at + 1)..] : null)),
+            c => FactValue.TextOrUnknown(SenderDomain(c.Mail?.Sender))),
         Text("email.subject", FactScope.Email, null, "The email's subject.", "Overdue invoice",
             c => c.Mail is { } m ? FactValue.Text(m.Subject) : FactValue.Unknown),
         List("email.threats", FactScope.Email, null, "Defender's verdicts on the email, for example Phish or Malware.", "Phish",
@@ -220,12 +227,26 @@ public static class PlaybookFacts
 
     private static readonly Dictionary<string, PlaybookFact> ByName = All.ToDictionary(f => f.Name, StringComparer.Ordinal);
 
-    public static bool TryGet(string name, out PlaybookFact fact) => ByName.TryGetValue(name, out fact!);
+    public static bool TryGet(string name, out PlaybookFact fact)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            fact = default!;
+            return false;
+        }
+
+        return ByName.TryGetValue(name, out fact!);
+    }
 
     /// <summary><c>lookup.name.rows</c> is a number; <c>lookup.name.Column</c> is the first row's column as text.</summary>
     public static bool TryParseLookup(string name, out string lookup, out string field)
     {
         (lookup, field) = ("", "");
+        if (string.IsNullOrEmpty(name))
+        {
+            return false;
+        }
+
         var parts = name.Split('.');
         if (parts.Length != 3 || parts[0] + "." != PlaybookFact.LookupPrefix || parts[1].Length == 0 || parts[2].Length == 0)
         {
@@ -242,6 +263,11 @@ public static class PlaybookFacts
     public static FactValue Read(string name, FactContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        if (string.IsNullOrEmpty(name))
+        {
+            return FactValue.Unknown;
+        }
+
         if (context.Given is { } given && given.TryGetValue(name, out var supplied))
         {
             return supplied;
@@ -270,13 +296,48 @@ public static class PlaybookFacts
     // No row for a user is an answer (no sign-ins), as long as the query ran and we knew who to ask about.
     private static FactValue SignIn(FactContext c, Func<SignInSummary, FactValue> read, FactValue none)
     {
-        if (!c.Ran(SourceNames.SignIns) || c.Upn is not { } upn)
+        if (!c.Ran(SourceNames.SignIns) || string.IsNullOrWhiteSpace(c.Upn))
         {
             return FactValue.Unknown;
         }
 
-        var summary = c.Enrichment!.SignIns.FirstOrDefault(s => string.Equals(s.UserPrincipalName, upn, StringComparison.OrdinalIgnoreCase));
+        var upn = c.Upn;
+        var summary = c.Enrichment!.SignIns.FirstOrDefault(s =>
+            !string.IsNullOrWhiteSpace(s.UserPrincipalName)
+            && string.Equals(s.UserPrincipalName, upn, StringComparison.OrdinalIgnoreCase));
         return summary is null ? none : read(summary);
+    }
+
+    private static string? SenderDomain(string? sender)
+    {
+        if (string.IsNullOrWhiteSpace(sender))
+        {
+            return null;
+        }
+
+        var trimmed = sender.Trim();
+        var at = trimmed.LastIndexOf('@');
+        if (at <= 0 || at >= trimmed.Length - 1)
+        {
+            return null;
+        }
+
+        var local = trimmed[..at];
+        var domain = trimmed[(at + 1)..];
+        return string.IsNullOrWhiteSpace(local) || string.IsNullOrWhiteSpace(domain) ? null : domain;
+    }
+
+    private static string? FirstNonBlank(params string?[] values)
+    {
+        foreach (var value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+        }
+
+        return null;
     }
 
     private static FactValue LevelOrUnknown(string? value, string[] levels) =>

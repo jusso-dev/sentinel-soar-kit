@@ -42,7 +42,7 @@ public static class IncidentCommentBuilder
             {
                 sb.Append("<li>").Append(E(o.Step.Describe())).Append(" on <code>").Append(E(o.Step.TargetId)).Append("</code>: ")
                     .Append(o.Result.Status).Append(". ").Append(E(o.Result.Message));
-                if (o.ApprovedBy is not null)
+                if (!string.IsNullOrWhiteSpace(o.ApprovedBy))
                 {
                     sb.Append(" Approved by ").Append(E(o.ApprovedBy)).Append('.');
                 }
@@ -74,22 +74,35 @@ public static class IncidentCommentBuilder
     public static string TruncateHtml(string html, int maxLength)
     {
         ArgumentNullException.ThrowIfNull(html);
+        if (maxLength <= 0)
+        {
+            return "";
+        }
+
         if (html.Length <= maxLength)
         {
             return html;
         }
 
-        var cut = Math.Max(0, maxLength - TruncatedSuffix.Length);
+        if (maxLength <= TruncatedSuffix.Length)
+        {
+            return TruncatedSuffix[..maxLength];
+        }
+
+        var cut = maxLength - TruncatedSuffix.Length;
         if (cut > 0 && char.IsHighSurrogate(html[cut - 1]))
         {
             cut--;
         }
 
-        var lastOpen = html.LastIndexOf('<', Math.Max(0, cut - 1));
-        var lastClose = html.LastIndexOf('>', Math.Max(0, cut - 1));
-        if (lastOpen > lastClose)
+        if (cut > 0)
         {
-            cut = lastOpen;
+            var lastOpen = html.LastIndexOf('<', cut - 1);
+            var lastClose = html.LastIndexOf('>', cut - 1);
+            if (lastOpen > lastClose)
+            {
+                cut = lastOpen;
+            }
         }
 
         if (cut > 0)
@@ -102,8 +115,17 @@ public static class IncidentCommentBuilder
             }
         }
 
+        if (cut > 0 && char.IsHighSurrogate(html[cut - 1]))
+        {
+            cut--;
+        }
+
         return html[..cut] + TruncatedSuffix;
     }
+
+    private const int MaxTagLength = 100;
+    private const string ApprovedByPrefix = "soar-approved-by:";
+    private const string SkippedPrefix = "soar-skipped:";
 
     /// <summary>Tags from DESIGN.md 5.6: <c>soar-actioned</c>, <c>soar-approved-by:&lt;upn&gt;</c>, <c>soar-skipped:&lt;reason&gt;</c>, <c>soar-failed</c>, <c>soar-dryrun</c>.</summary>
     public static IReadOnlyList<string> Tags(SoarMode mode, IReadOnlyList<StepOutcome> outcomes)
@@ -128,17 +150,17 @@ public static class IncidentCommentBuilder
                     break;
                 case ActionStatus.Succeeded:
                     tags.Add("soar-actioned");
-                    if (o.ApprovedBy is not null)
+                    if (SanitizeTagSegment(o.ApprovedBy, MaxTagLength - ApprovedByPrefix.Length) is { } approver)
                     {
-                        tags.Add($"soar-approved-by:{o.ApprovedBy.ToLowerInvariant()}");
+                        tags.Add(ApprovedByPrefix + approver.ToLowerInvariant());
                     }
 
                     break;
                 case ActionStatus.Failed:
                     tags.Add("soar-failed");
                     break;
-                case ActionStatus.Skipped when o.Result.ErrorCode is not null:
-                    tags.Add($"soar-skipped:{o.Result.ErrorCode}");
+                case ActionStatus.Skipped when SanitizeTagSegment(o.Result.ErrorCode, MaxTagLength - SkippedPrefix.Length) is { } code:
+                    tags.Add(SkippedPrefix + code);
                     break;
             }
         }
@@ -146,32 +168,71 @@ public static class IncidentCommentBuilder
         return [.. tags];
     }
 
+    private static string? SanitizeTagSegment(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value) || maxLength <= 0)
+        {
+            return null;
+        }
+
+        var sb = new StringBuilder(Math.Min(value.Length, maxLength));
+        var pendingSeparator = false;
+        foreach (var c in value)
+        {
+            if (char.IsControl(c) || char.IsWhiteSpace(c))
+            {
+                if (sb.Length > 0)
+                {
+                    pendingSeparator = true;
+                }
+
+                continue;
+            }
+
+            var needed = (pendingSeparator ? 1 : 0) + (char.IsHighSurrogate(c) ? 2 : 1);
+            if (sb.Length + needed > maxLength)
+            {
+                break;
+            }
+
+            if (pendingSeparator)
+            {
+                sb.Append('-');
+                pendingSeparator = false;
+            }
+
+            sb.Append(c);
+        }
+
+        return sb.Length == 0 ? null : sb.ToString();
+    }
+
     /// <summary>The 7.2 enrichment block: one line per user, sign-in summary, device, TI match and related incident.</summary>
     private static void AppendEnrichment(StringBuilder sb, IncidentEnrichment e)
     {
         var lines = new List<string>();
         lines.AddRange(e.Users.Select(u =>
-            $"User {u.UserPrincipalName}: {(u.AccountEnabled ? "enabled" : "disabled")}, risk {u.RiskLevel ?? "unknown"}"
+            $"User {u.UserPrincipalName ?? u.TargetId}: {(u.AccountEnabled ? "enabled" : "disabled")}, risk {u.RiskLevel ?? "unknown"}"
             + (u.Department is null ? "" : $", {u.Department}") + (u.JobTitle is null ? "" : $", {u.JobTitle}")
             + (u.DirectoryRoles.Count > 0 ? $", roles: {string.Join(", ", u.DirectoryRoles)}" : ", no directory roles")));
-        lines.AddRange(e.SignIns.Select(s =>
-            $"Sign-ins for {s.UserPrincipalName}: {s.SignIns} ({s.Failures} failed); countries {Join(s.Countries)}; IPs {Join(s.IpAddresses)}; apps {Join(s.Applications)}"
-            + (s.LastSignIn is { } last ? $"; last {last:yyyy-MM-dd HH:mm} UTC" : "")));
+        lines.AddRange(e.SignIns.Select(s => string.Create(CultureInfo.InvariantCulture,
+            $"Sign-ins for {s.UserPrincipalName}: {s.SignIns} ({s.Failures} failed); countries {Join(s.Countries)}; IPs {Join(s.IpAddresses)}; apps {Join(s.Applications)}")
+            + (s.LastSignIn is { } last ? string.Create(CultureInfo.InvariantCulture, $"; last {last:yyyy-MM-dd HH:mm} UTC") : "")));
         lines.AddRange(e.Devices.Select(d =>
             $"Device {d.ComputerDnsName ?? d.MachineId}: {d.OsPlatform ?? "unknown OS"}, risk {d.RiskScore ?? "unknown"}, exposure {d.ExposureLevel ?? "unknown"}, "
             + $"health {d.HealthStatus ?? "unknown"}, group {d.DeviceGroup ?? "none"}" + (d.Tags.Count > 0 ? $", tags {Join(d.Tags)}" : "")));
         lines.AddRange(e.ThreatIntelMatches.Select(v => $"Threat intel match on sender {v}"));
         if (e.Email is { } email)
         {
-            lines.Add($"Email: {email.Copies.Count} cop{(email.Copies.Count == 1 ? "y" : "ies")} still in mailboxes ({email.Copies.Count(c => c.IsNearCopy)} near copies)"
-                + (email.ClicksChecked ? $"; {email.Clicks.Count} click(s), {email.Clicks.Count(c => c.Reached)} reached the URL" : "; clicks not checked"));
-            var auth = email.Copies.Select(c => c.Authentication).FirstOrDefault();
+            lines.Add(string.Create(CultureInfo.InvariantCulture, $"Email: {email.Copies.Count} cop{(email.Copies.Count == 1 ? "y" : "ies")} still in mailboxes ({email.Copies.Count(c => c.IsNearCopy)} near copies)")
+                + (email.ClicksChecked ? string.Create(CultureInfo.InvariantCulture, $"; {email.Clicks.Count} click(s), {email.Clicks.Count(c => c.Reached)} reached the URL") : "; clicks not checked"));
+            var auth = email.Copies.Select(c => c.Authentication).FirstOrDefault(a => a is not null);
             if (auth is not null)
             {
                 lines.Add($"Authentication: SPF {auth.Spf ?? "?"}, DKIM {auth.Dkim ?? "?"}, DMARC {auth.Dmarc ?? "?"}, composite {auth.CompAuth ?? "?"}");
             }
 
-            lines.AddRange(email.Clicks.Where(c => c.Reached).Take(10).Select(c => $"{c.UserPrincipalName} reached {c.Url} ({c.ActionType}, {c.Timestamp:yyyy-MM-dd HH:mm} UTC)"));
+            lines.AddRange(email.Clicks.Where(c => c.Reached).Take(10).Select(c => string.Create(CultureInfo.InvariantCulture, $"{c.UserPrincipalName} reached {c.Url} ({c.ActionType}, {c.Timestamp:yyyy-MM-dd HH:mm} UTC)")));
         }
 
         lines.AddRange(e.InboxRules.Select(r =>
@@ -180,8 +241,8 @@ public static class IncidentCommentBuilder
         lines.AddRange(e.OAuthGrants.Select(g =>
             $"{g.AppName ?? g.AppId} ({g.Publisher ?? "unknown publisher"}) granted {g.ConsentType} for {g.PrincipalUpn ?? g.PrincipalId ?? "all users"}: {string.Join(' ', g.Scopes)}"
             + (g.HighRiskScopes.Count > 0 ? $". High risk: {string.Join(' ', g.HighRiskScopes)}" : "")));
-        lines.AddRange(e.RelatedIncidents.Take(10).Select(r =>
-            $"Related incident #{r.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? r.IncidentName} {r.Title} ({r.Severity}, {r.Status}, {r.CreatedTime:yyyy-MM-dd})"
+        lines.AddRange(e.RelatedIncidents.Take(10).Select(r => string.Create(CultureInfo.InvariantCulture,
+            $"Related incident #{r.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? r.IncidentName} {r.Title} ({r.Severity}, {r.Status}, {r.CreatedTime:yyyy-MM-dd})")
             + (r.SameAlerts ? ", same alerts" : "") + (r.SharedEntities is { Count: > 0 } se ? $", shares {Join(se)}" : "")));
         lines.AddRange(e.ProtectedAccounts.Select(a => $"Protected identity: {a}"));
         foreach (var lookup in e.Lookups)

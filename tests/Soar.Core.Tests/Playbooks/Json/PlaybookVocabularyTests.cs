@@ -143,10 +143,155 @@ public class PlaybookVocabularyTests
     [InlineData("not-an-email")]
     [InlineData("@bad.example")]
     [InlineData("alice@")]
+    [InlineData("  @bad.example")]
+    [InlineData("alice@   ")]
     public void Sender_domain_is_unknown_when_sender_is_not_an_email_address(string sender)
     {
         var mail = new MailMessageEntity("m1", Kit.AliceUpn, sender, "s", [], "Delivered");
         var context = new FactContext(new IncidentContext { IncidentArmId = "x", MailMessages = [mail] }, new SoarOptions()) { Mail = mail };
         Assert.False(PlaybookFacts.Read("email.senderDomain", context).Known);
+    }
+
+    [Theory]
+    [InlineData(" alice@good.example ", "good.example")]
+    [InlineData("\"a@b\"@good.example", "good.example")]
+    public void Sender_domain_trims_and_uses_last_at(string sender, string expected)
+    {
+        var mail = new MailMessageEntity("m1", Kit.AliceUpn, sender, "s", [], "Delivered");
+        var context = new FactContext(new IncidentContext { IncidentArmId = "x", MailMessages = [mail] }, new SoarOptions()) { Mail = mail };
+        Assert.Equal(expected, PlaybookFacts.Read("email.senderDomain", context).Display);
+    }
+
+    [Fact]
+    public void Object_id_only_account_does_not_match_another_user_with_null_or_empty_upn()
+    {
+        var alice = new AccountEntity(null, Kit.AliceId);
+        var incident = new IncidentContext
+        {
+            IncidentArmId = Kit.IncidentArmId,
+            Accounts = [alice],
+            Enrichment = new IncidentEnrichment
+            {
+                Sources = [SourceNames.Users],
+                Users =
+                [
+                    new UserEnrichment(Kit.BobId, null!, "Bob", "IT", "Admin", true, "high", ["Global Administrator"]),
+                    new UserEnrichment(Kit.BreakGlassId, "", "BG", "Sec", "BG", true, "high", []),
+                ],
+            },
+        };
+        var context = new FactContext(incident, new SoarOptions()) { Account = alice };
+
+        Assert.False(PlaybookFacts.Read("user.riskLevel", context).Known);
+        Assert.False(PlaybookFacts.Read("user.isAdmin", context).Known);
+        Assert.Equal(Kit.AliceId, PlaybookFacts.Read("user.name", context).Display);
+
+        // When Alice's own enrichment appears after null-UPN users, it matches Alice.
+        var withAlice = context with
+        {
+            Incident = incident with
+            {
+                Enrichment = incident.Enrichment! with
+                {
+                    Users = [.. incident.Enrichment.Users, new UserEnrichment(Kit.AliceId, Kit.AliceUpn, "Alice", "Finance", "Analyst", true, "low", [])],
+                },
+            },
+        };
+        Assert.Equal("low", PlaybookFacts.Read("user.riskLevel", withAlice).Display);
+        Assert.Equal(Kit.AliceUpn, PlaybookFacts.Read("user.name", withAlice).Display);
+    }
+
+    [Fact]
+    public void Blank_machine_id_and_blank_upn_do_not_match_enrichment_records()
+    {
+        var host = new HostEntity("  ", "  ");
+        var account = new AccountEntity(null, Kit.AliceId);
+        var incident = new IncidentContext
+        {
+            IncidentArmId = Kit.IncidentArmId,
+            Accounts = [account],
+            Hosts = [host],
+            Enrichment = new IncidentEnrichment
+            {
+                Sources = [SourceNames.Users, SourceNames.SignIns, SourceNames.Devices],
+                Users = [new UserEnrichment(Kit.AliceId, "  ", null, null, null, true, "low", [])],
+                SignIns = [new SignInSummary("  ", 99, 10, ["AU"], [], [], DateTimeOffset.UnixEpoch)],
+                Devices = [new DeviceEnrichment("  ", "ws-blank", "Windows11", "High", "High", "Active", "Servers", [])],
+            },
+        };
+        var context = new FactContext(incident, new SoarOptions()) { Account = account, Host = host };
+
+        Assert.False(PlaybookFacts.Read("signIns.count", context).Known);
+        Assert.False(PlaybookFacts.Read("device.riskScore", context).Known);
+        Assert.Equal(Kit.AliceId, PlaybookFacts.Read("user.name", context).Display);
+    }
+
+    [Fact]
+    public void Device_name_falls_back_past_blank_host_name()
+    {
+        var host = new HostEntity(Kit.Workstation, "  ");
+        var incident = new IncidentContext
+        {
+            IncidentArmId = Kit.IncidentArmId,
+            Hosts = [host],
+            Enrichment = new IncidentEnrichment
+            {
+                Sources = [SourceNames.Devices],
+                Devices = [new DeviceEnrichment(Kit.Workstation, "ws-real.contoso.com", "Windows11", "Low", "Low", "Active", null, [])],
+            },
+        };
+        var context = new FactContext(incident, new SoarOptions()) { Host = host };
+        Assert.Equal("ws-real.contoso.com", PlaybookFacts.Read("device.name", context).Display);
+    }
+
+    [Fact]
+    public void Threat_intel_fact_is_true_when_email_enrichment_found_matches_and_click_count_ignores_blank_upns()
+    {
+        var mail = new MailMessageEntity("m1", Kit.AliceUpn, null, "Sub", [], "Delivered");
+        var incident = new IncidentContext
+        {
+            IncidentArmId = Kit.IncidentArmId,
+            MailMessages = [mail],
+            Enrichment = new IncidentEnrichment
+            {
+                Sources = [SourceNames.Email],
+                ThreatIntelMatches = ["evil.example"],
+                Email = new EmailEnrichment
+                {
+                    ClicksChecked = true,
+                    Clicks =
+                    [
+                        new UrlClick("", "https://evil.example", "ClickAllowed", [], DateTimeOffset.UnixEpoch, null),
+                        new UrlClick("  ", "https://evil.example", "ClickAllowed", [], DateTimeOffset.UnixEpoch, null),
+                        new UrlClick(Kit.AliceUpn, "https://evil.example", "ClickAllowed", [], DateTimeOffset.UnixEpoch, null),
+                    ],
+                },
+            },
+        };
+        var context = new FactContext(incident, new SoarOptions());
+
+        Assert.Equal("true", PlaybookFacts.Read("incident.threatIntelMatch", context).Display);
+        Assert.Equal("1", PlaybookFacts.Read("incident.usersWhoClickedCount", context).Display);
+    }
+
+    [Fact]
+    public void Fact_lookup_helpers_handle_null_and_empty_inputs_safely()
+    {
+        var context = new FactContext(new IncidentContext { IncidentArmId = "x" }, new SoarOptions());
+        Assert.False(PlaybookFacts.TryGet(null!, out _));
+        Assert.False(PlaybookFacts.TryGet("", out _));
+        Assert.False(PlaybookFacts.TryParseLookup(null!, out _, out _));
+        Assert.False(PlaybookFacts.TryParseLookup("", out _, out _));
+        Assert.False(PlaybookFacts.Read(null!, context).Known);
+        Assert.False(PlaybookFacts.Read("", context).Known);
+        Assert.Equal(["a", "b"], FactValue.List(["a", null!, "b"]).Items);
+        Assert.Equal("ip", PlaybookFacts.IndicatorTypeName(IndicatorType.IpAddress));
+        Assert.Equal("domain", PlaybookFacts.IndicatorTypeName(IndicatorType.DomainName));
+        Assert.Equal("url", PlaybookFacts.IndicatorTypeName(IndicatorType.Url));
+        Assert.Equal("file", PlaybookFacts.IndicatorTypeName(IndicatorType.FileSha256));
+        Assert.False(context.Has((FactScope)999));
+        Assert.Single(context.Each(FactScope.Incident));
+        var noSender = new MailMessageEntity("m1", Kit.AliceUpn, null, "s", [], null);
+        Assert.False(PlaybookFacts.Read("email.senderDomain", context with { Mail = noSender }).Known);
     }
 }

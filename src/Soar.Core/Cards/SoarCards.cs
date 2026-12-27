@@ -57,6 +57,11 @@ public static class SoarCards
     public static IReadOnlyList<IReadOnlyList<PlannedStep>> SplitForApproval(IReadOnlyList<PlannedStep> steps)
     {
         ArgumentNullException.ThrowIfNull(steps);
+        if (steps.Count == 0)
+        {
+            return [];
+        }
+
         var cards = new List<List<PlannedStep>> { new() };
         foreach (var target in steps.GroupBy(s => $"{s.TargetKind}|{s.TargetId}", StringComparer.OrdinalIgnoreCase))
         {
@@ -81,9 +86,11 @@ public static class SoarCards
     public static string PowerShellQuote(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        // PowerShell also ends a single-quoted string at a curly quote; replace control characters so a pasted
-        // command stays on one line and carries no terminal escapes.
-        return "'" + string.Concat(value.Select(c => char.IsControl(c) ? " "
+        // PowerShell also ends a single-quoted string at a curly quote; replace control and Unicode line-break
+        // characters so a pasted command stays on one line, and strip format/bidi characters so text can't be spoofed.
+        return "'" + string.Concat(value.Select(c =>
+            char.IsControl(c) || c is '\u2028' or '\u2029' ? " "
+            : CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.Format ? ""
             : c is '\'' or '\u2018' or '\u2019' or '\u201A' or '\u201B' ? new string(c, 2)
             : c.ToString())) + "'";
     }
@@ -92,6 +99,8 @@ public static class SoarCards
     public static JsonObject Approval(ApprovalRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Steps);
+        ArgumentNullException.ThrowIfNull(request.Notes);
         var incident = request.Incident;
         var card = new AdaptiveCardBuilder()
             .Heading($"SOAR approval needed: {request.Severity} incident", request.Severity == IncidentSeverity.High ? "Attention" : "Warning")
@@ -115,7 +124,7 @@ public static class SoarCards
         {
             card.Heading("Block the sender (manual)", size: "Default")
                 .Text("In the Defender portal: Tenant Allow/Block List, Senders, Block. Or in Exchange Online PowerShell:", subtle: true)
-                .List(senders.Select(s => $"New-TenantAllowBlockListItems -ListType Sender -Block -Entries {PowerShellQuote(s)} -ExpirationDate {(incident?.Enrichment?.EnrichedAt ?? DateTimeOffset.UtcNow).AddDays(30):yyyy-MM-dd}"), 5, 400)
+                .List(senders.Select(s => string.Create(CultureInfo.InvariantCulture, $"New-TenantAllowBlockListItems -ListType Sender -Block -Entries {PowerShellQuote(s)} -ExpirationDate {(incident?.Enrichment?.EnrichedAt ?? DateTimeOffset.UtcNow).AddDays(30):yyyy-MM-dd}")), 5, 400)
                 .OpenUrl("Tenant Allow/Block List", TenantAllowBlockListUrl);
         }
 
@@ -188,8 +197,8 @@ public static class SoarCards
         ArgumentNullException.ThrowIfNull(report);
         var card = new AdaptiveCardBuilder()
             .Heading("SOAR weekly report")
-            .Text($"{report.From:dd MMM yyyy} to {report.To:dd MMM yyyy} (mode {report.Mode})", subtle: true)
-            .Fact("Incidents", $"{report.Incidents} (High {report.High}, Medium {report.Medium}, Low {report.Low}, Informational {report.Informational})")
+            .Text(string.Create(CultureInfo.InvariantCulture, $"{report.From:dd MMM yyyy} to {report.To:dd MMM yyyy} (mode {report.Mode})"), subtle: true)
+            .Fact("Incidents", string.Create(CultureInfo.InvariantCulture, $"{report.Incidents} (High {report.High}, Medium {report.Medium}, Low {report.Low}, Informational {report.Informational})"))
             .Fact("Actions taken", report.ActionsTaken.ToString(CultureInfo.InvariantCulture))
             .Fact("Approved", report.Approved.ToString(CultureInfo.InvariantCulture))
             .Fact("Timed out", report.TimedOut.ToString(CultureInfo.InvariantCulture))
@@ -197,7 +206,7 @@ public static class SoarCards
             .Fact("Failures", report.Failures.ToString(CultureInfo.InvariantCulture))
             .Fact("Protected skips", report.SkippedProtected.ToString(CultureInfo.InvariantCulture))
             .Fact("DryRun actions", report.DryRunActions.ToString(CultureInfo.InvariantCulture))
-            .Fact("Mean time to contain", report.MeanMinutesToContain is { } m ? $"{m:0} minutes" : "n/a");
+            .Fact("Mean time to contain", FormatMeanMinutes(report.MeanMinutesToContain));
 
         if (report.ActionsStillInDryRun.Count > 0)
         {
@@ -224,11 +233,11 @@ public static class SoarCards
         static string E(object? v) => System.Net.WebUtility.HtmlEncode(Convert.ToString(v, CultureInfo.InvariantCulture) ?? "");
         var rows = new (string, object?)[]
         {
-            ("Incidents", $"{report.Incidents} (High {report.High}, Medium {report.Medium}, Low {report.Low}, Informational {report.Informational})"),
+            ("Incidents", string.Create(CultureInfo.InvariantCulture, $"{report.Incidents} (High {report.High}, Medium {report.Medium}, Low {report.Low}, Informational {report.Informational})")),
             ("Actions taken", report.ActionsTaken), ("Approved", report.Approved), ("Timed out", report.TimedOut),
             ("Denied or refused", report.Denied), ("Failures", report.Failures), ("Protected skips", report.SkippedProtected),
             ("DryRun actions", report.DryRunActions),
-            ("Mean time to contain", report.MeanMinutesToContain is { } m ? $"{m:0} minutes" : "n/a"),
+            ("Mean time to contain", FormatMeanMinutes(report.MeanMinutesToContain)),
             ("Still in DryRun", string.Join(", ", report.ActionsStillInDryRun)),
         };
         return $"<h2>SOAR weekly report</h2><p>{E(report.From.ToString("dd MMM yyyy", CultureInfo.InvariantCulture))} to {E(report.To.ToString("dd MMM yyyy", CultureInfo.InvariantCulture))} (mode {E(report.Mode)})</p><table>"
@@ -278,21 +287,22 @@ public static class SoarCards
     {
         var lines = new List<string>();
         lines.AddRange(e.Users.Select(u =>
-            $"{u.UserPrincipalName}: {(u.AccountEnabled ? "enabled" : "disabled")}, risk {u.RiskLevel ?? "unknown"}"
+            $"{u.UserPrincipalName ?? u.TargetId}: {(u.AccountEnabled ? "enabled" : "disabled")}, risk {u.RiskLevel ?? "unknown"}"
             + (u.DirectoryRoles.Count > 0 ? $", roles {string.Join("/", u.DirectoryRoles)}" : "")
             + (u.Department is null ? "" : $", {u.Department}")));
-        lines.AddRange(e.SignIns.Select(s =>
-            $"{s.UserPrincipalName}: {s.SignIns} sign-ins ({s.Failures} failed) from {string.Join(", ", s.Countries)}"));
+        lines.AddRange(e.SignIns.Select(s => string.Create(CultureInfo.InvariantCulture,
+            $"{s.UserPrincipalName}: {s.SignIns} sign-ins ({s.Failures} failed)")
+            + (s.Countries.Count > 0 ? $" from {string.Join(", ", s.Countries)}" : "")));
         lines.AddRange(e.Devices.Select(d =>
-            $"{d.ComputerDnsName ?? d.MachineId}: {d.OsPlatform}, risk {d.RiskScore ?? "unknown"}, exposure {d.ExposureLevel ?? "unknown"}, group {d.DeviceGroup ?? "none"}"));
+            $"{d.ComputerDnsName ?? d.MachineId}: {d.OsPlatform ?? "unknown OS"}, risk {d.RiskScore ?? "unknown"}, exposure {d.ExposureLevel ?? "unknown"}, group {d.DeviceGroup ?? "none"}"));
         if (e.Email is { } email)
         {
-            lines.Add($"{email.Copies.Count} copies in mailboxes, {email.Clicks.Count(c => c.Reached)} click(s) that reached the URL");
+            lines.Add(string.Create(CultureInfo.InvariantCulture, $"{email.Copies.Count} copies in mailboxes, {email.Clicks.Count(c => c.Reached)} click(s) that reached the URL"));
         }
 
         lines.AddRange(e.InboxRules.Where(r => r.Suspicious).Select(r => $"Inbox rule \"{r.DisplayName}\" for {r.UserTarget}: {r.Summary}"));
         lines.AddRange(e.OAuthGrants.Select(g => $"{g.AppName ?? g.AppId} consented by {g.PrincipalUpn ?? g.ConsentType}: {string.Join(" ", g.HighRiskScopes)}"));
-        lines.AddRange(e.RelatedIncidents.Take(5).Select(r => $"Related: #{r.IncidentNumber} {r.Title} ({r.Status})"));
+        lines.AddRange(e.RelatedIncidents.Take(5).Select(r => string.Create(CultureInfo.InvariantCulture, $"Related: #{r.IncidentNumber} {r.Title} ({r.Status})")));
 
         if (lines.Count > 0)
         {
@@ -300,8 +310,43 @@ public static class SoarCards
         }
     }
 
-    private static string FormatDuration(TimeSpan t) =>
-        t.TotalHours >= 1 ? $"{t.TotalHours:0.#} hours" : $"{t.TotalMinutes:0} minutes";
+    private static string FormatMeanMinutes(double? minutes) =>
+        minutes is { } m && double.IsFinite(m) && m >= 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{m:0} minutes")
+            : "n/a";
 
-    private static string Tail(string armId) => armId[(armId.LastIndexOf('/') + 1)..];
+    internal static string FormatDuration(TimeSpan t)
+    {
+        if (t <= TimeSpan.Zero)
+        {
+            return "0 minutes";
+        }
+
+        if (t < TimeSpan.FromMinutes(1))
+        {
+            return "less than 1 minute";
+        }
+
+        if (t.TotalHours >= 1)
+        {
+            var hours = Math.Round(t.TotalHours, 1, MidpointRounding.AwayFromZero);
+            return hours == 1 ? "1 hour" : string.Create(CultureInfo.InvariantCulture, $"{hours:0.#} hours");
+        }
+
+        var minutes = (int)Math.Round(t.TotalMinutes, MidpointRounding.AwayFromZero);
+        return minutes >= 60 ? "1 hour"
+            : minutes == 1 ? "1 minute"
+            : string.Create(CultureInfo.InvariantCulture, $"{minutes} minutes");
+    }
+
+    internal static string Tail(string? armId)
+    {
+        if (string.IsNullOrWhiteSpace(armId))
+        {
+            return "";
+        }
+
+        var trimmed = armId.TrimEnd('/');
+        return trimmed[(trimmed.LastIndexOf('/') + 1)..];
+    }
 }

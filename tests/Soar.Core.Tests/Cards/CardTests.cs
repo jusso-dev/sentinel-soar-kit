@@ -23,6 +23,31 @@ public class CardTextTests
     public void Safe_truncates() => Assert.Equal(new string('a', 10) + "…", CardText.Safe(new string('a', 50), 10));
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(-100)]
+    public void Safe_returns_empty_for_non_positive_max(int max) =>
+        Assert.Equal("", CardText.Safe("hello world", max));
+
+    [Fact]
+    public void Safe_never_splits_surrogate_pairs_when_truncating()
+    {
+        var cut = CardText.Safe("123456789\U0001F6A8rest", 10);
+        Assert.Equal("123456789…", cut);
+        Assert.DoesNotContain(cut, char.IsSurrogate);
+
+        Assert.Equal("…", CardText.Safe("\U0001F6A8", 1));
+        Assert.Equal("12345678\U0001F6A8", CardText.Safe("12345678\U0001F6A8", 10));
+    }
+
+    [Theory]
+    [InlineData("a\u202Eb\u202Cc", "abc")]
+    [InlineData("{{\u202E{x}}", "{ { {x}}")]
+    [InlineData("a\u2028b\u2029c", "a b c")]
+    public void Safe_strips_bidi_controls_and_normalizes_unicode_line_breaks(string input, string expected) =>
+        Assert.Equal(expected, CardText.Safe(input));
+
+    [Theory]
     [InlineData("https://security.microsoft.com/incidents/1", true)]
     [InlineData("https://portal.azure.com/#asset/x", true)]
     [InlineData("http://security.microsoft.com/incidents/1", false)]
@@ -30,9 +55,16 @@ public class CardTextTests
     [InlineData("https://evil.example@portal.azure.com/incidents/1", false)]
     [InlineData("https://portal.azure.com:8443/incidents/1", false)]
     [InlineData("https://portal.azure.com/incidents/1\r\nx", false)]
+    [InlineData(" https://portal.azure.com/incidents/1", false)]
+    [InlineData("https://portal.azure.com/incidents/1 ", false)]
+    [InlineData("https://portal.azure.com/incidents/1\u202E", false)]
     [InlineData("javascript:alert(1)", false)]
     [InlineData(null, false)]
     public void Only_https_microsoft_portal_links_are_allowed(string? url, bool expected) => Assert.Equal(expected, CardText.IsSafeLink(url));
+
+    [Fact]
+    public void Overlong_link_is_rejected() =>
+        Assert.False(CardText.IsSafeLink("https://portal.azure.com/" + new string('a', 2100)));
 }
 
 public class SoarCardsTests
@@ -143,6 +175,96 @@ public class SoarCardsTests
         Assert.Contains("href=\"https://security.microsoft.com/incidents/1\"", SoarCards.NotifyHtml(safeIncident, "hi", "p"), StringComparison.Ordinal);
 
         Assert.Equal("'a b c ''d'''", SoarCards.PowerShellQuote("a\nb\u001bc 'd'"));
+        Assert.Equal("'a  b c de'", SoarCards.PowerShellQuote("a\r\nb\u2028c\u2029d\u202E\u200B\uFEFFe"));
+    }
+
+    [Fact]
+    public void Split_for_approval_returns_empty_for_no_steps() =>
+        Assert.Empty(SoarCards.SplitForApproval([]));
+
+    [Theory]
+    [InlineData(-300, "0 minutes")]
+    [InlineData(0, "0 minutes")]
+    [InlineData(30, "less than 1 minute")]
+    [InlineData(60, "1 minute")]
+    [InlineData(3580, "1 hour")]
+    [InlineData(3600, "1 hour")]
+    [InlineData(5400, "1.5 hours")]
+    public void Approval_card_formats_edge_case_durations(int seconds, string expected)
+    {
+        var card = SoarCards.Approval(new ApprovalRequest("i", Kit.IncidentArmId, "t", IncidentSeverity.Medium, [Disable], [], TimeSpan.FromSeconds(seconds), "c"));
+        Assert.Contains(expected, AllText(card), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Cards_handle_empty_and_trailing_slash_arm_ids()
+    {
+        var emptyArm = new IncidentContext { IncidentArmId = "", Title = "t", Severity = IncidentSeverity.Medium };
+        Assert.NotNull(SoarCards.Notify(emptyArm, NotifyKind.Severity, []));
+        Assert.NotNull(SoarCards.NotifyHtml(emptyArm, "hi", "p"));
+
+        var trailingSlash = emptyArm with { IncidentArmId = Kit.IncidentArmId + "/" };
+        Assert.Contains("a1b2c3d4-0001-4000-8000-000000000001", AllText(SoarCards.Notify(trailingSlash, NotifyKind.Severity, [])), StringComparison.Ordinal);
+        Assert.Contains("a1b2c3d4-0001-4000-8000-000000000001", SoarCards.NotifyHtml(trailingSlash, "hi", "p"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(-5.0)]
+    public void Report_renders_na_for_invalid_mean_minutes(double badMinutes)
+    {
+        var report = new WeeklyReport(DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddDays(7),
+            1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, badMinutes, [], "DryRun", []);
+        Assert.Contains("n/a", AllText(SoarCards.Report(report)), StringComparison.Ordinal);
+        Assert.Contains("<td>n/a</td>", SoarCards.ReportHtml(report), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Adaptive_card_builder_clamps_negative_list_cap_and_clones_submit_data()
+    {
+        var data = new JsonObject { ["action"] = "approve" };
+        var card = new AdaptiveCardBuilder()
+            .List(["one", "two"], maxItems: -5)
+            .Submit("A", data)
+            .Submit("B", data)
+            .Build();
+
+        Assert.Contains("… and 2 more", AllText(card), StringComparison.Ordinal);
+        Assert.Equal(2, card["actions"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public void Notify_card_and_html_render_full_enrichment_and_devices()
+    {
+        var incident = Fixtures.Incident("device-malware") with
+        {
+            Enrichment = new IncidentEnrichment
+            {
+                Sources = ["users", "sign-ins", "devices", "email", "inbox rules", "oauth grants", "related incidents"],
+                Users = [new(Kit.AliceId, Kit.AliceUpn, "Alice", "Finance", "CFO", true, "high", ["Global Administrator"])],
+                SignIns = [new(Kit.AliceUpn, 5, 2, [], [], [], DateTimeOffset.UnixEpoch)],
+                Devices = [new(Kit.Workstation, "ws-0042", null, "High", "Medium", "Active", "Workstations", [])],
+                Email = new EmailEnrichment
+                {
+                    Copies = [new("73ca4154-58d8-43d0-a890-08dc18c52e6d", Kit.AliceUpn, "a@b.example", "Sub", [], "Inbox", EmailAuthResult.Unknown, null, false)],
+                    ClicksChecked = true,
+                    Clicks = [new(Kit.AliceUpn, "https://bad.example", "ClickAllowed", [], DateTimeOffset.UnixEpoch, null)],
+                },
+                InboxRules = [new(Kit.AliceId, "r1", "Hide", true, true, ["external"], "forward")],
+                OAuthGrants = [new("g1", "app-1", "App", null, "sp", "res", "Principal", Kit.AliceId, Kit.AliceUpn, ["Mail.Read"], ["Mail.Read"])],
+                RelatedIncidents = [new("r-1", 55, "Other", "High", "Active", DateTimeOffset.UnixEpoch, null)],
+            },
+        };
+
+        var cardText = AllText(SoarCards.Notify(incident, NotifyKind.Playbook, ["n1"], "Alert message", "pb-1", priority: true));
+        Assert.Contains("unknown OS", cardText, StringComparison.Ordinal);
+        Assert.Contains("1 copies in mailboxes, 1 click(s)", cardText, StringComparison.Ordinal);
+        Assert.Contains("Related: #55 Other", cardText, StringComparison.Ordinal);
+        Assert.DoesNotContain("failed) from ", cardText, StringComparison.Ordinal);
+
+        var html = SoarCards.NotifyHtml(incident, "Alert message", "pb-1");
+        Assert.Contains("WS-0042.corp.contoso.com", html, StringComparison.Ordinal);
     }
 }
 

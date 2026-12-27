@@ -168,4 +168,84 @@ public class BusinessHoursTests
         Assert.True(hours.IsWithin(monday.AddHours(8)));
         Assert.False(hours.IsWithin(monday.AddHours(18)));
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Empty_or_null_time_zone_counts_as_inside_business_hours(string? timeZone)
+    {
+        var hours = new BusinessHoursOptions { TimeZone = timeZone! };
+        Assert.True(hours.IsWithin(SaturdayNoonUtc));
+    }
+
+    [Theory]
+    [InlineData(18, 8)]
+    [InlineData(8, 8)]
+    [InlineData(-1, 18)]
+    [InlineData(8, 25)]
+    public void Invalid_start_or_end_window_counts_as_inside_business_hours(int startHour, int endHour)
+    {
+        var hours = new BusinessHoursOptions
+        {
+            Start = TimeSpan.FromHours(startHour),
+            End = TimeSpan.FromHours(endHour),
+        };
+        Assert.True(hours.IsWithin(SaturdayNoonUtc));
+    }
+
+    [Fact]
+    public void Full_day_window_and_null_days_work_on_weekdays_only()
+    {
+        var hours = new BusinessHoursOptions { Start = TimeSpan.Zero, End = TimeSpan.FromHours(24), Days = null! };
+        var monday = new DateTimeOffset(2026, 11, 16, 23, 59, 0, TimeSpan.Zero);
+        Assert.True(hours.IsWithin(monday));
+        Assert.False(hours.IsWithin(SaturdayNoonUtc));
+    }
+
+    [Fact]
+    public void Option_bounds_clamp_invalid_values_defensively()
+    {
+        var fanOut = new FanOutOptions { MaxUsers = -5, MaxDevices = -1, MaxIndicators = -100 };
+        Assert.Equal((0, 0, 0), (fanOut.MaxUsers, fanOut.MaxDevices, fanOut.MaxIndicators));
+
+        var phishing = new PhishingOptions { MaxCopies = -10 };
+        Assert.Equal(0, phishing.MaxCopies);
+        phishing.MaxCopies = int.MaxValue;
+        Assert.Equal(10_000, phishing.MaxCopies);
+
+        var indicators = new IndicatorOptions { ExpiryDays = 0 };
+        Assert.Equal(1, indicators.ExpiryDays);
+        indicators.ExpiryDays = 5000;
+        Assert.Equal(365, indicators.ExpiryDays);
+
+        var enrichment = new EnrichmentOptions { MaxEntities = -5 };
+        Assert.Equal(1, enrichment.MaxEntities);
+        enrichment.MaxEntities = 9999;
+        Assert.Equal(500, enrichment.MaxEntities);
+
+        var approvals = new ApprovalOptions { HighSeverityTimeout = TimeSpan.Zero, DefaultTimeout = TimeSpan.FromMinutes(-5) };
+        Assert.Equal(TimeSpan.FromMinutes(30), approvals.TimeoutFor(IncidentSeverity.High));
+        Assert.Equal(TimeSpan.FromHours(4), approvals.TimeoutFor(IncidentSeverity.Medium));
+    }
+
+    [Fact]
+    public void Known_benign_dry_run_and_soar_options_handle_edge_values()
+    {
+        var now = new DateTimeOffset(2026, 11, 16, 9, 0, 0, TimeSpan.Zero);
+        var rule = new KnownBenignRule { AlertNamePattern = "Test*", AddedOn = now.AddDays(1) };
+        Assert.True(rule.IsInDryRun(now, TimeSpan.FromDays(-10)));
+
+        var maxRule = new KnownBenignRule { AlertNamePattern = "Test*", AddedOn = DateTimeOffset.MaxValue.AddDays(-1) };
+        Assert.True(maxRule.IsInDryRun(now, TimeSpan.FromDays(14)));
+
+        var nullTitle = new IncidentContext { IncidentArmId = "x", Title = null!, Alerts = [], AlertCount = 0 };
+        Assert.False(rule.Explains(nullTitle));
+
+        var options = new SoarOptions { Actions = null!, QuickWins = null! };
+        Assert.True(options.IsActionEnabled(ActionNames.DisableUser));
+        Assert.True(options.IsQuickWinEnabled(QuickWins.Phishing));
+        Assert.True(options.IsActionEnabled(""));
+        Assert.True(options.IsQuickWinEnabled(""));
+    }
 }
