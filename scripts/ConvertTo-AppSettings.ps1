@@ -80,7 +80,7 @@ $secretValuePatterns = [ordered]@{
     'an Entra client secret'   = '\b[A-Za-z0-9_.~-]{3}\dQ~[A-Za-z0-9_.~-]{31,34}\b'
     'a GitHub token'           = '\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b'
 }
-$keyVaultReference = '^@Microsoft\.KeyVault\(.+\)$'
+$keyVaultReference = '(?i)^@Microsoft\.KeyVault\((SecretUri=https://[a-z0-9-]+\.(vault|managedhsm)\.(azure\.net|usgovcloudapi\.net|azure\.cn)/secrets/[a-z0-9-]+(/[a-z0-9-]+)?/?|VaultName=[a-z0-9-]+;SecretName=[a-z0-9-]+(;SecretVersion=[a-z0-9-]+)?)\)$'
 
 function Split-KeyWord {
     param([string] $Name)

@@ -87,6 +87,18 @@ Describe 'New-ProtectedGroups' {
         Mock Get-MgContext { New-FakeContext -TenantId '99999999-9999-9999-9999-999999999999' }
         { & $script:Script @script:P } | Should -Throw '*expected*'
     }
+
+    It 'URL-encodes group names with ampersands and quotes in OData filters' {
+        $result = & $script:Script @script:P -ProtectedGroupName "SOAR R&D's Protected"
+        ($result | Where-Object Group -EQ "SOAR R&D's Protected").ObjectId | Should -Not -BeNullOrEmpty
+        $second = & $script:Script @script:P -ProtectedGroupName "SOAR R&D's Protected"
+        ($second | Where-Object Group -EQ "SOAR R&D's Protected").Actions | Should -Contain 'group exists'
+    }
+
+    It 'refuses repeated Graph nextLink cycles' {
+        Mock Invoke-MgGraphRequest { @{ value = @(); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/groups?$skiptoken=loop' } }
+        { & $script:Script @script:P } | Should -Throw '*repeated Graph @odata.nextLink*'
+    }
 }
 
 AfterAll { Remove-SoarTestGlobal }

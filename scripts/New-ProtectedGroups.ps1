@@ -91,7 +91,8 @@ foreach ($definition in $definitions) {
     $name = $definition.Name
     $actions = [System.Collections.Generic.List[string]]::new()
     $escapedName = $name.Replace("'", "''")
-    $existing = @(Get-SoarGraphAll -Uri "v1.0/groups?`$filter=displayName eq '$escapedName'&`$select=id,displayName,securityEnabled,mailEnabled,isAssignableToRole,groupTypes")
+    $filter = [uri]::EscapeDataString("displayName eq '$escapedName'")
+    $existing = @(Get-SoarGraphAll -Uri "v1.0/groups?`$filter=$filter&`$select=id,displayName,securityEnabled,mailEnabled,isAssignableToRole,groupTypes")
     if ($existing.Count -gt 1) {
         throw "Found $($existing.Count) groups named '$name'. Remove the duplicates first."
     }

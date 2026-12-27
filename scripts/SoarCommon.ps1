@@ -55,7 +55,14 @@ function Get-SoarGraphAll {
     param([Parameter(Mandatory)] [string] $Uri)
 
     $next = $Uri
+    $visited = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $pages = 0
+    $maxPages = 200
     while ($next) {
+        $pages++
+        if ($pages -gt $maxPages) {
+            throw "Graph paging exceeded $maxPages pages."
+        }
         $page = Invoke-MgGraphRequest -Method GET -Uri $next -OutputType HashTable
         if ($page.ContainsKey('value')) {
             foreach ($item in @($page['value'])) { $item }
@@ -67,6 +74,9 @@ function Get-SoarGraphAll {
                 if ($parsed.Scheme -ne 'https' -or -not $parsed.IsDefaultPort -or $parsed.Host -notmatch '^(graph\.microsoft\.(com|us|de)|dod-graph\.microsoft\.us|microsoftgraph\.chinacloudapi\.cn)$') {
                     throw "Refusing Graph @odata.nextLink outside Microsoft Graph."
                 }
+            }
+            if (-not $visited.Add($next)) {
+                throw 'Refusing repeated Graph @odata.nextLink.'
             }
         }
     }

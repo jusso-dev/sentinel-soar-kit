@@ -157,8 +157,14 @@ Describe 'ConvertTo-AppSettings' {
         }
 
         It 'allows a Key Vault reference under a secret-looking key' {
-            $s = Convert-Json '{"ti":{"apiKey":"@Microsoft.KeyVault(SecretUri=https://kv.vault.azure.net/secrets/ti-key/)"}}'
+            $s = Convert-Json '{"ti":{"apiKey":"@Microsoft.KeyVault(SecretUri=https://kv.vault.azure.net/secrets/ti-key/)","token":"@Microsoft.KeyVault(VaultName=kv;SecretName=tok)"}}'
             $s['Soar__ti__apiKey'] | Should -Match '^@Microsoft\.KeyVault'
+            $s['Soar__ti__token'] | Should -Match '^@Microsoft\.KeyVault'
+        }
+
+        It 'refuses malformed Key Vault references that hide plaintext values' {
+            { Convert-Json '{"ti":{"apiKey":"@Microsoft.KeyVault(not-a-real-reference)"}}' } | Should -Throw '*looks like a secret*'
+            { Convert-Json '{"ti":{"url":"@Microsoft.KeyVault(https://evil.example/x?sig=abc)"}}' } | Should -Throw '*looks like a SAS signature*'
         }
 
         It 'refuses a value that looks like <Kind> under an innocent key' -ForEach @(

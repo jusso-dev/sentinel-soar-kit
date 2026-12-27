@@ -74,7 +74,8 @@ $actions = [System.Collections.Generic.List[string]]::new()
 
 # 1. Application. Matched by display name; more than one is ambiguous and needs a human.
 $escapedName = $DisplayName.Replace("'", "''")
-$apps = @(Get-SoarGraphAll -Uri "v1.0/applications?`$filter=displayName eq '$escapedName'&`$select=id,appId,displayName,signInAudience,identifierUris,appRoles,api")
+$filter = [uri]::EscapeDataString("displayName eq '$escapedName'")
+$apps = @(Get-SoarGraphAll -Uri "v1.0/applications?`$filter=$filter&`$select=id,appId,displayName,signInAudience,identifierUris,appRoles,api")
 if ($apps.Count -gt 1) {
     throw "Found $($apps.Count) applications named '$DisplayName'. Remove the duplicates or pass -DisplayName."
 }

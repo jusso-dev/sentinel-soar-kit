@@ -111,6 +111,13 @@ Describe 'New-ResponderAppRegistration' {
         $json = & $script:Script @script:P -AsJson
         ($json | ConvertFrom-Json).ResponderAppIdUri | Should -Be 'api://soar-responder-contoso'
     }
+
+    It 'URL-encodes display names containing ampersands and quotes' {
+        $first = & $script:Script @script:P -DisplayName "soar R&D's responder"
+        $second = & $script:Script @script:P -DisplayName "soar R&D's responder"
+        $second.ResponderAppClientId | Should -Be $first.ResponderAppClientId
+        $second.Actions | Should -Be @('no change')
+    }
 }
 
 AfterAll { Remove-SoarTestGlobal }

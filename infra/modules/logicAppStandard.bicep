@@ -156,6 +156,7 @@ resource app 'Microsoft.Web/sites@2024-11-01' = {
       // Deployment goes through the private endpoint from the runner (10.7). tier none deploys from anywhere.
       scmIpSecurityRestrictionsUseMain: false
       scmIpSecurityRestrictionsDefaultAction: isPrivate ? 'Deny' : 'Allow'
+      cors: { allowedOrigins: [] }
     }
   }
 }

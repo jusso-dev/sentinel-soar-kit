@@ -317,3 +317,25 @@ $global:LASTEXITCODE = 0
         @($global:SoarTestAz | Where-Object { $_ -like '*upload*' }).Count | Should -Be 0
     }
 }
+
+Describe 'Get-DeploymentState' {
+    It 'breaks same-second status ties using the numeric status ID' {
+        $ghStub = Join-Path $TestDrive 'gh'
+        Set-Content -LiteralPath $ghStub -Value @'
+#!/bin/sh
+case "$2" in
+  */deployments\?*) printf '[{"id":42,"sha":"abc123","created_at":"2026-12-01T00:00:00Z"}]\n' ;;
+  */statuses*)      printf '[{"id":200,"state":"success","created_at":"2026-12-01T00:00:05Z"},{"id":100,"state":"in_progress","created_at":"2026-12-01T00:00:05Z"}]\n' ;;
+esac
+'@
+        chmod +x $ghStub
+        $oldPath = $env:PATH
+        try {
+            $env:PATH = "$TestDrive$([System.IO.Path]::PathSeparator)$oldPath"
+            $json = & (Join-Path $script:ScriptsRoot 'Get-DeploymentState.ps1') -Repository 'owner/repo' -Environments @('acme-prod')
+            $parsed = $json | ConvertFrom-Json -AsHashtable
+            $parsed['acme-prod'][0]['state'] | Should -Be 'success'
+        }
+        finally { $env:PATH = $oldPath }
+    }
+}

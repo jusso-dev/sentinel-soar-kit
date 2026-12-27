@@ -192,6 +192,7 @@ All settings are app settings with `__` as the separator. Client values come fro
 | `Soar__Mode` | `DryRun` | Kill switch |
 | `Soar__TenantId` | none | Client tenant. Callers from other tenants get 403. Required. |
 | `Soar__Callers__AllowedAppIds__0..n` | none | Logic App managed identity app IDs. Required. Deployments set index 100 (the Logic App) and 101 (the smoke test), so they add to `callers.allowedAppIds` in the config. |
+| `Soar__Callers__AllowedWorkspaceResourceId` | none | Sentinel workspace ARM resource ID. When set (always set by `infra/main.bicep`), incidents from any other workspace are refused with 403. |
 | `Soar__Callers__RequiredRole` | `Responder.Invoke` | App role the caller must hold |
 | `Soar__Callers__AllowUnauthenticatedLocal` | `false` | Skip the caller check. Development only. |
 | `Soar__Actions__<Key>__Enabled` | `true` | Per-action switch, for example `IsolateDevice` |
@@ -240,14 +241,14 @@ Body: the Sentinel incident trigger payload, unchanged. `playbookType` is one of
 |---|---|
 | 202 | Started, or already started for this incident and playbook |
 | 400 | Not a Sentinel incident payload |
-| 401 / 403 | No principal / principal refused |
+| 401 / 403 | No principal / principal or Sentinel workspace refused |
 | 404 | Unknown playbook type |
 | 413 | Body over 4 MB |
 | 503 | `respond-playbooks` only: the playbooks couldn't be loaded. The Logic App tries again |
 
 ### `POST /api/approvals/{instanceId}`
 
-Body: `{"approved": true, "responderUpn": "user@tenant", "comment": "optional"}`. Returns 202, or 404 when no orchestration with that ID is waiting. The responder re-checks the approver before acting.
+Body: `{"approved": true, "responderUpn": "user@tenant", "comment": "optional"}` (max 64 KB; returns 413 if larger). Returns 202, or 404 when no orchestration with that ID is waiting. The responder re-checks the approver before acting.
 
 ### Approval workflow request
 

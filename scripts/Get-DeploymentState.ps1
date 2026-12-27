@@ -43,15 +43,17 @@ function Invoke-GitHubApi {
     return ($output -join "`n") | ConvertFrom-Json -AsHashtable
 }
 
+$invariant = [cultureinfo]::InvariantCulture
 $state = [ordered]@{}
 foreach ($name in $Environments | Sort-Object -Unique) {
     $deployments = @(Invoke-GitHubApi "repos/$Repository/deployments?environment=$([uri]::EscapeDataString($name))&per_page=$Last")
-    $state[$name] = @($deployments | Sort-Object { [datetime]$_.created_at } -Descending | ForEach-Object {
-            # The API doesn't promise an order, so take the latest by time. No status yet means it's just been created.
-            $latest = @(Invoke-GitHubApi "repos/$Repository/deployments/$($_.id)/statuses?per_page=100") | Sort-Object { [datetime]$_.created_at }, id | Select-Object -Last 1
-            $created = ([datetime]$_.created_at).ToUniversalTime().ToString('o')
+    $state[$name] = @($deployments | Sort-Object { [datetimeoffset]::Parse($_.created_at, $invariant) } -Descending | ForEach-Object {
+            # The API doesn't promise an order, so take the latest by time, breaking same-second ties by status ID. No status yet means it's just been created.
+            $latest = @(Invoke-GitHubApi "repos/$Repository/deployments/$($_.id)/statuses?per_page=100") |
+                Sort-Object { [datetimeoffset]::Parse($_.created_at, $invariant) }, { [long]$_['id'] } | Select-Object -Last 1
+            $created = [datetimeoffset]::Parse($_.created_at, $invariant).ToUniversalTime().ToString('o', $invariant)
             [ordered]@{ sha = $_.sha; state = $latest ? $latest.state : 'pending'; createdAt = $created
-                updatedAt = $latest ? ([datetime]$latest.created_at).ToUniversalTime().ToString('o') : $created }
+                updatedAt = $latest ? [datetimeoffset]::Parse($latest.created_at, $invariant).ToUniversalTime().ToString('o', $invariant) : $created }
         })
 }
 return ConvertTo-Json -InputObject $state -Depth 5

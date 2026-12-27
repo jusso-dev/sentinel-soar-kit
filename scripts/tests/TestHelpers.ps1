@@ -164,8 +164,10 @@ function Invoke-FakeGraph {
             $Directory.ServicePrincipals.Add($sp)
             return Copy-Plain $sp
         }
-        "^applications\?\`$filter=displayName eq '([^']+)'" {
-            $name = $Matches[1]
+        '^applications\?\$filter=([^&]+)' {
+            $filter = [uri]::UnescapeDataString($Matches[1])
+            if ($filter -notmatch "^displayName eq '((?:[^']|'')+)'$") { throw "Fake Graph: unsupported applications filter $filter" }
+            $name = $Matches[1].Replace("''", "'")
             return Get-FakePage -Directory $Directory -Uri $Uri -Items @($Directory.Applications | Where-Object { $_.displayName -eq $name })
         }
         '^applications/([^/?]+)$' {
@@ -186,8 +188,10 @@ function Invoke-FakeGraph {
             $Directory.Applications.Add($app)
             return Copy-Plain $app
         }
-        "^groups\?\`$filter=displayName eq '([^']+)'" {
-            $name = $Matches[1]
+        '^groups\?\$filter=([^&]+)' {
+            $filter = [uri]::UnescapeDataString($Matches[1])
+            if ($filter -notmatch "^displayName eq '((?:[^']|'')+)'$") { throw "Fake Graph: unsupported groups filter $filter" }
+            $name = $Matches[1].Replace("''", "'")
             return Get-FakePage -Directory $Directory -Uri $Uri -Items @($Directory.Groups | Where-Object { $_.displayName -eq $name })
         }
         '^groups/([^/?]+)/members/\$ref$' {
