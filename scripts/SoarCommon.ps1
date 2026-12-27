@@ -64,10 +64,11 @@ function Get-SoarGraphAll {
             throw "Graph paging exceeded $maxPages pages."
         }
         $page = Invoke-MgGraphRequest -Method GET -Uri $next -OutputType HashTable
-        if ($page -isnot [System.Collections.IDictionary]) { break }
-        if ($page.ContainsKey('value')) {
-            foreach ($item in @($page['value'])) { $item }
+        # A page that can't be read isn't the end of the list. The drift check would call a short list complete.
+        if ($page -isnot [System.Collections.IDictionary] -or -not $page.ContainsKey('value')) {
+            throw "Graph returned a page without a value list for $(($Uri -split '\?')[0])."
         }
+        foreach ($item in @($page['value'])) { $item }
         $next = $page['@odata.nextLink']
         if ($next) {
             $nextText = [string]$next

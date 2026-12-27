@@ -212,6 +212,24 @@ Describe 'Set-KillSwitch' {
             foreach ($call in $global:SoarTestAzCalls) { $call | Should -Contain $global:SoarTestSub }
         }
 
+        It 'accepts a subscription name as Azure allows it (<Name>)' -ForEach @(
+            @{ Name = 'Contoso (Prod), AU' }
+            @{ Name = 'Pay-As-You-Go' }
+            @{ Name = "Soci$([char]0xE9)t$([char]0xE9) d'essai" }
+        ) {
+            $null = & $script:Script @script:Fn -Mode Off -Subscription $Name
+            foreach ($call in $global:SoarTestAzCalls) { $call | Should -Contain $Name }
+        }
+
+        It 'refuses a subscription az or a shell would misread (<Name>)' -ForEach @(
+            @{ Name = '--debug' }
+            @{ Name = '@file' }
+            @{ Name = 'a & b' }
+            @{ Name = "a`n" }
+        ) {
+            { & $script:Script @script:Fn -Mode Off -Subscription $Name } | Should -Throw '*Use the subscription ID*'
+        }
+
         It 'requires -FunctionAppName' {
             { & $script:Script -Client contoso -ResourceGroup rg-soar-prod -Mode Off -Confirm:$false } | Should -Throw '*-FunctionAppName*'
         }
@@ -295,6 +313,33 @@ Describe 'Set-KillSwitch' {
                 return $null
             }
             { & $script:Script @script:RuleParams -Mode Off } | Should -Throw '*repeated automation rules nextLink*'
+        }
+
+        It 'still disables the other rules when one fails, then says which is left' {
+            $second = @{ name = 'r5'; etag = '"e5"'; properties = @{ displayName = 'SOAR respond-device'; order = 5
+                    triggeringLogic = @{ isEnabled = $true; triggersOn = 'Incidents'; triggersWhen = 'Created' }
+                    actions = $global:SoarTestRules[0]['properties']['actions'] } }
+            $global:SoarTestRules += $second
+            $global:SoarTestPuts = [System.Collections.Generic.List[string]]::new()
+            Mock Invoke-SoarAzCli {
+                if ($Arguments[0] -eq 'account') { return $global:SoarTestSub }
+                if ($Arguments -contains 'get') { return @{ value = $global:SoarTestRules } }
+                $url = $Arguments | Where-Object { $_ -like 'https://*' }
+                if ($url -like '*/r1?*') { throw 'az rest failed (1): Conflict' }
+                $global:SoarTestPuts.Add($url)
+            }
+            { & $script:Script @script:RuleParams -Mode Off } | Should -Throw '1 automation rule(s) are still enabled*LogicApps*SOAR respond-user: *Conflict*'
+            $global:SoarTestPuts.Count | Should -Be 1
+            $global:SoarTestPuts[0] | Should -BeLike '*/r5?*'
+        }
+
+        It 'fails when the list of rules cannot be read, rather than say there are none (<Name>)' -ForEach @(
+            @{ Name = 'empty'; Page = $null }
+            @{ Name = 'no value'; Page = @{ error = 'x' } }
+        ) {
+            $global:SoarTestPage = $Page
+            Mock Invoke-SoarAzCli { if ($Arguments[0] -eq 'account') { return $global:SoarTestSub }; return $global:SoarTestPage }
+            { & $script:Script @script:RuleParams -Mode Off } | Should -Throw "*couldn't be read*"
         }
 
         It 'refuses unexpected automation rule names containing path characters' {

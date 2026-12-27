@@ -279,8 +279,20 @@ Describe 'Get-SoarGraphAll' {
         { Get-SoarGraphAll -Uri 'v1.0/users' | Out-Null } | Should -Throw '*unexpected relative Graph @odata.nextLink*'
     }
 
-    It 'stops cleanly when a Graph page is null' {
-        Mock Invoke-MgGraphRequest { $null }
+    It 'fails rather than return a short list when a page has no value (<Name>)' -ForEach @(
+        @{ Name = 'null'; Page = $null }
+        @{ Name = 'no value'; Page = @{ error = 'x' } }
+    ) {
+        $global:SoarTestPage = $Page
+        Mock Invoke-MgGraphRequest {
+            if ($Uri -like '*skiptoken*') { return $global:SoarTestPage }
+            @{ value = @(@{ id = '1' }); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/users?$skiptoken=1' }
+        }
+        { Get-SoarGraphAll -Uri 'v1.0/users?$select=id' | Out-Null } | Should -Throw '*without a value list for v1.0/users.'
+    }
+
+    It 'returns nothing for an empty collection' {
+        Mock Invoke-MgGraphRequest { @{ value = @() } }
         @(Get-SoarGraphAll -Uri 'v1.0/users').Count | Should -Be 0
     }
 }

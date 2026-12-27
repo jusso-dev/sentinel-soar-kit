@@ -74,7 +74,8 @@ param(
     [ValidatePattern('^[-\w\._\(\)]{1,90}$')]
     [string] $ResourceGroup,
 
-    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}$')]
+    # Names can hold brackets, commas and accents, as in "Contoso (Prod)". Only what a shell or az would misread is refused.
+    [ValidatePattern('^[^\s@/\\"%&|<>^;-][^/\\"%&|<>^;\r\n]{0,127}\z', ErrorMessage = 'That subscription name has a character this script refuses. Use the subscription ID.')]
     [string] $Subscription,
 
     [ValidateSet('AppSetting', 'AutomationRules', 'LogicApps')]
@@ -286,7 +287,10 @@ switch ($Level) {
         $pages = 0
         $maxPages = 200
         $page = Invoke-SoarAzCli -Arguments (@('rest', '--method', 'get', '--url', "$base`?api-version=$sentinelApi") + $common)
-        while ($page) {
+        while ($true) {
+            if ($page -isnot [System.Collections.IDictionary] -or -not $page.ContainsKey('value')) {
+                throw "The list of automation rules on $WorkspaceName couldn't be read, so nothing was changed. To stop everything now, use -Level LogicApps."
+            }
             $pages++
             if ($pages -gt $maxPages) {
                 throw "Automation rules paging exceeded $maxPages pages."
@@ -305,7 +309,7 @@ switch ($Level) {
                 }
                 $page = Invoke-SoarAzCli -Arguments (@('rest', '--method', 'get', '--url', $nextText) + $common)
             }
-            else { $page = $null }
+            else { break }
         }
 
         # Only rules that run one of this client's SOAR playbooks. Logic App Standard workflows are addressed as
@@ -324,6 +328,8 @@ switch ($Level) {
             break
         }
 
+        # One rule that won't change mustn't leave the rest running, so try them all and then fail.
+        $failed = [System.Collections.Generic.List[string]]::new()
         foreach ($rule in $ours) {
             $display = $rule['properties']['displayName']
             $isEnabled = [bool]$rule['properties']['triggeringLogic']['isEnabled']
@@ -332,29 +338,35 @@ switch ($Level) {
                 continue
             }
             if ($PSCmdlet.ShouldProcess("automation rule '$display'", ($enable ? 'Enable' : 'Disable') + " (client $Client)")) {
-                $ruleName = "$($rule['name'])"
-                if ($ruleName -notmatch '^[A-Za-z0-9_-]{1,128}$') {
-                    throw "Unexpected automation rule name '$ruleName'."
-                }
-                $rule['properties']['triggeringLogic']['isEnabled'] = $enable
-                $body = @{ etag = $rule['etag']; properties = @{
-                        displayName     = $rule['properties']['displayName']
-                        order           = $rule['properties']['order']
-                        triggeringLogic = $rule['properties']['triggeringLogic']
-                        actions         = $rule['properties']['actions']
-                    }
-                } | ConvertTo-Json -Depth 30 -Compress
-                $bodyFile = New-TemporaryFile
                 try {
-                    Set-Content -LiteralPath $bodyFile -Value $body -NoNewline
-                    $null = Invoke-SoarAzCli -Arguments (@('rest', '--method', 'put', '--url', "$base/$ruleName`?api-version=$sentinelApi",
-                            '--body', "@$bodyFile", '-o', 'none') + $common)
+                    $ruleName = "$($rule['name'])"
+                    if ($ruleName -notmatch '^[A-Za-z0-9_-]{1,128}$') {
+                        throw "Unexpected automation rule name '$ruleName'."
+                    }
+                    $rule['properties']['triggeringLogic']['isEnabled'] = $enable
+                    $body = @{ etag = $rule['etag']; properties = @{
+                            displayName     = $rule['properties']['displayName']
+                            order           = $rule['properties']['order']
+                            triggeringLogic = $rule['properties']['triggeringLogic']
+                            actions         = $rule['properties']['actions']
+                        }
+                    } | ConvertTo-Json -Depth 30 -Compress
+                    $bodyFile = New-TemporaryFile
+                    try {
+                        Set-Content -LiteralPath $bodyFile -Value $body -NoNewline
+                        $null = Invoke-SoarAzCli -Arguments (@('rest', '--method', 'put', '--url', "$base/$ruleName`?api-version=$sentinelApi",
+                                '--body', "@$bodyFile", '-o', 'none') + $common)
+                    }
+                    finally { Remove-Item -LiteralPath $bodyFile -Force }
+                    $result.Changed += $display
                 }
-                finally { Remove-Item -LiteralPath $bodyFile -Force }
-                $result.Changed += $display
+                catch { $failed.Add("${display}: $($_.Exception.Message)") }
             }
         }
         Write-Host "Automation rules on ${WorkspaceName}: $($result.Changed.Count) changed, $($result.Unchanged.Count) already $($enable ? 'enabled' : 'disabled')."
+        if ($failed.Count -gt 0) {
+            throw "$($failed.Count) automation rule(s) are still $($enable ? 'disabled' : 'enabled'). Run this again$($enable ? '' : ', or use -Level LogicApps to stop everything').`n$($failed -join "`n")"
+        }
     }
 
     'LogicApps' {
