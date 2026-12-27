@@ -56,7 +56,16 @@ public sealed class TableIdempotencyStore(TableClient table) : IIdempotencyStore
     public Task ReleaseAsync(string key, string owner, CancellationToken ct) =>
         TableLeases.ReleaseAsync(table, ClaimPartition(key), key, owner, ct);
 
-    private static string Partition(string key) => key[..2];
+    private static string Partition(string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        if (key.Length < 2)
+        {
+            throw new ArgumentException("Idempotency key must be at least 2 characters.", nameof(key));
+        }
 
-    private static string ClaimPartition(string key) => "doing-" + key[..2];
+        return key[..2];
+    }
+
+    private static string ClaimPartition(string key) => "doing-" + Partition(key);
 }

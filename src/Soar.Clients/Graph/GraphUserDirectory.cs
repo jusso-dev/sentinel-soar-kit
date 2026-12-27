@@ -17,11 +17,18 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
             return null;
         }
 
+        var id = Str(node, "id");
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            throw new ApiException("Graph user has no id.");
+        }
+
         return new DirectoryUser(
-            (string?)node["id"] ?? throw new ApiException("Graph user has no id."),
-            (string?)node["userPrincipalName"] ?? "",
-            (bool?)node["accountEnabled"] ?? false,
-            (string?)node["displayName"]);
+            id,
+            Str(node, "userPrincipalName") ?? "",
+            // Graph leaves this out when a permission is missing. Reading that as "disabled" would make disable-user skip a live account.
+            Bool(node, "accountEnabled") ?? throw new ApiException("Graph user has no accountEnabled."),
+            Str(node, "displayName"));
     }
 
     /// <summary><c>POST /users/{id}/checkMemberGroups</c>: transitive, covers nested groups.</summary>
@@ -29,7 +36,7 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
     {
         var node = await PostQueryAsync($"users/{Segment(userId)}/checkMemberGroups",
             new { groupIds = new[] { groupId } }, ct).ConfigureAwait(false);
-        return node?["value"]?.AsArray().Any(v => string.Equals((string?)v, groupId, StringComparison.OrdinalIgnoreCase)) == true;
+        return RequiredItems(node, "value").Any(v => string.Equals(Str(v), groupId, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -49,9 +56,9 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
         for (var pageNumber = 0; next is not null; pageNumber++)
         {
             var page = await GetAsync(next, ct).ConfigureAwait(false);
-            foreach (var role in page?["value"]?.AsArray() ?? [])
+            foreach (var role in RequiredItems(page, "value"))
             {
-                if ((string?)role?["roleTemplateId"] is { } id)
+                if (Str(role, "roleTemplateId") is { Length: > 0 } id)
                 {
                     roles.Add(id);
                 }
@@ -78,12 +85,15 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
                 break;
             }
 
-            foreach (var schedule in page?["value"]?.AsArray() ?? [])
+            foreach (var schedule in RequiredItems(page, "value"))
             {
-                principals ??= new([userId, .. await GetGroupIdsAsync(userId, ct).ConfigureAwait(false)], StringComparer.OrdinalIgnoreCase);
-                if ((string?)schedule?["roleDefinitionId"] is { } id && (string?)schedule["principalId"] is { } principal && principals.Contains(principal))
+                if (Str(schedule, "roleDefinitionId") is { Length: > 0 } id && Str(schedule, "principalId") is { Length: > 0 } principal)
                 {
-                    roles.Add(id);
+                    principals ??= new([userId, .. await GetGroupIdsAsync(userId, ct).ConfigureAwait(false)], StringComparer.OrdinalIgnoreCase);
+                    if (principals.Contains(principal))
+                    {
+                        roles.Add(id);
+                    }
                 }
             }
 
@@ -97,7 +107,7 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
     private async Task<IEnumerable<string>> GetGroupIdsAsync(string userId, CancellationToken ct)
     {
         var node = await PostQueryAsync($"users/{Segment(userId)}/getMemberGroups", new { securityEnabledOnly = true }, ct).ConfigureAwait(false);
-        return (node?["value"]?.AsArray() ?? []).Select(v => (string?)v).OfType<string>();
+        return RequiredItems(node, "value").Select(Str).OfType<string>();
     }
 
     // Graph answers 400 AadPremiumLicenseRequired for PIM endpoints in tenants without Entra ID P2 (seen in the

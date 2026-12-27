@@ -14,6 +14,7 @@ public sealed class GraphOAuthGrantClient(HttpClient http) : JsonApiClient(http,
 
     public async Task<ServicePrincipalInfo?> GetServicePrincipalByAppIdAsync(string appId, CancellationToken ct)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(appId);
         var node = await GetOrNullAsync(
             $"servicePrincipals(appId={Uri.EscapeDataString(ODataString(appId))})?$select=id,appId,displayName,publisherName,verifiedPublisher", ct).ConfigureAwait(false);
         if (node is null)
@@ -21,17 +22,24 @@ public sealed class GraphOAuthGrantClient(HttpClient http) : JsonApiClient(http,
             return null;
         }
 
-        var verified = node["verifiedPublisher"] as JsonObject;
+        var id = Str(node, "id");
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            throw new ApiException("Service principal has no id.");
+        }
+
+        var verified = (node as JsonObject)?["verifiedPublisher"] as JsonObject;
         return new ServicePrincipalInfo(
-            (string?)node["id"] ?? throw new ApiException("Service principal has no id."),
-            (string?)node["appId"] ?? appId,
-            (string?)node["displayName"],
-            (string?)verified?["displayName"] ?? (string?)node["publisherName"],
-            !string.IsNullOrEmpty((string?)verified?["verifiedPublisherId"]));
+            id,
+            Str(node, "appId") ?? appId,
+            Str(node, "displayName"),
+            Str(verified, "displayName") ?? Str(node, "publisherName"),
+            !string.IsNullOrEmpty(Str(verified, "verifiedPublisherId")));
     }
 
     public async Task<IReadOnlyList<OAuthGrant>> ListGrantsForClientAsync(string clientServicePrincipalId, CancellationToken ct)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientServicePrincipalId);
         var filter = Uri.EscapeDataString($"clientId eq {ODataString(clientServicePrincipalId)}");
         var grants = new List<OAuthGrant>();
         // Consent phishing apps can hold one grant per user, so follow every page.
@@ -41,13 +49,13 @@ public sealed class GraphOAuthGrantClient(HttpClient http) : JsonApiClient(http,
         for (var pageNumber = 0; next is not null; pageNumber++)
         {
             var page = await GetAsync(next, ct).ConfigureAwait(false);
-            grants.AddRange((page?["value"]?.AsArray() ?? []).OfType<JsonObject>().Select(g => new OAuthGrant(
-                (string?)g["id"] ?? "",
-                (string?)g["clientId"] ?? "",
-                (string?)g["consentType"] ?? "",
-                (string?)g["principalId"],
-                (string?)g["resourceId"] ?? "",
-                (string?)g["scope"] ?? "")).Where(g => g.Id.Length > 0));
+            grants.AddRange(Items(page, "value").OfType<JsonObject>().Select(g => new OAuthGrant(
+                Str(g, "id") ?? "",
+                Str(g, "clientId") ?? "",
+                Str(g, "consentType") ?? "",
+                Str(g, "principalId"),
+                Str(g, "resourceId") ?? "",
+                Str(g, "scope") ?? "")).Where(g => !string.IsNullOrWhiteSpace(g.Id)));
             next = NextPage(page, visited, pageNumber, MaxPages);
         }
 
@@ -70,6 +78,8 @@ public sealed class GraphOAuthGrantClient(HttpClient http) : JsonApiClient(http,
             resourceId = grant.ResourceId,
             scope = grant.Scope,
         }, ct).ConfigureAwait(false);
-        return (string?)node?["id"] ?? throw new ApiException("Created grant has no id.");
+        return Str(node, "id") is { Length: > 0 } id && !string.IsNullOrWhiteSpace(id)
+            ? id
+            : throw new ApiException("Created grant has no id.");
     }
 }

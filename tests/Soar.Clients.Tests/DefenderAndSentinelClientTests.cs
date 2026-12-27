@@ -86,14 +86,16 @@ public class DefenderClientTests
     }
 
     [Fact]
-    public async Task Malformed_responses_do_not_throw_unhandled_json_or_cast_errors()
+    public async Task Malformed_responses_throw_api_exception_so_guards_fail_closed()
     {
         _stub.Respond(HttpStatusCode.OK, """{"id":"m1","machineTags":"not-an-array"}""");
-        var machine = await Client.GetMachineAsync("m1", default);
-        Assert.Empty(machine!.MachineTags);
+        await Assert.ThrowsAsync<Soar.Clients.Http.ApiException>(() => Client.GetMachineAsync("m1", default));
 
-        _stub.Respond(HttpStatusCode.OK, """{"value":"not-an-array"}""");
-        Assert.False(await Client.HasPendingMachineActionAsync("m1", MachineActionTypes.Isolate, default));
+        foreach (var body in new[] { """{"value":"not-an-array"}""", """{"value":[{"status":7}]}""", "{}" })
+        {
+            _stub.Respond(HttpStatusCode.OK, body);
+            await Assert.ThrowsAsync<Soar.Clients.Http.ApiException>(() => Client.HasPendingMachineActionAsync("m1", MachineActionTypes.Isolate, default));
+        }
 
         _stub.Respond(HttpStatusCode.Created, """{"id":"   ","status":"Pending"}""");
         await Assert.ThrowsAsync<Soar.Clients.Http.ApiException>(() => Client.IsolateAsync("m1", IsolationType.Full, "why", default));

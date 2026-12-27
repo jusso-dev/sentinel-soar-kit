@@ -23,7 +23,7 @@ public sealed class GraphMailboxRuleClient(HttpClient http) : JsonApiClient(http
                 break;
             }
 
-            rules.AddRange((page["value"]?.AsArray() ?? []).OfType<JsonObject>().Select(Map));
+            rules.AddRange(Items(page, "value").OfType<JsonObject>().Select(Map));
             next = NextPage(page, visited, pageNumber, MaxPages);
         }
 
@@ -33,7 +33,7 @@ public sealed class GraphMailboxRuleClient(HttpClient http) : JsonApiClient(http
     public async Task<string?> GetFolderNameAsync(string userId, string folderId, CancellationToken ct)
     {
         var node = await GetOrNullAsync($"users/{Segment(userId)}/mailFolders/{Segment(folderId)}?$select=displayName", ct).ConfigureAwait(false);
-        return (string?)node?["displayName"];
+        return Str(node, "displayName");
     }
 
     public async Task DeleteInboxRuleAsync(string userId, string ruleId, CancellationToken ct)
@@ -46,16 +46,16 @@ public sealed class GraphMailboxRuleClient(HttpClient http) : JsonApiClient(http
         var conditions = r["conditions"] as JsonObject;
         var actions = r["actions"] as JsonObject;
         return new InboxRule(
-            (string?)r["id"] ?? "",
-            (string?)r["displayName"] ?? "",
-            (bool?)r["isEnabled"] ?? false,
+            Str(r, "id") ?? "",
+            Str(r, "displayName") ?? "",
+            Bool(r, "isEnabled") ?? false,
             Recipients(actions?["forwardTo"]),
             Recipients(actions?["redirectTo"]),
             Recipients(actions?["forwardAsAttachmentTo"]),
-            (bool?)actions?["delete"] ?? false,
-            (bool?)actions?["permanentDelete"] ?? false,
-            (bool?)actions?["markAsRead"] ?? false,
-            (string?)actions?["moveToFolder"],
+            Bool(actions, "delete") ?? false,
+            Bool(actions, "permanentDelete") ?? false,
+            Bool(actions, "markAsRead") ?? false,
+            Str(actions, "moveToFolder"),
             Strings(conditions?["subjectContains"]),
             Strings(conditions?["bodyContains"]),
             Strings(conditions?["bodyOrSubjectContains"]),
@@ -64,8 +64,8 @@ public sealed class GraphMailboxRuleClient(HttpClient http) : JsonApiClient(http
     }
 
     private static List<string> Strings(JsonNode? node) =>
-        [.. (node as JsonArray ?? []).Select(n => (string?)n).OfType<string>().Take(50)];
+        [.. (node as JsonArray ?? []).Select(Str).OfType<string>().Take(50)];
 
     private static List<string> Recipients(JsonNode? node) =>
-        [.. (node as JsonArray ?? []).Select(n => (string?)n?["emailAddress"]?["address"]).OfType<string>().Take(50)];
+        [.. (node as JsonArray ?? []).Select(n => n is JsonObject o ? Str(o["emailAddress"], "address") : null).OfType<string>().Take(50)];
 }

@@ -16,6 +16,7 @@ public sealed class NotificationWorkflowClient(HttpClient http, Uri workflowUrl)
 
     public async Task PostCardAsync(JsonObject card, bool priority, CardEmail? email, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(card);
         var payload = new JsonObject
         {
             ["card"] = card.DeepClone(),
@@ -34,7 +35,7 @@ public sealed class NotificationWorkflowClient(HttpClient http, Uri workflowUrl)
         using var response = await http.PostAsync(workflowUrl, content, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            var body = await JsonApiClient.ReadErrorSnippetAsync(response.Content, ct).ConfigureAwait(false);
             throw new ApiException(response.StatusCode, "Post-card workflow", body);
         }
     }

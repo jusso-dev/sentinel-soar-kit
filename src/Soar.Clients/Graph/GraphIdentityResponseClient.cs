@@ -18,6 +18,7 @@ public sealed class GraphIdentityResponseClient(HttpClient http) : JsonApiClient
 
     public async Task ConfirmCompromisedAsync(string userId, CancellationToken ct)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
         using var _ = await SendJsonAsync(HttpMethod.Post, "identityProtection/riskyUsers/confirmCompromised",
             new { userIds = new[] { userId } }, ct).ConfigureAwait(false);
     }
@@ -31,6 +32,7 @@ public sealed class GraphIdentityResponseClient(HttpClient http) : JsonApiClient
 
     public async Task DismissRiskAsync(string userId, CancellationToken ct)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
         using var _ = await SendJsonAsync(HttpMethod.Post, "identityProtection/riskyUsers/dismiss",
             new { userIds = new[] { userId } }, ct).ConfigureAwait(false);
     }

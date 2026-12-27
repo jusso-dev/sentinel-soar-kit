@@ -12,6 +12,7 @@ public sealed class LogAnalyticsClient(LogsQueryClient logs, string workspaceId)
 {
     public async Task<IReadOnlyList<JsonObject>> QueryAsync(string query, TimeSpan timespan, CancellationToken ct)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(query);
         var response = await logs.QueryWorkspaceAsync(workspaceId, query, new QueryTimeRange(timespan), cancellationToken: ct).ConfigureAwait(false);
         var result = response.Value;
         if (result.Status != LogsQueryResultStatus.Success)

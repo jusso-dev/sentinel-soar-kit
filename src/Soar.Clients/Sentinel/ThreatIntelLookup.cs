@@ -16,17 +16,18 @@ public sealed class ThreatIntelLookup(LogsQueryClient logs, string workspaceId, 
     public async Task<IReadOnlySet<string>> FindMatchesAsync(IReadOnlyCollection<string> values, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(values);
-        if (values.Count == 0)
+        var cleaned = values.Where(v => !string.IsNullOrWhiteSpace(v)).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxValues).ToArray();
+        if (cleaned.Length == 0)
         {
-            return new HashSet<string>();
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         }
 
-        var list = JsonSerializer.Serialize(values.Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxValues).ToArray());
+        var list = JsonSerializer.Serialize(cleaned);
         var query = BuildQuery(list);
         var result = await logs.QueryWorkspaceAsync<string>(workspaceId, query, new QueryTimeRange(lookback), cancellationToken: ct).ConfigureAwait(false);
 
-        var matched = new HashSet<string>(result.Value, StringComparer.OrdinalIgnoreCase);
-        return new HashSet<string>(values.Where(matched.Contains), StringComparer.OrdinalIgnoreCase);
+        var matched = new HashSet<string>(result.Value.Where(v => v is not null), StringComparer.OrdinalIgnoreCase);
+        return new HashSet<string>(cleaned.Where(matched.Contains), StringComparer.OrdinalIgnoreCase);
     }
 
     internal static string BuildQuery(string jsonValues) => LogsQueryClient.CreateQuery($"""

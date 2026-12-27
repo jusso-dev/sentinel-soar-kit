@@ -16,6 +16,7 @@ public sealed class ApprovalWorkflowClient(HttpClient http, Uri workflowUrl) : I
     public async Task RequestAsync(ApprovalRequest request, System.Text.Json.Nodes.JsonObject card, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(card);
         var payload = new
         {
             request.InstanceId,
@@ -25,8 +26,8 @@ public sealed class ApprovalWorkflowClient(HttpClient http, Uri workflowUrl) : I
             request.Playbook,
             request.Steps,
             request.Notes,
-            // Never send PT0M when less than a minute remains (e.g. a later approval round near the deadline).
-            TimeoutMinutes = Math.Max(1, (int)Math.Ceiling(request.Timeout.TotalMinutes)),
+            // Never send PT0M when less than a minute remains (e.g. a later approval round near the deadline), and avoid int overflow.
+            TimeoutMinutes = (int)Math.Clamp(Math.Ceiling(request.Timeout.TotalMinutes), 1, int.MaxValue),
             request.CorrelationId,
             Card = card,
         };
@@ -38,7 +39,7 @@ public sealed class ApprovalWorkflowClient(HttpClient http, Uri workflowUrl) : I
         if (!response.IsSuccessStatusCode)
         {
             // Never echo the trigger URL: it carries a SAS signature.
-            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            var body = await JsonApiClient.ReadErrorSnippetAsync(response.Content, ct).ConfigureAwait(false);
             throw new ApiException(response.StatusCode, "Approval workflow", body);
         }
     }

@@ -17,14 +17,16 @@ public sealed class ApiException : Exception
 
     public HttpStatusCode StatusCode { get; }
 
+    internal const int MaxBodyLength = 500;
+
     private static string Truncate(string? body)
     {
-        if (string.IsNullOrEmpty(body) || body.Length <= 500)
+        if (string.IsNullOrEmpty(body) || body.Length <= MaxBodyLength)
         {
             return body ?? "";
         }
 
-        var cut = char.IsHighSurrogate(body[499]) ? 499 : 500;
+        var cut = char.IsHighSurrogate(body[MaxBodyLength - 1]) ? MaxBodyLength - 1 : MaxBodyLength;
         return body[..cut] + "…";
     }
 }

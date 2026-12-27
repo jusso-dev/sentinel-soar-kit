@@ -14,6 +14,7 @@ public sealed class GraphEmailRemediationClient(HttpClient http) : JsonApiClient
         string description,
         CancellationToken ct)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(networkMessageId);
         ArgumentNullException.ThrowIfNull(recipients);
         var body = new
         {

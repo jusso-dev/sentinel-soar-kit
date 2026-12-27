@@ -116,7 +116,7 @@ public sealed class BlobPlaybookSource(Func<HttpClient> http, Uri bundleUrl, str
         if (last is null)
         {
             logger.LogError(cause, "No JSON playbooks available: {Problem}", problem);
-            throw new PlaybooksUnavailableException(problem, cause!);
+            throw cause is null ? new PlaybooksUnavailableException(problem) : new PlaybooksUnavailableException(problem, cause);
         }
 
         logger.LogError(cause, "Keeping the playbooks from commit {Commit}: {Problem}", last.Set.Commit, problem);
@@ -151,7 +151,13 @@ public sealed class BlobPlaybookSource(Func<HttpClient> http, Uri bundleUrl, str
             var read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false);
             if (read == 0)
             {
-                return (false, Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length));
+                var bytes = buffer.GetBuffer().AsSpan(0, (int)buffer.Length);
+                if (bytes.StartsWith(Encoding.UTF8.Preamble))
+                {
+                    bytes = bytes[Encoding.UTF8.Preamble.Length..];
+                }
+
+                return (false, Encoding.UTF8.GetString(bytes));
             }
 
             total += read;

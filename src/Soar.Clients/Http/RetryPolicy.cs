@@ -17,6 +17,7 @@ public static class RetryPolicy
 
     public static bool ShouldRetry(HttpMethod method, HttpStatusCode? status, Exception? exception, bool readOnly = false)
     {
+        ArgumentNullException.ThrowIfNull(method);
         if (status == HttpStatusCode.TooManyRequests)
         {
             return true;

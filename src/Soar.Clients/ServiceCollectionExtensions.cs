@@ -30,6 +30,8 @@ public static class ServiceCollectionExtensions
     /// </summary>
     public static IServiceCollection AddSoarClients(this IServiceCollection services, IConfiguration configuration)
     {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
         services.Configure<ClientOptions>(configuration.GetSection(ClientOptions.SectionName));
         services.AddSingleton<TokenCredential>(sp => CreateCredential(sp.GetRequiredService<IOptions<ClientOptions>>().Value));
 
@@ -41,7 +43,7 @@ public static class ServiceCollectionExtensions
         AddApi<GraphOAuthGrantClient>(services, o => o.GraphBaseUrl, o => o.GraphScope);
         AddApi<GraphHuntingClient>(services, o => o.GraphBaseUrl, o => o.GraphScope);
         AddApi<DefenderClient>(services, o => o.DefenderBaseUrl, o => o.DefenderScope);
-        services.AddHttpClient(nameof(SentinelIncidentWriter), (sp, c) => c.BaseAddress = Options(sp).ArmBaseUrl)
+        services.AddHttpClient(nameof(SentinelIncidentWriter), (sp, c) => c.BaseAddress = EnsureTrailingSlash(Options(sp).ArmBaseUrl))
             .AddHttpMessageHandler(sp => new BearerTokenHandler(sp.GetRequiredService<TokenCredential>(), Options(sp).ArmScope))
             .AddStandardResilienceHandler(RetryPolicy.Configure);
 
@@ -158,9 +160,15 @@ public static class ServiceCollectionExtensions
     private static void AddApi<TClient>(IServiceCollection services, Func<ClientOptions, Uri> baseUrl, Func<ClientOptions, string> scope)
         where TClient : class
     {
-        services.AddHttpClient<TClient>((sp, c) => c.BaseAddress = baseUrl(Options(sp)))
+        services.AddHttpClient<TClient>((sp, c) => c.BaseAddress = EnsureTrailingSlash(baseUrl(Options(sp))))
             .AddHttpMessageHandler(sp => new BearerTokenHandler(sp.GetRequiredService<TokenCredential>(), scope(Options(sp))))
             .AddStandardResilienceHandler(RetryPolicy.Configure);
+    }
+
+    internal static Uri EnsureTrailingSlash(Uri uri)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        return uri.AbsoluteUri.EndsWith('/') ? uri : new Uri(uri.AbsoluteUri + "/");
     }
 
     /// <summary>One shared client for the state table, or null locally, where state stays in memory.</summary>

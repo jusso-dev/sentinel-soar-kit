@@ -102,8 +102,20 @@ public sealed class TableAlertLedger(TableClient table) : IAlertLedger
         return results;
     }
 
-    private static string Partition(string alertId) =>
-        "alert-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(alertId.ToUpperInvariant())))[..32];
+    private static string Partition(string alertId)
+    {
+        ArgumentNullException.ThrowIfNull(alertId);
+        return "alert-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(alertId.ToUpperInvariant())))[..32];
+    }
 
-    private static string AskedPartition(string stepKey) => "asked-" + stepKey[..2];
+    private static string AskedPartition(string stepKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(stepKey);
+        if (stepKey.Length < 2)
+        {
+            throw new ArgumentException("Step key must be at least 2 characters.", nameof(stepKey));
+        }
+
+        return "asked-" + stepKey[..2];
+    }
 }

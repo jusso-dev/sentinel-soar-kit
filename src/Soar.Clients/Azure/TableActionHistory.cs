@@ -78,6 +78,9 @@ public sealed class TableActionHistory(TableClient table) : IActionHistory, IRun
         }
     }
 
-    private static string Partition(string incidentArmId) =>
-        "undo-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(incidentArmId.ToUpperInvariant())))[..32];
+    private static string Partition(string incidentArmId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(incidentArmId);
+        return "undo-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(incidentArmId.ToUpperInvariant())))[..32];
+    }
 }

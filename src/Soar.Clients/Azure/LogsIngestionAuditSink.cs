@@ -8,6 +8,7 @@ public sealed class LogsIngestionAuditSink(LogsIngestionClient client, string ru
 {
     public async Task WriteAsync(AuditRecord record, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(record);
         await client.UploadAsync(ruleId, streamName, new[] { record }, cancellationToken: ct).ConfigureAwait(false);
     }
 }

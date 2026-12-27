@@ -25,9 +25,9 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
         ArgumentNullException.ThrowIfNull(labels);
         return UpdateAsync(incidentArmId, props =>
         {
-            var existing = props["labels"]?.AsArray() ?? [];
-            var names = new HashSet<string>(existing.Select(l => (string?)l?["labelName"]).OfType<string>(), StringComparer.OrdinalIgnoreCase);
-            var toAdd = labels.Where(names.Add).ToList();
+            var existing = Items(props, "labels").ToList();
+            var names = new HashSet<string>(existing.Select(l => Str(l, "labelName")).OfType<string>(), StringComparer.OrdinalIgnoreCase);
+            var toAdd = labels.Where(l => !string.IsNullOrWhiteSpace(l) && names.Add(l)).ToList();
             if (toAdd.Count == 0)
             {
                 return false;
@@ -46,11 +46,12 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
     public async Task<string?> CloseAsync(
         string incidentArmId, IncidentClassification classification, string comment, AssessedIncident assessed, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(comment);
         ArgumentNullException.ThrowIfNull(assessed);
         string? change = null;
         await UpdateAsync(incidentArmId, (props, live) =>
         {
-            if (string.Equals((string?)props["status"], "Closed", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(Str(props, "status"), "Closed", StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
@@ -65,7 +66,9 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
             props["status"] = "Closed";
             props["classification"] = classification.ToString();
             props["classificationReason"] = classification == IncidentClassification.BenignPositive ? "SuspiciousButExpected" : "IncorrectAlertLogic";
-            props["classificationComment"] = comment.Length <= 1000 ? comment : comment[..1000];
+            props["classificationComment"] = comment.Length <= 1000
+                ? comment
+                : comment[..(char.IsHighSurrogate(comment[999]) ? 999 : 1000)];
             return true;
         }, ct).ConfigureAwait(false);
         return change;
@@ -112,7 +115,7 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
         var assigned = false;
         await UpdateAsync(incidentArmId, props =>
         {
-            assigned = string.IsNullOrEmpty((string?)props["owner"]?["objectId"]);
+            assigned = string.IsNullOrEmpty(Str(props["owner"], "objectId"));
             if (assigned)
             {
                 props["owner"] = new JsonObject
@@ -131,7 +134,7 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
     public Task SetSeverityAsync(string incidentArmId, IncidentSeverity severity, CancellationToken ct) =>
         UpdateAsync(incidentArmId, props =>
         {
-            if (string.Equals((string?)props["severity"], severity.ToString(), StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(Str(props, "severity"), severity.ToString(), StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
@@ -154,8 +157,8 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
         var path = $"{Path(incidentArmId)}?api-version={apiVersion}";
         for (var attempt = 1; ; attempt++)
         {
-            var incident = await GetAsync(path, ct).ConfigureAwait(false) ?? throw new ApiException("Incident not found.");
-            var props = incident["properties"]?.AsObject() ?? throw new ApiException("Incident has no properties.");
+            var incident = await GetAsync(path, ct).ConfigureAwait(false) as JsonObject ?? throw new ApiException("Incident not found.");
+            var props = incident["properties"] as JsonObject ?? throw new ApiException("Incident has no properties.");
             var writable = new JsonObject();
             foreach (var name in WritableProperties)
             {
@@ -188,7 +191,19 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
     private static readonly string[] WritableProperties =
         ["title", "severity", "status", "description", "classification", "classificationReason", "classificationComment", "owner", "labels"];
 
-    private static string Path(string incidentArmId) => incidentArmId.TrimStart('/');
+    private static string Path(string incidentArmId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(incidentArmId);
+        var trimmed = incidentArmId.TrimStart('/');
+        if (trimmed.Length == 0
+            || trimmed.IndexOfAny(['?', '#', '\\', '\r', '\n']) >= 0
+            || trimmed.Split('/').Any(s => Uri.UnescapeDataString(s) is "." or ".."))
+        {
+            throw new ArgumentException("Invalid Sentinel incident ARM resource ID.", nameof(incidentArmId));
+        }
+
+        return trimmed;
+    }
 
     private static void RemoveNulls(JsonObject obj)
     {
