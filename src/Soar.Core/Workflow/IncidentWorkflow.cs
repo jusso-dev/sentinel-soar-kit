@@ -160,7 +160,7 @@ public static class IncidentWorkflow
     private static async Task ConfirmAsync(
         WorkflowInput input, ResponsePlan plan, SoarMode mode, IReadOnlyList<StepOutcome> outcomes, TimeSpan timeout, IWorkflowOperations ops)
     {
-        var waiting = outcomes.Where(o => o is { NotRun: false, Step.Undo: null, Result: { Status: ActionStatus.Succeeded, ExternalId: not null } }
+        var waiting = outcomes.Where(o => o is { NotRun: false, Result: { Status: ActionStatus.Succeeded, ExternalId: not null } }
             && ActionNames.Confirmed.Contains(o.Step.ActionName)).ToList();
         if (waiting.Count == 0)
         {

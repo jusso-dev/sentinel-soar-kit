@@ -41,6 +41,9 @@ public interface IConfirmableAction : IResponseAction
 {
     /// <summary>What became of it: succeeded, failed, or null while that isn't known.</summary>
     Task<ActionResult?> ConfirmAsync(ActionRequest request, ActionResult submitted, CancellationToken ct);
+
+    /// <summary>The same for undoing it. An undo that didn't happen can be offered again.</summary>
+    Task<ActionResult?> ConfirmRollbackAsync(ActionRecord record, ActionResult submitted, string? approvedBy, CancellationToken ct);
 }
 
 public static class ResponseActionExtensions

@@ -361,6 +361,56 @@ public class IncidentWorkflowTests
         Assert.Equal(2, Isolations);
     }
 
+    private Task Undo(string correlation) =>
+        IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("device-malware"), PlaybookTypes.RespondUndo, correlation), "u", new InProcessOperations(_kit, Approved));
+
+    private async Task<bool> CanUndoIsolation() =>
+        (await _kit.History.ListAsync(Fixtures.Incident("device-malware").IncidentArmId, default)).Any(r => r.ActionName == ActionNames.IsolateDevice);
+
+    [Fact]
+    public async Task A_release_that_takes_effect_is_confirmed_and_no_longer_offered()
+    {
+        await Isolate();
+        await Undo("undo-1");
+        Assert.Contains("Undoing Isolate confirmed by Defender", _kit.Incidents.Comments[^1].Message, StringComparison.Ordinal);
+        Assert.False(await CanUndoIsolation());
+        Assert.Empty(_kit.Notifications.Posted);
+    }
+
+    [Fact]
+    public async Task A_release_that_fails_is_reported_and_offered_again()
+    {
+        await Isolate();
+        _kit.Defender.StatusOnLook = _ => "Failed";
+        await Undo("undo-1");
+
+        var (card, priority, _) = Assert.Single(_kit.Notifications.Posted);
+        Assert.False(priority);
+        var text = System.Text.RegularExpressions.Regex.Unescape(card.ToJsonString());
+        Assert.Contains("Defender accepted undoing Isolate, but it ended as Failed.", text, StringComparison.Ordinal);
+        Assert.Contains("run the undo playbook again", text, StringComparison.Ordinal);
+        var row = _kit.Audit.Records.Last(r => r.Action == ActionNames.IsolateDevice + ":rollback");
+        Assert.Equal(("Failed", "not-applied", "confirm", Kit.ApproverUpn), (row.Result, row.ErrorCode, row.Decision, row.ApprovedBy));
+        // The device is still isolated, so there's still something to undo.
+        Assert.True(await CanUndoIsolation());
+
+        _kit.Defender.StatusOnLook = _ => "Succeeded";
+        await Undo("undo-2");
+        Assert.Equal(2, _kit.Defender.Calls.Count(c => c.StartsWith("unisolate:", StringComparison.Ordinal)));
+        Assert.False(await CanUndoIsolation());
+    }
+
+    [Fact]
+    public async Task A_release_still_pending_says_the_device_stays_as_it_is()
+    {
+        await Isolate();
+        _kit.Defender.StatusOnLook = _ => "Pending";
+        await Undo("undo-1");
+        var text = System.Text.RegularExpressions.Regex.Unescape(Assert.Single(_kit.Notifications.Posted).Card.ToJsonString());
+        Assert.Contains("until then it stays as it is", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("isn't contained", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Not_being_able_to_look_counts_as_not_confirmed()
     {

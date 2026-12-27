@@ -224,12 +224,19 @@ public sealed class WorkflowServices(
             {
                 if (actions.TryGet(o.Step.ActionName, out var action) && action is IConfirmableAction confirmable)
                 {
-                    var request = Request(run.Incident.IncidentArmId, run.Incident, run.Playbook, run.CorrelationId, o.Step, o.ApprovedBy);
-                    result = await confirmable.ConfirmAsync(request, o.Result, ct).ConfigureAwait(false);
-                    if (result?.Status == ActionStatus.Failed)
+                    if (o.Step.Undo is { } record)
                     {
-                        // What approvers said yes to didn't happen, so their answer doesn't stop a later run asking again.
-                        await ledger.ClearAskedAsync(action.KeyFor(request), run.InstanceId ?? run.CorrelationId, ct).ConfigureAwait(false);
+                        result = await confirmable.ConfirmRollbackAsync(record, o.Result, o.ApprovedBy, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        var request = Request(run.Incident.IncidentArmId, run.Incident, run.Playbook, run.CorrelationId, o.Step, o.ApprovedBy);
+                        result = await confirmable.ConfirmAsync(request, o.Result, ct).ConfigureAwait(false);
+                        if (result?.Status == ActionStatus.Failed)
+                        {
+                            // What approvers said yes to didn't happen, so their answer doesn't stop a later run asking again.
+                            await ledger.ClearAskedAsync(action.KeyFor(request), run.InstanceId ?? run.CorrelationId, ct).ConfigureAwait(false);
+                        }
                     }
                 }
             }

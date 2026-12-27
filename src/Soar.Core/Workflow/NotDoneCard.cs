@@ -59,7 +59,8 @@ public static class NotDoneCard
 
         if (Any(Why.NotConfirmed))
         {
-            message.Add("Defender accepted some actions but hasn't confirmed them. The device may be off or offline: Defender applies them when it's back, and until then it isn't contained.");
+            message.Add("Defender accepted some actions but hasn't confirmed them. The device may be off or offline: Defender applies them when it's back, and until then "
+                + (undo ? "it stays as it is." : "it isn't contained."));
         }
 
         if (Any(Why.NotChecked))

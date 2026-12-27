@@ -40,9 +40,14 @@ public abstract class DeviceActionBase(ActionServices services, ProtectedDeviceG
     }
 
     /// <summary>What became of an action Defender accepted (<see cref="IConfirmableAction"/>).</summary>
-    public async Task<ActionResult?> ConfirmAsync(ActionRequest request, ActionResult submitted, CancellationToken ct)
+    public Task<ActionResult?> ConfirmAsync(ActionRequest request, ActionResult submitted, CancellationToken ct) =>
+        ConfirmAsync(MachineActionType, submitted, message => DidNotHappenAsync(request, message, ct), ct);
+
+    public Task<ActionResult?> ConfirmRollbackAsync(ActionRecord record, ActionResult submitted, string? approvedBy, CancellationToken ct) =>
+        ConfirmAsync($"undoing {MachineActionType}", submitted, message => RollbackDidNotHappenAsync(record, message, approvedBy, ct), ct);
+
+    private async Task<ActionResult?> ConfirmAsync(string what, ActionResult submitted, Func<string, Task<ActionResult>> didNotHappen, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(submitted);
         if (string.IsNullOrWhiteSpace(submitted.ExternalId)
             || await Defender.GetMachineActionAsync(submitted.ExternalId, ct).ConfigureAwait(false) is not { } action)
@@ -52,11 +57,11 @@ public abstract class DeviceActionBase(ActionServices services, ProtectedDeviceG
 
         if (string.Equals(action.Status, MachineActionStatuses.Succeeded, StringComparison.OrdinalIgnoreCase))
         {
-            return ActionResult.Succeeded($"{MachineActionType} confirmed by Defender.", action.Id);
+            return ActionResult.Succeeded($"{char.ToUpperInvariant(what[0])}{what[1..]} confirmed by Defender.", action.Id);
         }
 
         return MachineActionStatuses.DidNotHappen.Contains(action.Status, StringComparer.OrdinalIgnoreCase)
-            ? await DidNotHappenAsync(request, $"Defender accepted {MachineActionType}, but it ended as {action.Status}.", ct).ConfigureAwait(false)
+            ? await didNotHappen($"Defender accepted {what}, but it ended as {action.Status}.").ConfigureAwait(false)
             : null;
     }
 

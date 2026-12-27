@@ -23,7 +23,7 @@ The last two go to the priority channel for a High incident and the SOC channel 
 
 ### Added
 
-- Isolating a device, restricting its apps and quarantining a file are checked after 1, 5 and 15 minutes, and a second comment on the incident says whether they took effect. One that failed can be tried again by a later alert.
+- Isolating a device, restricting its apps and quarantining a file are checked after 1, 5 and 15 minutes, and a second comment on the incident says whether they took effect. One that failed can be tried again by a later alert. Releasing a device is checked too, and undo offers it again if it failed.
 - Approval cards say how many devices have had a file in the last 30 days, and warn when a device to be isolated is on the VPN.
 - People who opened a phishing attachment that was flagged are followed up like people who clicked a link, and the card names the devices.
 - The weekly report names data connectors and automation rules that are failing, and counts cards that couldn't be posted.

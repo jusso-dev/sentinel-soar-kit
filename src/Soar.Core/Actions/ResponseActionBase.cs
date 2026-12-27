@@ -300,6 +300,27 @@ public abstract class ResponseActionBase : IResponseAction
         return result;
     }
 
+    /// <summary>For an undo the API accepted that then didn't happen: the action still stands, so it goes back on the list to undo.</summary>
+    protected async Task<ActionResult> RollbackDidNotHappenAsync(ActionRecord record, string message, string? approvedBy, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            await _services.History.AddAsync(record, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogError(ex, "Putting back the undo record of {Action} on {Target} failed", Name, record.TargetId);
+        }
+
+        var rollbackName = Name + ":rollback";
+        var result = ActionResult.Failed(message, "not-applied");
+        await WriteAuditAsync(record.IncidentArmId, "rollback", rollbackName, record.TargetId, Options.Mode, "confirm", approvedBy, result,
+            record.CorrelationId, IdempotencyKey.Compute(record.IncidentArmId, rollbackName, record.TargetId), started, ct).ConfigureAwait(false);
+        return result;
+    }
+
     private async Task ForgetAsync(ActionRecord record, CancellationToken ct)
     {
         try
