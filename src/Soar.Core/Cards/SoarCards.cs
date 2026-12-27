@@ -36,6 +36,9 @@ public sealed record WeeklyReport(
     /// <summary>Those whose latest report is a failure, one line each.</summary>
     public IReadOnlyList<string> Failing { get; init; } = [];
 
+    /// <summary>Known-benign rules that have stopped closing incidents, or are about to, one line each.</summary>
+    public IReadOnlyList<string> RulesToReview { get; init; } = [];
+
     internal string HealthSummary => HealthReporting switch
     {
         null => "couldn't be read",
@@ -267,6 +270,11 @@ public static class SoarCards
                 .Text("While a data connector is down, the incidents it would raise don't arrive, so nothing responds to them.", subtle: true);
         }
 
+        if (report.RulesToReview.Count > 0)
+        {
+            card.Heading("Known-benign rules to review", size: "Default").List(report.RulesToReview, 10, 300);
+        }
+
         if (report.ActionsStillInDryRun.Count > 0)
         {
             card.Heading("Still in DryRun", size: "Default").List(report.ActionsStillInDryRun, 20, 100);
@@ -298,6 +306,7 @@ public static class SoarCards
             ("DryRun actions", report.DryRunActions),
             ("Mean time to contain", FormatMeanMinutes(report.MeanMinutesToContain)),
             ("Connectors and rules", report.HealthSummary), ("Failing now", string.Join("; ", report.Failing)), ("Cards not posted", report.CardsFailed),
+            ("Known-benign rules to review", string.Join("; ", report.RulesToReview)),
             ("Still in DryRun", string.Join(", ", report.ActionsStillInDryRun)),
         };
         return $"<h2>SOAR weekly report</h2><p>{E(report.From.ToString("dd MMM yyyy", CultureInfo.InvariantCulture))} to {E(report.To.ToString("dd MMM yyyy", CultureInfo.InvariantCulture))} (mode {E(report.Mode)})</p><table>"

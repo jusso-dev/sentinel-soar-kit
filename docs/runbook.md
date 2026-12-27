@@ -155,7 +155,7 @@ The responder refuses the action, tags `soar-skipped:protected` and posts "an in
 
 ## Noise reduction rules (7.10)
 
-Each known-benign rule in `soar.config.json` needs an owner and a `reviewBy` date. A new rule only comments "would have closed" until `dryRunUntil` (default 14 days after `addedOn`). A rule past `reviewBy` stops closing anything and says so in the comment. Incidents involving a protected identity are never closed.
+Each known-benign rule in `soar.config.json` needs an owner and a `reviewBy` date. A new rule only comments "would have closed" until `dryRunUntil` (default 14 days after `addedOn`). The weekly report lists rules that are past `reviewBy` or within 14 days of it. A rule past `reviewBy` stops closing anything and says so in the comment. Incidents involving a protected identity are never closed.
 
 ## JSON playbooks
 

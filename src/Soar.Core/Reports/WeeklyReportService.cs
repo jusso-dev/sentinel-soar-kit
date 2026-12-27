@@ -26,6 +26,9 @@ public sealed class WeeklyReportService(
 {
     public static readonly TimeSpan Window = TimeSpan.FromDays(7);
 
+    /// <summary>How long before a known-benign rule's review date the report mentions it: two reports' notice.</summary>
+    private static readonly TimeSpan ReviewNotice = TimeSpan.FromDays(14);
+
     public async Task<WeeklyReport?> RunAsync(CancellationToken ct)
     {
         var config = options.CurrentValue;
@@ -70,6 +73,10 @@ public sealed class WeeklyReportService(
             notes)
         {
             CardsFailed = Int(audit, "CardsFailed"),
+            RulesToReview = [.. (options.CurrentValue.NoiseReduction.KnownBenign ?? []).Where(r => r.IsExpired(now + ReviewNotice))
+                .OrderBy(r => r.ReviewBy ?? DateTimeOffset.MinValue).Select(r => $"\"{r.Name}\" (owner {r.Owner}): " + (r.ReviewBy is not { } due
+                    ? "no review date, so it closes nothing"
+                    : string.Create(CultureInfo.InvariantCulture, $"{(r.IsExpired(now) ? "stopped closing incidents on" : "stops closing incidents on")} {due:yyyy-MM-dd}")))],
             HealthReporting = health?.Count,
             Failing = [.. (health ?? []).Where(r => Int(r, "Failing") > 0).Select(r => string.Create(CultureInfo.InvariantCulture,
                 $"{r.Str("Type") ?? "Resource"} \"{r.Str("Name") ?? "unnamed"}\" ({Int(r, "Failures")} failed reports this week)"))],

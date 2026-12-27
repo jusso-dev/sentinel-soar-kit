@@ -209,6 +209,23 @@ public class WeeklyReportTests
     }
 
     [Fact]
+    public async Task Lists_known_benign_rules_that_stopped_or_are_about_to()
+    {
+        Script();
+        var now = _kit.Time.GetUtcNow();
+        KnownBenignRule Rule(string name, TimeSpan? due) => new() { Name = name, Owner = "ops@contoso.com", AlertNamePattern = "x", ReviewBy = due is { } d ? now + d : null };
+        _kit.Config.NoiseReduction.KnownBenign = [Rule("fine", TimeSpan.FromDays(60)), Rule("soon", TimeSpan.FromDays(10)), Rule("late", TimeSpan.FromDays(-3)), Rule("never", null)];
+
+        var report = await _kit.Reports.RunAsync(default);
+
+        Assert.Collection(report!.RulesToReview,
+            r => Assert.Equal("\"never\" (owner ops@contoso.com): no review date, so it closes nothing", r),
+            r => Assert.StartsWith("\"late\" (owner ops@contoso.com): stopped closing incidents on ", r, StringComparison.Ordinal),
+            r => Assert.StartsWith("\"soon\" (owner ops@contoso.com): stops closing incidents on ", r, StringComparison.Ordinal));
+        Assert.Contains("Known-benign rules to review", Assert.Single(_kit.Notifications.Posted).Card.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task No_health_data_is_not_reported_as_healthy()
     {
         _health = [];

@@ -519,7 +519,7 @@ Justin rates phishing as the biggest win: it comes up often and the response is 
 
 | | |
 |---|---|
-| What | Timer-triggered Function every Monday 8:00am client local time. Posts a Teams card and emails a short report: incidents by severity, actions taken, approvals and timeouts, failures, skipped-protected count, mean time to contain, rules still in DryRun, data connectors and automation rules that are failing (from `SentinelHealth`), and Teams cards that couldn't be posted. |
+| What | Timer-triggered Function every Monday 8:00am client local time. Posts a Teams card and emails a short report: incidents by severity, actions taken, approvals and timeouts, failures, skipped-protected count, mean time to contain, rules still in DryRun, data connectors and automation rules that are failing (from `SentinelHealth`), Teams cards that couldn't be posted, and known-benign rules past their review date or within 14 days of it. |
 | Value | Medium. Proves the kit works and catches silent breakage. |
 | Risk | None |
 | Mode | Auto |
