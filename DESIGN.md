@@ -34,7 +34,7 @@ Also decided on 17 Nov 2026:
 
 - **D6 Threat intel sources.** Enrichment uses only threat intelligence already inside Defender and Sentinel: Sentinel threat intelligence (the `ThreatIntelIndicators` table and its connectors, including the Microsoft Defender Threat Intelligence connector), Defender XDR custom indicators, Defender verdicts, Advanced Hunting, and MDTI features where the client is licensed. No third-party or free external feeds (section 5.4).
 - **D7 Default quick wins.** The kit ships a default set of low-risk automations enabled for every client, phishing first (section 7). All start in DryRun.
-- **D8 Provider-neutral (17 Nov 2026).** The design carries no MSP branding and lives in its own private repo, `jusso-dev/sentinel-soar-kit`.
+- **D8 Provider-neutral (17 Nov 2026).** The design carries no MSP branding and lives in its own repo, `jusso-dev/sentinel-soar-kit`. Public since 27 December 2026: it holds the kit only. Clients' configuration belongs in a private deployment repository ([docs/gitops.md](docs/gitops.md#what-it-needs-from-github)).
 - **D9 Locked-down networking (17 Nov 2026).** Managed identity is the start, not the whole answer. Every client deployment is network-isolated: Function app private-only, Logic App Standard calling it over the VNet, private endpoints for storage, Key Vault and telemetry, restricted egress, and deployment from a runner inside the client's VNet. Two tiers per client: standard and strict (section 10).
 
 Decided on 23 Dec 2026, when Justin asked for a kit less technical security teams can run:
@@ -1107,7 +1107,7 @@ Rules:
 
 - **Code is the same for every client.** Client differences live only in `clients/<name>/`. If a client needs behaviour the config can't express, add a config option to the kit, don't fork.
 - **Config is validated in CI** against `schemas/soar.config.schema.json`, so a typo in a protected-group ID fails the build, not the guard.
-- **Client config holds IDs, not secrets.** Group object IDs, channel IDs and subscription IDs are not sensitive enough to need Key Vault, but the repo stays private.
+- **Client config holds IDs, not secrets.** Group object IDs, channel IDs and subscription IDs are not sensitive enough to need Key Vault, but they don't belong in public: keep `clients/<name>/` in a private deployment repository.
 - **Licence flags** in config (for example `defenderForOffice365Plan: 2`, `entraIdP2: true`) switch quick wins and enrichment fields on or off, so one release works for clients on different licences.
 
 ## 13. CI/CD and environments
@@ -1138,7 +1138,7 @@ Sentinel runs in an Azure subscription, so any of these also needs an Azure subs
 
 ### 13.2 GitHub Actions
 
-The repo is private, and all jobs use self-hosted runners registered to this repo. Build and release jobs use a dedicated CI runner with the label `soar-ci`; client deployments use that client's own runner inside its VNet, `runs-on: [soar-deploy, <client>, <environment>]` (section 10.7). Client runners carry no default labels, so `self-hosted` never matches one. The runners are confirmed able to deploy to Azure (decision D4). GitHub-hosted runners are not used.
+This section is about your private deployment repository, where all jobs use self-hosted runners registered to it. **Never register a self-hosted runner to a public repository, this one included**: anyone can open a pull request there, and its workflow could run on the runner. The public kit repo only uses GitHub's own runners. Build and release jobs use a dedicated CI runner with the label `soar-ci`; client deployments use that client's own runner inside its VNet, `runs-on: [soar-deploy, <client>, <environment>]` (section 10.7). Client runners carry no default labels, so `self-hosted` never matches one. The runners are confirmed able to deploy to Azure (decision D4). GitHub-hosted runners are not used.
 
 *As built (v0.5):* `ci.yml` exists and needs no Azure access. Its `runs-on` comes from the repository variable `CI_RUNNER` and falls back to `ubuntu-latest` until the general self-hosted runner is registered. Set `CI_RUNNER=soar-ci` (the dedicated CI runner's label) to follow this section. Never set it to `self-hosted` or a client runner's label: CI runs pull request code. `release.yml` and `deploy-client.yml` aren't built.
 

@@ -11,6 +11,8 @@ What changes for the people who run the kit. The newest release comes first. A r
 - If the client has a full-tunnel VPN, list its ranges in `enrichment.vpnRanges`.
 - Run `scripts/Test-ClientConfig.ps1`. It now refuses an address range the kit can't read, such as `10.0.0` or `10.0.0.0/33`. Those used to be ignored, so the address wasn't on the allowlist.
 
+- Deploying a runner now needs `runnerRepoUrl`, the URL of your private deployment repository. It used to register to the kit's own repository, which is public now: a stranger's pull request could have run on a machine inside a client's network.
+
 No new Graph or Defender permissions are needed.
 
 ### New messages in Teams

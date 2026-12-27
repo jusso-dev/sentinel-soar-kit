@@ -122,6 +122,9 @@ param deployRunner bool = false
 @description('SSH public key for the runner admin user (reachable only from inside the VNet). Required when deployRunner is true.')
 param runnerSshPublicKey string = ''
 
+@description('URL of the private deployment repository the runner registers to. Required when deployRunner is true. Never a public repository.')
+param runnerRepoUrl string = ''
+
 @description('Deploy the Sentinel automation rules. False on the first pass, before the workflows are zip deployed.')
 param deployAutomationRules bool = true
 
@@ -670,6 +673,7 @@ module runner 'modules/runner.bicep' = if (deployRunner && isPrivate) {
     subnetId: network!.outputs.runnerSubnetId
     adminSshPublicKey: runnerSshPublicKey
     registrationToken: runnerRegistrationToken
+    repoUrl: runnerRepoUrl
     labels: 'soar-deploy,${clientName},${environment}'
     killSwitchLabels: 'soar-killswitch,${clientName},${environment}'
     tags: allTags

@@ -47,6 +47,7 @@ param soarAppSettings = {}
 // again (Azure rejects customData changes on an existing VM).
 param deployRunner = false
 param runnerSshPublicKey = ''
+param runnerRepoUrl = ''
 param runnerRegistrationToken = ''
 
 // Second pass only, after the workflows are zip deployed (see main.bicep header).

@@ -31,9 +31,9 @@ param adminUsername string = 'soaradmin'
 @description('GitHub runner registration token. Optional: empty installs the runner without registering it.')
 param registrationToken string = ''
 
-@description('Repository URL the runner registers to.')
+@description('URL of your private deployment repository, which the runner registers to. Never a public one, this kit included: anyone can open a pull request there, and its workflow could run on this VM, inside the client\'s network.')
 @minLength(1)
-param repoUrl string = 'https://github.com/jusso-dev/sentinel-soar-kit'
+param repoUrl string
 
 @description('Comma-separated labels of the deploy runner. DESIGN.md 10.7: soar-deploy, the client name and the environment. No default labels are added.')
 @minLength(1)

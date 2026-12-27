@@ -108,7 +108,8 @@ The first deployment has to create the runner VM it will later run on. Bootstrap
 az deployment group create -g rg-soar-prod -f infra/main.bicep \
   -p clients/<client>/params.prod.bicepparam \
   -p deployRunner=true deployAutomationRules=false \
-     runnerSshPublicKey="$(cat ~/.ssh/id_ed25519.pub)" runnerRegistrationToken=<token from GitHub>
+     runnerSshPublicKey="$(cat ~/.ssh/id_ed25519.pub)" runnerRegistrationToken=<token from GitHub> \
+     runnerRepoUrl=https://github.com/<you>/<your private deployment repo>
 ```
 
 **Never run that command again on a live environment.** It has no `soarAppSettings`, so it would reset the app to defaults: `DryRun`, and no protected or approver groups. To replace a runner, delete the VM and deploy the runner on its own:
@@ -118,7 +119,8 @@ az deployment group create -g rg-soar-prod -n runner -f infra/modules/runner.bic
   -p location=<region> name=vm-soar-runner-<client> \
      subnetId=$(az network vnet subnet show -g rg-soar-prod --vnet-name vnet-soar-<client> -n snet-runner --query id -o tsv) \
      labels=soar-deploy,<client>,prod killSwitchLabels=soar-killswitch,<client>,prod \
-     adminSshPublicKey="$(cat ~/.ssh/id_ed25519.pub)" registrationToken=<token from GitHub>
+     adminSshPublicKey="$(cat ~/.ssh/id_ed25519.pub)" registrationToken=<token from GitHub> \
+     repoUrl=https://github.com/<you>/<your private deployment repo>
 ```
 
 For pilot, add `-pilot` to the VM and VNet names and use `pilot` in both label lists.
