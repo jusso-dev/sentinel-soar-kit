@@ -95,6 +95,8 @@
       if (step.when === undefined) delete step.ifUnknown;
       return step;
     });
+    if (Array.isArray(result.lookups)) result.lookups = result.lookups.map(l => (l && typeof l === 'object' ? trim(l) : l));
+    if (result.limits && typeof result.limits === 'object') result.limits = trim(result.limits);
     for (const key of ['lookups', 'limits', 'tests']) if (isEmpty(result[key])) delete result[key];
     return result;
   }
@@ -103,15 +105,16 @@
   function toJson(playbook) {
     const write = (value, indent) => {
       if (value === null || typeof value !== 'object') return JSON.stringify(value);
+      const entries = Array.isArray(value) ? null : Object.entries(value).filter(([, v]) => v !== undefined);
       const oneLine = Array.isArray(value)
         ? `[${value.map(v => write(v, 0)).join(', ')}]`
-        : `{ ${Object.entries(value).map(([k, v]) => `${JSON.stringify(k)}: ${write(v, 0)}`).join(', ')} }`;
-      const nested = Object.values(value).some(v => v && typeof v === 'object' && Object.values(v).some(x => x && typeof x === 'object'));
+        : `{ ${entries.map(([k, v]) => `${JSON.stringify(k)}: ${write(v, 0)}`).join(', ')} }`;
+      const nested = (entries ? entries.map(([, v]) => v) : value).some(v => v && typeof v === 'object' && Object.values(v).some(x => x && typeof x === 'object'));
       if (!nested && oneLine.length + indent <= 110 && !oneLine.includes('\n')) return oneLine === '{  }' ? '{}' : oneLine;
       const pad = ' '.repeat(indent + 2);
       const inner = Array.isArray(value)
         ? value.map(v => pad + write(v, indent + 2))
-        : Object.entries(value).map(([k, v]) => `${pad}${JSON.stringify(k)}: ${write(v, indent + 2)}`);
+        : entries.map(([k, v]) => `${pad}${JSON.stringify(k)}: ${write(v, indent + 2)}`);
       const [open, close] = Array.isArray(value) ? '[]' : '{}';
       return `${open}\n${inner.join(',\n')}\n${' '.repeat(indent)}${close}`;
     };
@@ -269,6 +272,9 @@
       if (!/^[a-z][A-Za-z0-9]{0,29}$/.test(l.name || '')) add(`lookup-${i}`, 'The lookup needs a name: letters and numbers, starting with a small letter.');
       else if (lookups.has(l.name)) add(`lookup-${i}`, `Two lookups are called ${quote(l.name)}.`);
       lookups.add(l.name);
+      if (l.lookbackHours !== undefined && (!Number.isInteger(l.lookbackHours) || l.lookbackHours < 1 || l.lookbackHours > 720)) {
+        add(`lookup-${i}`, 'lookbackHours must be a whole number between 1 and 720.');
+      }
       checkQuery(`lookup-${i}`, l.query);
     });
 

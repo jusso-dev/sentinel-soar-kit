@@ -88,8 +88,10 @@ static void Annotate(string path, string message, bool warning)
 {
     if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
     {
+        var file = path.Replace("%", "%25", StringComparison.Ordinal).Replace("\r", "%0D", StringComparison.Ordinal)
+            .Replace("\n", "%0A", StringComparison.Ordinal).Replace(":", "%3A", StringComparison.Ordinal).Replace(",", "%2C", StringComparison.Ordinal);
         var text = message.Replace("%", "%25", StringComparison.Ordinal).Replace("\r", "%0D", StringComparison.Ordinal).Replace("\n", "%0A", StringComparison.Ordinal);
-        Console.WriteLine($"::{(warning ? "warning" : "error")} file={path}::{text}");
+        Console.WriteLine($"::{(warning ? "warning" : "error")} file={file}::{text}");
     }
 }
 
@@ -124,6 +126,11 @@ static int Try(PlaybookRepo repo, string id, string? sample)
 
 static int New(PlaybookRepo repo, string id, string? from)
 {
+    if (!Soar.Core.Playbooks.PlaybookReader.IsValidId(id))
+    {
+        throw new CliException($"\"{id}\" isn't a valid playbook ID: use 1 to 50 lower-case words joined with hyphens, and don't use a reserved name.");
+    }
+
     var source = from is null ? repo.Library.FirstOrDefault(p => p.Playbook is not null) : repo.Find(from);
     if (source is null)
     {
@@ -136,7 +143,10 @@ static int New(PlaybookRepo repo, string id, string? from)
         throw new CliException($"playbooks/{id}.json already exists.");
     }
 
-    var json = System.Text.RegularExpressions.Regex.Replace(source.Json, $"(\"id\"\\s*:\\s*)\"{System.Text.RegularExpressions.Regex.Escape(source.Id)}\"", $"$1\"{id}\"");
+    var json = System.Text.RegularExpressions.Regex.Replace(
+        source.Json,
+        $"(\"id\"\\s*:\\s*)\"{System.Text.RegularExpressions.Regex.Escape(source.Id)}\"",
+        m => $"{m.Groups[1].Value}\"{id}\"");
     if (PlaybookRepo.ReadPlaybook($"playbooks/{id}.json", json).Issues.FirstOrDefault(i => !i.IsWarning) is { } problem)
     {
         throw new CliException(problem.ToString());

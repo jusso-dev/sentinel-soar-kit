@@ -12,8 +12,10 @@ public sealed class GraphMailboxRuleClient(HttpClient http) : JsonApiClient(http
     public async Task<IReadOnlyList<InboxRule>> ListInboxRulesAsync(string userId, CancellationToken ct)
     {
         var rules = new List<InboxRule>();
-        string? next = $"users/{Segment(userId)}/mailFolders/inbox/messageRules";
-        for (var pageNumber = 0; next is not null && pageNumber < MaxPages; pageNumber++)
+        var first = $"users/{Segment(userId)}/mailFolders/inbox/messageRules";
+        var visited = new HashSet<string>(StringComparer.Ordinal) { first };
+        string? next = first;
+        for (var pageNumber = 0; next is not null; pageNumber++)
         {
             var page = await GetOrNullAsync(next, ct).ConfigureAwait(false);
             if (page is null)
@@ -22,7 +24,7 @@ public sealed class GraphMailboxRuleClient(HttpClient http) : JsonApiClient(http
             }
 
             rules.AddRange((page["value"]?.AsArray() ?? []).OfType<JsonObject>().Select(Map));
-            next = NextLink(page);
+            next = NextPage(page, visited, pageNumber, MaxPages);
         }
 
         return rules;

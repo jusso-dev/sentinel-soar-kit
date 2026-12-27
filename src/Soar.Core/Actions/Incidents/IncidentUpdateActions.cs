@@ -69,7 +69,8 @@ public sealed class TagIncidentAction(ActionServices services, IIncidentWriter i
 
     public override string Name => ActionNames.TagIncident;
 
-    protected override string IdempotencyTarget(ActionRequest request) => $"{request.TargetId}|{request.GetParameter(TagsParameter)}";
+    protected override string IdempotencyTarget(ActionRequest request) =>
+        $"{request.TargetId}|{string.Join(',', Tags(request).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase))}";
 
     protected override string? CheckParameters(ActionRequest request)
     {

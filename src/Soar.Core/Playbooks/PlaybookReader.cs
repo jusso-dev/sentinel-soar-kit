@@ -55,6 +55,8 @@ public static partial class PlaybookReader
     [GeneratedRegex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", RegexOptions.CultureInvariant)]
     private static partial Regex IdPattern();
 
+    public static bool IsValidId(string? id) => id is { Length: > 0 and <= 50 } && IdPattern().IsMatch(id) && !PlaybookTypes.IsReserved(id);
+
     [GeneratedRegex("^[a-z][A-Za-z0-9]{0,29}$", RegexOptions.CultureInvariant)]
     private static partial Regex LookupName();
 

@@ -100,6 +100,28 @@ public class GraphClientTests
     }
 
     [Fact]
+    public async Task NextLink_cycle_is_refused_to_prevent_infinite_paging()
+    {
+        var self = $"{Base}users/u1/transitiveMemberOf/microsoft.graph.directoryRole?$select=roleTemplateId";
+        _stub.Respond(HttpStatusCode.OK, $$"""{"value":[],"@odata.nextLink":"{{self}}"}""");
+        var ex = await Assert.ThrowsAsync<ApiException>(() => new GraphUserDirectory(_stub.Client(Base)).GetDirectoryRoleTemplateIdsAsync("u1", default));
+        Assert.Contains("repeated", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Runaway_paging_fails_closed()
+    {
+        for (var i = 1; i <= 105; i++)
+        {
+            _stub.Respond(HttpStatusCode.OK, $$"""{"value":[],"@odata.nextLink":"{{Base}}users/u1/transitiveMemberOf/microsoft.graph.directoryRole?$skiptoken=p{{i}}"}""");
+        }
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => new GraphUserDirectory(_stub.Client(Base)).GetDirectoryRoleTemplateIdsAsync("u1", default));
+        Assert.Contains("exceeded", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(100, _stub.Requests.Count);
+    }
+
+    [Fact]
     public async Task Identity_writes_hit_the_documented_endpoints()
     {
         for (var i = 0; i < 4; i++)

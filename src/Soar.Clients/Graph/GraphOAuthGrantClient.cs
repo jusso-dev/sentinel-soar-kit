@@ -10,6 +10,8 @@ namespace Soar.Clients.Graph;
 /// </summary>
 public sealed class GraphOAuthGrantClient(HttpClient http) : JsonApiClient(http, "Graph"), IOAuthGrantClient
 {
+    private const int MaxPages = 100;
+
     public async Task<ServicePrincipalInfo?> GetServicePrincipalByAppIdAsync(string appId, CancellationToken ct)
     {
         var node = await GetOrNullAsync(
@@ -33,7 +35,10 @@ public sealed class GraphOAuthGrantClient(HttpClient http) : JsonApiClient(http,
         var filter = Uri.EscapeDataString($"clientId eq {ODataString(clientServicePrincipalId)}");
         var grants = new List<OAuthGrant>();
         // Consent phishing apps can hold one grant per user, so follow every page.
-        for (string? next = $"oauth2PermissionGrants?$filter={filter}"; next is not null;)
+        var first = $"oauth2PermissionGrants?$filter={filter}";
+        var visited = new HashSet<string>(StringComparer.Ordinal) { first };
+        string? next = first;
+        for (var pageNumber = 0; next is not null; pageNumber++)
         {
             var page = await GetAsync(next, ct).ConfigureAwait(false);
             grants.AddRange((page?["value"]?.AsArray() ?? []).OfType<JsonObject>().Select(g => new OAuthGrant(
@@ -43,7 +48,7 @@ public sealed class GraphOAuthGrantClient(HttpClient http) : JsonApiClient(http,
                 (string?)g["principalId"],
                 (string?)g["resourceId"] ?? "",
                 (string?)g["scope"] ?? "")).Where(g => g.Id.Length > 0));
-            next = NextLink(page);
+            next = NextPage(page, visited, pageNumber, MaxPages);
         }
 
         return grants;

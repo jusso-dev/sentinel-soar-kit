@@ -119,6 +119,35 @@ public sealed class CliTests : IDisposable
     public void The_file_name_and_id_must_match() =>
         Assert.Contains("Make them the same", string.Join(" ", PlaybookRepo.ReadPlaybook("playbooks/other.json", Playbook("a-a")).Issues), StringComparison.Ordinal);
 
+    [Fact]
+    public void Client_config_with_non_object_playbooks_or_non_string_fields_reports_error_cleanly()
+    {
+        var client = PlaybookRepo.ParseClient("clients/acme/soar.config.json", "acme",
+            """{ "tenantId": 123, "mode": true, "playbooks": ["a-a"] }""", [], []);
+        var issue = Assert.Single(client.Issues);
+        Assert.Contains("must be an object", issue.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("impossible-travel", true)]
+    [InlineData("../escape", false)]
+    [InlineData("respond-custom", false)]
+    [InlineData("BadCase", false)]
+    [InlineData("a$1", false)]
+    public void Playbook_id_validation_rejects_traversal_and_reserved_names(string id, bool expected) =>
+        Assert.Equal(expected, PlaybookReader.IsValidId(id));
+
+    [Theory]
+    [InlineData("-5")]
+    [InlineData("999999")]
+    public void Playbook_tester_clamps_extreme_click_counts(string count)
+    {
+        var tests = $$$""", "tests": [ { "name": "t", "incident": { "alertName": "Odd travel", "accounts": ["a@contoso.com"] }, "given": { "incident.usersWhoClickedCount": {{{count}}} }, "expect": { "automatic": ["revoke-sessions"] } } ]""";
+        var file = PlaybookRepo.ReadPlaybook("playbooks/a-a.json", Playbook("a-a", tests: tests));
+        var outcome = new PlaybookTester(_root).Run(file.Playbook!, file.Playbook!.Tests[0]);
+        Assert.True(outcome.Passed, string.Join(" ", outcome.Problems));
+    }
+
     // ----- Bundling -----
 
     [Fact]

@@ -113,11 +113,16 @@ internal sealed class PlaybookRepo
         try
         {
             var config = JsonNode.Parse(json, documentOptions: new() { AllowDuplicateProperties = false }) as JsonObject ?? [];
-            tenant = (string?)config["tenantId"] ?? "";
-            mode = Mode((string?)config["mode"]) ?? SoarMode.DryRun;
+            tenant = StringOf(config["tenantId"]) ?? "";
+            mode = Mode(StringOf(config["mode"])) ?? SoarMode.DryRun;
+            if (config["playbooks"] is { } rawPlaybooks && rawPlaybooks is not JsonObject)
+            {
+                issues.Add(new("playbooks", "playbooks must be an object mapping playbook IDs to modes."));
+            }
+
             foreach (var (id, value) in config["playbooks"] as JsonObject ?? [])
             {
-                if (Mode(value is JsonValue v && v.TryGetValue<string>(out var s) ? s : null) is not { } m)
+                if (Mode(StringOf(value)) is not { } m)
                 {
                     issues.Add(new($"playbooks, {id}", "The mode must be \"Off\", \"DryRun\", \"ApprovalOnly\" or \"Enforce\"."));
                     continue;
@@ -148,6 +153,8 @@ internal sealed class PlaybookRepo
 
         return new ClientFile(path, name, tenant, mode, modes, own, issues);
     }
+
+    private static string? StringOf(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     private static SoarMode? Mode(string? value) => Enum.TryParse<SoarMode>(value, ignoreCase: false, out var m) && Enum.IsDefined(m) && !int.TryParse(value, out _) ? m : null;
 }

@@ -47,8 +47,13 @@ public sealed class CloseIncidentAction(ActionServices services, IIncidentWriter
             : ActionResult.Succeeded($"Incident closed as {classification}.");
     }
 
-    private static bool TryClassification(ActionRequest request, out IncidentClassification value) =>
-        Enum.TryParse(request.GetParameter(ClassificationParameter), ignoreCase: false, out value) && Enum.IsDefined(value);
+    private static bool TryClassification(ActionRequest request, out IncidentClassification value)
+    {
+        var raw = request.GetParameter(ClassificationParameter);
+        return Enum.TryParse(raw, ignoreCase: false, out value)
+            && Enum.IsDefined(value)
+            && !int.TryParse(raw, out _);
+    }
 }
 
 /// <summary>
@@ -79,7 +84,7 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
         Task.FromResult(
             request.Incident is null || !string.Equals(request.TargetId, request.IncidentArmId, StringComparison.OrdinalIgnoreCase)
                 ? GuardResult.Deny(GuardCodes.InvalidTarget, "Notify needs the incident being handled.")
-            : !Enum.TryParse<NotifyKind>(request.GetParameter(KindParameter), out _)
+            : !TryKind(request, out _)
                 ? GuardResult.Deny(GuardCodes.InvalidTarget, "Missing or unknown notify kind.")
             : !EmailTo(request).All(EntityValidator.IsEmailAddress)
                 ? GuardResult.Deny(GuardCodes.InvalidTarget, "An emailTo address isn't valid.")
@@ -90,7 +95,7 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
 
     protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
     {
-        var kind = Enum.Parse<NotifyKind>(request.GetParameter(KindParameter)!);
+        TryKind(request, out var kind);
         var notes = DecodeNotes(request.GetParameter(NotesParameter));
         var priority = string.Equals(request.GetParameter(PriorityParameter), "true", StringComparison.OrdinalIgnoreCase);
         var message = request.GetParameter(MessageParameter);
@@ -101,6 +106,14 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
             : new CardEmail(to, $"SOAR: {request.Incident!.Severity} incident: {CardText.Safe(request.Incident.Title, 150)}", SoarCards.NotifyHtml(request.Incident, message, playbook));
         await notifications.PostCardAsync(card, priority, email, ct).ConfigureAwait(false);
         return ActionResult.Succeeded($"Teams card posted ({kind}{(priority ? ", priority" : "")}{(to.Length > 0 ? $", emailed {to.Length}" : "")}).");
+    }
+
+    private static bool TryKind(ActionRequest request, out NotifyKind value)
+    {
+        var raw = request.GetParameter(KindParameter);
+        return Enum.TryParse(raw, ignoreCase: false, out value)
+            && Enum.IsDefined(value)
+            && !int.TryParse(raw, out _);
     }
 
     public static string EncodeNotes(IEnumerable<string> notes) => JsonSerializer.Serialize(notes.Take(10).ToArray());
@@ -114,7 +127,9 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
 
         try
         {
-            return JsonNode.Parse(value) is JsonArray a ? [.. a.Select(n => n?.GetValue<string>()).OfType<string>()] : [];
+            return JsonNode.Parse(value) is JsonArray a
+                ? [.. a.Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null).OfType<string>()]
+                : [];
         }
         catch (JsonException)
         {

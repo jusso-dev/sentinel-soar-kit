@@ -109,6 +109,24 @@ public class NewGraphClientTests
     }
 
     [Fact]
+    public async Task Grants_refuse_paging_cycles()
+    {
+        _stub.Respond(HttpStatusCode.OK, $$"""{"value":[],"@odata.nextLink":"{{Base}}oauth2PermissionGrants?$skiptoken=a"}""")
+            .Respond(HttpStatusCode.OK, $$"""{"value":[],"@odata.nextLink":"{{Base}}oauth2PermissionGrants?$skiptoken=a"}""");
+
+        await Assert.ThrowsAsync<Http.ApiException>(() => new GraphOAuthGrantClient(_stub.Client(Base)).ListGrantsForClientAsync("sp1", default));
+    }
+
+    [Fact]
+    public async Task Inbox_rules_refuse_paging_cycles()
+    {
+        _stub.Respond(HttpStatusCode.OK, $$"""{"value":[],"@odata.nextLink":"{{Base}}users/u1/mailFolders/inbox/messageRules?$skip=10"}""")
+            .Respond(HttpStatusCode.OK, $$"""{"value":[],"@odata.nextLink":"{{Base}}users/u1/mailFolders/inbox/messageRules?$skip=10"}""");
+
+        await Assert.ThrowsAsync<Http.ApiException>(() => new GraphMailboxRuleClient(_stub.Client(Base)).ListInboxRulesAsync("u1", default));
+    }
+
+    [Fact]
     public async Task Risk_level_defaults_to_none_when_user_isnt_risky()
     {
         _stub.Respond(HttpStatusCode.NotFound, "{}");
@@ -151,6 +169,19 @@ public class IncidentCloseTests
         }
 
         Assert.Equal(change is null ? 2 : 1, _stub.Requests.Count);
+    }
+
+    [Fact]
+    public async Task ChangeSince_handles_non_numeric_alertsCount_and_rejects_numeric_severity_strings()
+    {
+        var live = """{"etag":"\"e1\"","properties":{"severity":"3","status":"New","additionalData":{"alertsCount":"two"}}}""";
+        _stub.Respond(HttpStatusCode.OK, live).Respond(HttpStatusCode.OK, "{}");
+
+        var result = await new SentinelIncidentWriter(_stub.Client("https://management.azure.com/"), "2025-09-01")
+            .CloseAsync(Kit.IncidentArmId, IncidentClassification.BenignPositive, "c", Assessed, default);
+
+        Assert.Null(result);
+        Assert.Equal(2, _stub.Requests.Count);
     }
 
     [Fact]

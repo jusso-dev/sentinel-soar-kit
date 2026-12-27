@@ -46,6 +46,29 @@ public abstract class JsonApiClient(HttpClient http, string apiName)
         return Http.BaseAddress.MakeRelativeUri(uri).ToString();
     }
 
+    /// <summary>Advances to the next OData page, refusing cycles or runaway paging (fail closed).</summary>
+    protected string? NextPage(JsonNode? page, HashSet<string> visited, int pageNumber, int maxPages)
+    {
+        ArgumentNullException.ThrowIfNull(visited);
+        var next = NextLink(page);
+        if (next is null)
+        {
+            return null;
+        }
+
+        if (pageNumber + 1 >= maxPages)
+        {
+            throw new ApiException($"{apiName} paging exceeded {maxPages} pages.");
+        }
+
+        if (!visited.Add(next))
+        {
+            throw new ApiException($"{apiName} nextLink repeated a previous page.");
+        }
+
+        return next;
+    }
+
     protected async Task<JsonNode?> GetAsync(string path, CancellationToken ct)
     {
         using var response = await Http.GetAsync(new Uri(path, UriKind.Relative), ct).ConfigureAwait(false);

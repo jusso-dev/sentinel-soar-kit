@@ -21,6 +21,11 @@ test('something the page does not know is kept, not dropped', () => {
   const saved = JSON.parse(logic.toJson(odd));
   assert.deepEqual(saved.fromTheFuture, { a: [1] });
   assert.deepEqual(saved.steps, [{ do: 'new-action', extra: true }]);
+  // Cleared optional fields (undefined values) are omitted instead of emitting invalid JSON.
+  const withCleared = { ...library[0][1], lookups: [{ name: 'q', source: 'sentinel', query: 'SigninLogs', lookbackHours: undefined }], limits: { maxRunsPerHour: undefined } };
+  const cleaned = JSON.parse(logic.toJson(withCleared));
+  assert.equal(cleaned.limits, undefined);
+  assert.equal('lookbackHours' in cleaned.lookups[0], false);
 });
 
 test('the library has no problems, and every step can be explained', () => {
@@ -49,6 +54,8 @@ test('says what is wrong while typing', () => {
   assert.match(messages({ lookups: [{ name: 'q', source: 'sentinel', query: '// note\n.drop table X' }], steps: [{ do: 'revoke-sessions' }] }), /management command/);
   assert.match(messages({ lookups: [{ name: 'q', source: 'sentinel', query: 'SigninLogs | take 9999; print 1' }], steps: [{ do: 'revoke-sessions' }] }), /Only let statements/);
   assert.match(messages({ lookups: [{ name: 'q', source: 'sentinel', query: 'let accounts = dynamic([]); SigninLogs' }], steps: [{ do: 'revoke-sessions' }] }), /can't define it with let/);
+  assert.match(messages({ lookups: [{ name: 'q', source: 'sentinel', query: 'SigninLogs', lookbackHours: 0 }], steps: [{ do: 'revoke-sessions' }] }), /lookbackHours must be/);
+  assert.match(messages({ lookups: [{ name: 'q', source: 'sentinel', query: 'SigninLogs', lookbackHours: 721 }], steps: [{ do: 'revoke-sessions' }] }), /lookbackHours must be/);
   assert.match(messages({ limits: { maxRunsPerHour: 0 }, steps: [{ do: 'revoke-sessions' }] }), /maxRunsPerHour must be/);
   assert.match(messages({ limits: { approvalMinutes: 2 }, steps: [{ do: 'revoke-sessions' }] }), /approvalMinutes must be/);
   assert.equal(messages({ steps: [{ do: 'revoke-sessions' }] }), '');

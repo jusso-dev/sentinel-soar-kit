@@ -61,6 +61,7 @@ public sealed class TableAlertLedger(TableClient table) : IAlertLedger
 
     public async Task<IReadOnlyList<HandledAlert>> FindAsync(IReadOnlyCollection<string> alertIds, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(alertIds);
         var found = await ForEachAsync([.. alertIds.Distinct(StringComparer.OrdinalIgnoreCase)], async id =>
         {
             var rows = new List<HandledAlert>();

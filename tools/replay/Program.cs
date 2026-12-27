@@ -16,11 +16,19 @@ if (args.Length < 2)
 }
 
 var (path, playbook) = (args[0], args[1]);
-var baseUrl = new Uri(args.Length > 2 ? args[2]
-    : Environment.GetEnvironmentVariable("services__responder__http__0") ?? "http://localhost:7071");
-if (!baseUrl.IsLoopback)
+var rawUrl = args.Length > 2 ? args[2]
+    : Environment.GetEnvironmentVariable("services__responder__http__0") ?? "http://localhost:7071";
+if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var baseUrl)
+    || baseUrl.Scheme is not ("http" or "https")
+    || !baseUrl.IsLoopback)
 {
-    Console.Error.WriteLine("Refusing to post to a non-local responder. Deployed responders are private and need an Entra token.");
+    Console.Error.WriteLine("Refusing to post to an invalid or non-local responder URL. Deployed responders are private and need an Entra token.");
+    return 2;
+}
+
+if (!File.Exists(path))
+{
+    Console.Error.WriteLine($"Fixture file not found: {path}");
     return 2;
 }
 

@@ -75,8 +75,10 @@ internal sealed class PlaybookTester(string root)
 
     public IncidentContext Sample(string name)
     {
-        var path = Path.Combine(SamplesFolder, name + ".json");
-        if (name.Contains('/', StringComparison.Ordinal) || name.Contains('\\', StringComparison.Ordinal) || !File.Exists(path))
+        var folder = Path.GetFullPath(SamplesFolder) + Path.DirectorySeparatorChar;
+        var path = Path.GetFullPath(Path.Combine(SamplesFolder, name + ".json"));
+        if (name.Contains('/', StringComparison.Ordinal) || name.Contains('\\', StringComparison.Ordinal)
+            || !path.StartsWith(folder, StringComparison.Ordinal) || !File.Exists(path))
         {
             throw new CliException($"There's no sample incident called \"{name}\". Samples: {string.Join(", ", Samples)}.");
         }
@@ -126,7 +128,7 @@ internal sealed class PlaybookTester(string root)
     /// </summary>
     private static IncidentContext Pretend(IncidentContext incident, IReadOnlyDictionary<string, FactValue> given)
     {
-        var clicked = given.TryGetValue("incident.usersWhoClickedCount", out var c) && c.Items.Count == 1 && int.TryParse(c.Items[0], out var n) ? n : 0;
+        var clicked = given.TryGetValue("incident.usersWhoClickedCount", out var c) && c.Items.Count == 1 && int.TryParse(c.Items[0], out var n) ? Math.Clamp(n, 0, 1000) : 0;
         return incident with
         {
             Enrichment = new IncidentEnrichment

@@ -50,8 +50,10 @@ public sealed class RevokeOAuthGrantAction(ActionServices services, ProtectedIde
     protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
     {
         var p = record.Parameters;
-        if (p is null || !p.TryGetValue(ClientIdParameter, out var client) || !p.TryGetValue(ResourceIdParameter, out var resource)
-            || !p.TryGetValue(ScopeParameter, out var scope) || !p.TryGetValue(PrincipalIdParameter, out var principal))
+        if (p is null || !p.TryGetValue(ClientIdParameter, out var client) || string.IsNullOrWhiteSpace(client)
+            || !p.TryGetValue(ResourceIdParameter, out var resource) || string.IsNullOrWhiteSpace(resource)
+            || !p.TryGetValue(ScopeParameter, out var scope) || string.IsNullOrWhiteSpace(scope)
+            || !p.TryGetValue(PrincipalIdParameter, out var principal) || !EntityValidator.IsGuid(principal))
         {
             return ActionResult.Skipped("Grant details not recorded, so it can't be recreated.", GuardCodes.NotFound);
         }

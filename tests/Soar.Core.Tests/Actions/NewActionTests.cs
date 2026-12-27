@@ -128,6 +128,16 @@ public class RevokeOAuthGrantActionTests
         Assert.Equal(GuardCodes.Protected, result.ErrorCode);
         Assert.Empty(_kit.OAuthGrants.Deleted);
     }
+
+    [Fact]
+    public async Task Rollback_skips_incomplete_or_non_guid_grant_parameters()
+    {
+        var action = _kit.Actions.Find(ActionNames.RevokeOAuthGrant);
+        var bad = Params("not-a-guid");
+        var result = await action.RollbackAsync(new ActionRecord(Kit.IncidentArmId, action.Name, GrantId, GrantId, "c", bad), default);
+        Assert.Equal((ActionStatus.Skipped, GuardCodes.NotFound), (result.Status, result.ErrorCode));
+        Assert.Empty(_kit.OAuthGrants.Created);
+    }
 }
 
 public class IncidentActionTests
@@ -178,6 +188,8 @@ public class IncidentActionTests
     [Theory]
     [InlineData("TruePositive")]
     [InlineData("benignpositive")]
+    [InlineData("0")]
+    [InlineData("1")]
     [InlineData("")]
     public async Task Close_refuses_other_classifications(string classification) =>
         Assert.Equal(GuardCodes.InvalidTarget, (await _kit.Actions.Find(ActionNames.CloseIncident).ExecuteAsync(Kit.Request(Kit.IncidentArmId, parameters: Close(classification)), default)).ErrorCode);
@@ -231,4 +243,36 @@ public class IncidentActionTests
     [Fact]
     public async Task Notify_without_the_incident_is_refused() =>
         Assert.Equal(GuardCodes.InvalidTarget, (await _kit.Actions.Find(ActionNames.NotifyTeams).ExecuteAsync(NotifyRequest() with { Incident = null }, default)).ErrorCode);
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("999")]
+    [InlineData("severity")]
+    public async Task Notify_refuses_numeric_or_unknown_kinds(string kind) =>
+        Assert.Equal(GuardCodes.InvalidTarget, (await _kit.Actions.Find(ActionNames.NotifyTeams).ExecuteAsync(NotifyRequest(kind), default)).ErrorCode);
+
+    [Fact]
+    public async Task Notify_ignores_non_string_entries_in_notes_json()
+    {
+        var request = Kit.Request(Kit.IncidentArmId, parameters: new Dictionary<string, string>
+        {
+            [NotifyTeamsAction.KindParameter] = "Severity",
+            [NotifyTeamsAction.NotesParameter] = """["valid", 42, {"nested":true}]""",
+        }) with { Incident = Fixtures.Incident("identity-high") };
+
+        var result = await _kit.Actions.Find(ActionNames.NotifyTeams).ExecuteAsync(request, default);
+        Assert.Equal(ActionStatus.Succeeded, result.Status);
+        Assert.Single(_kit.Notifications.Posted);
+    }
+
+    [Fact]
+    public async Task Tag_incident_idempotency_normalizes_order_and_case()
+    {
+        var action = _kit.Actions.Find(ActionNames.TagIncident);
+        var first = await action.ExecuteAsync(Kit.Request(Kit.IncidentArmId, parameters: new Dictionary<string, string> { [TagIncidentAction.TagsParameter] = "triage, urgent" }), default);
+        var second = await action.ExecuteAsync(Kit.Request(Kit.IncidentArmId, parameters: new Dictionary<string, string> { [TagIncidentAction.TagsParameter] = "URGENT,triage" }), default);
+
+        Assert.Equal(ActionStatus.Succeeded, first.Status);
+        Assert.Equal(ActionStatus.Duplicate, second.Status);
+    }
 }

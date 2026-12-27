@@ -89,7 +89,7 @@
       field('Name', input(`l${i}-name`, l.name, v => { l.name = v.trim(); }, { maxLength: 30, placeholder: 'failedSignIns', spellcheck: false }), `Steps can check lookup.${l.name || 'name'}.rows, or a column: lookup.${l.name || 'name'}.ColumnName`),
       choices(`l${i}-source`, 'Where', [{ value: 'sentinel', text: 'Sentinel' }, { value: 'defender', text: 'Defender (Advanced Hunting)' }], v => l.source === v, v => { l.source = v; }, { type: 'radio' }),
       field('Query', input(`l${i}-query`, Array.isArray(l.query) ? l.query.join('\n') : l.query, v => { l.query = v.includes('\n') ? v.split('\n') : v; }, { rows: 5, className: 'code', spellcheck: false }), help),
-      field('Hours to look back', input(`l${i}-hours`, l.lookbackHours ?? 24, v => { l.lookbackHours = Number(v) || undefined; }, { type: 'number', min: 1, max: 720 })),
+      field('Hours to look back', input(`l${i}-hours`, l.lookbackHours ?? 24, v => { if (v.trim() === '') delete l.lookbackHours; else l.lookbackHours = Number(v); }, { type: 'number', min: 1, max: 720 })),
       errors(`lookup-${i}`))));
   }
 
@@ -195,10 +195,11 @@
 
   function drawLimits() {
     const limits = (playbook.limits ||= {});
-    const number = (key, label, hint, min, max, placeholder) => field(label, input(`limit-${key}`, limits[key], v => { limits[key] = Number(v) || undefined; if (!limits[key]) delete limits[key]; }, { type: 'number', min, max, placeholder }), hint);
+    const number = (key, label, hint, min, max, placeholder) => field(label, input(`limit-${key}`, limits[key], v => { if (v.trim() === '') delete limits[key]; else limits[key] = Number(v); }, { type: 'number', min, max, placeholder }), hint);
     $('limits').replaceChildren(
       number('maxRunsPerHour', 'Runs in an hour before everything needs approval', 'A safety net, in case it matches far more than you meant.', 1, 500, '25'),
-      number('approvalMinutes', 'Minutes to approve', 'Leave empty to use the client\'s setting.', 5, 1440, 'the client\'s setting'));
+      number('approvalMinutes', 'Minutes to approve', 'Leave empty to use the client\'s setting.', 5, 1440, 'the client\'s setting'),
+      errors('limits'));
   }
 
   // ----- The right-hand side -----

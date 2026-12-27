@@ -73,14 +73,30 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
 
     private static string? ChangeSince(AssessedIncident assessed, JsonObject live)
     {
-        if (live["additionalData"]?["alertsCount"]?.GetValue<int>() is { } alerts && alerts > assessed.Alerts)
+        if (TryGetAlertCount(live, out var alerts) && alerts > assessed.Alerts)
         {
             return $"it has {alerts} alerts now, and had {assessed.Alerts} when this was decided.";
         }
 
-        return Enum.TryParse<IncidentSeverity>((string?)live["severity"], ignoreCase: true, out var severity) && severity > assessed.Severity
+        return live["severity"] is JsonValue sv && sv.TryGetValue<string>(out var sevText)
+            && !int.TryParse(sevText, out _)
+            && Enum.TryParse<IncidentSeverity>(sevText, ignoreCase: true, out var severity)
+            && Enum.IsDefined(severity)
+            && severity > assessed.Severity
             ? $"its severity is {severity} now, and was {assessed.Severity} when this was decided."
             : null;
+    }
+
+    private static bool TryGetAlertCount(JsonObject live, out long alerts)
+    {
+        alerts = 0;
+        if (live["additionalData"] is not JsonObject additional || additional["alertsCount"] is not JsonValue value)
+        {
+            return false;
+        }
+
+        return value.TryGetValue(out alerts)
+            || (value.TryGetValue<int>(out var i) && (alerts = i) >= int.MinValue);
     }
 
     /// <summary>PUT with a caller-chosen ID, so a retry updates the task instead of adding a second one.</summary>

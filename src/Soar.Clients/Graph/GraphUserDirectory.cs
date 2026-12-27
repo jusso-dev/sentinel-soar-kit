@@ -7,6 +7,8 @@ namespace Soar.Clients.Graph;
 /// <summary>Microsoft Graph reads for the guards and approval checks.</summary>
 public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "Graph"), IUserDirectory
 {
+    private const int MaxPages = 100;
+
     public async Task<DirectoryUser?> GetUserAsync(string idOrUpn, CancellationToken ct)
     {
         var node = await GetOrNullAsync($"users/{Segment(idOrUpn)}?$select=id,userPrincipalName,accountEnabled,displayName", ct).ConfigureAwait(false);
@@ -41,8 +43,10 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
     {
         var roles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        string? next = $"users/{Segment(userId)}/transitiveMemberOf/microsoft.graph.directoryRole?$select=roleTemplateId";
-        while (next is not null)
+        var first = $"users/{Segment(userId)}/transitiveMemberOf/microsoft.graph.directoryRole?$select=roleTemplateId";
+        var visited = new HashSet<string>(StringComparer.Ordinal) { first };
+        string? next = first;
+        for (var pageNumber = 0; next is not null; pageNumber++)
         {
             var page = await GetAsync(next, ct).ConfigureAwait(false);
             foreach (var role in page?["value"]?.AsArray() ?? [])
@@ -53,12 +57,14 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
                 }
             }
 
-            next = NextLink(page);
+            next = NextPage(page, visited, pageNumber, MaxPages);
         }
 
         HashSet<string>? principals = null;
-        next = "roleManagement/directory/roleEligibilitySchedules?$select=principalId,roleDefinitionId";
-        while (next is not null)
+        first = "roleManagement/directory/roleEligibilitySchedules?$select=principalId,roleDefinitionId";
+        visited = new HashSet<string>(StringComparer.Ordinal) { first };
+        next = first;
+        for (var pageNumber = 0; next is not null; pageNumber++)
         {
             JsonNode? page;
             try
@@ -81,7 +87,7 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
                 }
             }
 
-            next = NextLink(page);
+            next = NextPage(page, visited, pageNumber, MaxPages);
         }
 
         return roles;
