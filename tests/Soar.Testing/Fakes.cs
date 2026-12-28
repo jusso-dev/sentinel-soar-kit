@@ -244,6 +244,12 @@ public sealed class FakeIncidentWriter : IIncidentWriter
         return Task.CompletedTask;
     }
 
+    /// <summary>What became of the incident by the time an approval is acted on. Null: Sentinel doesn't answer.</summary>
+    public IncidentState? State { get; set; } = new("Active", null, null, []);
+
+    public Task<IncidentState> GetStateAsync(string incidentArmId, CancellationToken ct) =>
+        State is { } state ? Task.FromResult(state) : throw new HttpRequestException("Sentinel is down.");
+
     /// <summary>The incident as it is by the time something tries to close it. Null: it hasn't changed.</summary>
     public AssessedIncident? Live { get; set; }
 

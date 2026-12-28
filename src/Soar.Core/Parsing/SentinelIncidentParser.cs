@@ -116,6 +116,7 @@ public static class SentinelIncidentParser
                 System.Globalization.DateTimeStyles.AssumeUniversal, out var created) ? created : null,
             Title = Truncate(GetString(props, "title"), 512) ?? "",
             Severity = ParseSeverity(GetString(props, "severity")),
+            Status = GetString(props, "status"),
             ProductNames = GetStringArray(props, "additionalData", "alertProductNames"),
             Alerts = alerts,
             AlertCount = alertCount,

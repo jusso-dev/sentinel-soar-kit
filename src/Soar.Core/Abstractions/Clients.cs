@@ -167,15 +167,22 @@ public interface IEmailRemediationClient
 /// <summary>The incident as it was when somebody, or a playbook, decided to close it.</summary>
 public sealed record AssessedIncident(int Alerts, IncidentSeverity Severity);
 
+/// <summary>What people, or the kit, have made of an incident by now.</summary>
+public sealed record IncidentState(string? Status, string? Classification, string? ClassificationComment, IReadOnlyList<string> Labels);
+
 /// <summary>Sentinel incident write-back.</summary>
 public interface IIncidentWriter
 {
+    /// <summary>How every comment starts with which the kit closes an incident.</summary>
+    const string ClosedByKit = "SOAR: ";
+
+    Task<IncidentState> GetStateAsync(string incidentArmId, CancellationToken ct);
+
     Task AddCommentAsync(string incidentArmId, string message, CancellationToken ct);
     Task AddLabelsAsync(string incidentArmId, IReadOnlyCollection<string> labels, CancellationToken ct);
 
-    /// <summary>Sets status Closed with a classification and comment, keeping everything else (ETag retry).</summary>
     /// <summary>
-    /// Closes the incident, unless it has more alerts or a higher severity than <paramref name="assessed"/>: then what was
+    /// Closes the incident with a classification and comment, keeping everything else (ETag retry), unless it has more alerts or a higher severity than <paramref name="assessed"/>: then what was
     /// decided isn't about what's there now. Returns what changed, or null when it's closed.
     /// </summary>
     Task<string?> CloseAsync(string incidentArmId, IncidentClassification classification, string comment, AssessedIncident assessed, CancellationToken ct);

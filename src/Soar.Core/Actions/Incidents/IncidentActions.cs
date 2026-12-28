@@ -44,7 +44,7 @@ public sealed class CloseIncidentAction(ActionServices services, IIncidentWriter
 
         // Defender can add an alert at any time, and an approval can take hours.
         var assessed = new AssessedIncident(Math.Max(seen.AlertCount ?? 0, seen.Alerts.Count), seen.Severity);
-        return await incidents.CloseAsync(request.TargetId, classification, $"SOAR: {comment}", assessed, ct).ConfigureAwait(false) is { } change
+        return await incidents.CloseAsync(request.TargetId, classification, $"{IIncidentWriter.ClosedByKit}{comment}", assessed, ct).ConfigureAwait(false) is { } change
             ? ActionResult.Skipped($"Not closed: {change} Somebody needs to look at it.", GuardCodes.IncidentChanged)
             : ActionResult.Succeeded($"Incident closed as {classification}.");
     }

@@ -255,6 +255,7 @@ Approval rules in code:
 - The approver must be in the Entra group `SOAR-Approvers`. The responder checks this; it doesn't trust the card alone.
 - The approver can't be the subject of the action (no approving your own account disable).
 - Timeout: 30 minutes for High, 4 hours for Medium. On timeout the orchestration takes no action, comments on the incident and posts a card listing what wasn't done: to the priority channel for High, otherwise the SOC channel. The same card goes out when the approval card couldn't be posted, or only people who can't approve answered it.
+- An approval that comes after the incident was closed as a false positive or benign isn't acted on, and a card says so (section 11.6, C28).
 
 ### 5.6 Incident write-back
 
@@ -1011,6 +1012,7 @@ As built, two steps moved: the fan-out cap is applied by the decision engine whe
 | C25 | No Entra ID P2 | `confirm-compromised` isn't planned and user risk isn't looked up. | Licence flags (12). |
 | C26 | Protected roles in config | `roleTemplateIds` adds to the 12 defaults and can't remove them. | .NET config binding appends to list defaults; also safer. |
 | C27 | Which roles are protected | Not all 35 that Microsoft marks as privileged (Dec 2026). Helpdesk, Password Administrator, Security Operator and the reader roles aren't. | A protected account is one the kit never contains, and a client can't take a default off. Those accounts are often attacked. A client that wants them protected adds them to `roleTemplateIds`. |
+| C28 | Incident closed before the approval | An approved action isn't done when the incident was closed as a false positive or benign after the run started, and the approver gets a card that says so (Dec 2026). It goes ahead when the incident was closed any other way, was merged into another one, was closed by this kit, was closed already when the run started, or can't be read within 5 seconds. A client's own automation that closes incidents as benign counts like an analyst: somebody decided on that rule. Undo doesn't look at this. | The approval card can't show that an analyst has decided since. When in doubt, containment wins, because undo can reverse it. |
 
 **Deviations from this design**, made during the build. Each needs Justin's sign-off.
 

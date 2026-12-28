@@ -236,6 +236,24 @@ public class EndToEndTests
     }
 
     /// <summary>An account somebody else disabled is never called the kit's work, or undo would switch it on again.</summary>
+    /// <summary>The approver sees the card, not that an analyst has closed the incident since.</summary>
+    [Theory]
+    [InlineData("FalsePositive", false)]
+    [InlineData("BenignPositive", false)]
+    [InlineData("TruePositive", true)]
+    public async Task An_approval_after_the_incident_was_closed_as_harmless_does_nothing(string classification, bool acts)
+    {
+        using var world = new World(Trouble.None);
+        world.Microsoft.ClosedAs = classification;
+        await world.PostAsync("identity-high", PlaybookTypes.RespondUser);
+        var disable = Assert.Single(Assert.Single(await world.FinishedAsync()).Outcomes, o => o.Step.ActionName == ActionNames.DisableUser);
+
+        Assert.Equal(acts ? (ActionStatus.Succeeded, null) : (ActionStatus.Skipped, GuardCodes.IncidentClosed), (disable.Result.Status, disable.Result.ErrorCode));
+        Assert.Equal(acts, world.Microsoft.Disabled.GetValueOrDefault(Kit.AliceId));
+        Assert.Equal(!acts, world.Microsoft.Cards.Any(c => c.ToJsonString().Contains("closed as a false positive or benign", StringComparison.Ordinal)));
+        Assert.Equal(!acts, world.Microsoft.Labels.Contains("soar-skipped:incident-closed"));
+    }
+
     [Fact]
     public async Task What_somebody_else_did_is_never_claimed()
     {

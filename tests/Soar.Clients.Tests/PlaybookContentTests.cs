@@ -9,6 +9,7 @@ using NSubstitute.ExceptionExtensions;
 using Soar.Clients.Azure;
 using Soar.Clients.Content;
 using Soar.Clients.Defender;
+using Soar.Clients.Http;
 using Soar.Clients.Sentinel;
 using Soar.Core.Abstractions;
 using Soar.Core.Model;
@@ -376,6 +377,23 @@ public class NewResponseCallTests
         _stub.Respond(HttpStatusCode.OK, "{}");
         await Writer.SetSeverityAsync(Kit.IncidentArmId, IncidentSeverity.High, default);
         Assert.Equal("""{"etag":"e","properties":{"title":"t","severity":"High","status":"Active","labels":[{"labelName":"x"}]}}""", _stub.Requests[1].Body);
+    }
+
+    [Fact]
+    public async Task Reads_what_became_of_an_incident()
+    {
+        _stub.Respond(HttpStatusCode.OK, """{"etag":"e","properties":{"status":"Closed","classification":"FalsePositive","classificationComment":"checked","labels":[{"labelName":"x"},{"labelName":"Redirected"}]}}""");
+        _stub.Respond(HttpStatusCode.OK, """{"properties":{"status":"New"}}""");
+        _stub.Respond(HttpStatusCode.OK, "{}");
+
+        var closed = await Writer.GetStateAsync(Kit.IncidentArmId, default);
+        Assert.Equal(("Closed", "FalsePositive", "checked"), (closed.Status, closed.Classification, closed.ClassificationComment));
+        Assert.Equal(["x", "Redirected"], closed.Labels);
+
+        var open = await Writer.GetStateAsync(Kit.IncidentArmId, default);
+        Assert.Equal(("New", null, null, 0), (open.Status, open.Classification, open.ClassificationComment, open.Labels.Count));
+        await Assert.ThrowsAsync<ApiException>(() => Writer.GetStateAsync(Kit.IncidentArmId, default));
+        Assert.All(_stub.Requests, r => Assert.Equal(HttpMethod.Get, r.Method));
     }
 
     private SentinelIncidentWriter Writer => new(_stub.Client("https://management.azure.com/"), "2025-09-01");

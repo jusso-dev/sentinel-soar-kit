@@ -87,6 +87,9 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
     public string? Failed { get; private set; }
     public int Calls => _total;
 
+    /// <summary>How an analyst closes the incident as soon as the approval card is up. Null: nobody does.</summary>
+    public string? ClosedAs { get; set; }
+
     /// <summary>The app dies when the first change that starts with this has been carried out, before it hears so.</summary>
     public string? DieAfter { get; set; }
     private readonly TaskCompletionSource _over = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -423,12 +426,13 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
             return (HttpStatusCode.OK, "{}");
         }
 
+        var closed = ClosedAs is not null && !ApprovalCards.IsEmpty;
         return Ok(new JsonObject
         {
             ["etag"] = $"\"e{_etag}\"",
             ["properties"] = new JsonObject
             {
-                ["title"] = "T", ["severity"] = "High", ["status"] = "New", ["additionalData"] = new JsonObject { ["alertsCount"] = 1 },
+                ["title"] = "T", ["severity"] = "High", ["status"] = closed ? "Closed" : "New", ["classification"] = closed ? ClosedAs : null, ["additionalData"] = new JsonObject { ["alertsCount"] = 1 },
                 ["labels"] = new JsonArray([.. Labels.Select(l => (JsonNode)new JsonObject { ["labelName"] = l, ["labelType"] = "User" })]),
             },
         });

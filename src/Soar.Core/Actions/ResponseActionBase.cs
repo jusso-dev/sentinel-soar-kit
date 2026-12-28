@@ -230,6 +230,17 @@ public abstract class ResponseActionBase : IResponseAction
         }
     }
 
+    public async Task<bool> HasBegunAsync(ActionRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return await PreviousAsync(KeyFor(request), ct).ConfigureAwait(false) is not null
+            || await WasCutShortAsync(TryingKey(request), request, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Where a run notes that it's about to act, for actions that can tell afterwards whether they did.</summary>
+    private string? TryingKey(ActionRequest request) =>
+        CanFindOwnWork ? IdempotencyKey.Compute(request.IncidentArmId, Name + ":trying", IdempotencyTarget(request)) : null;
+
     /// <summary>What an earlier run did, while that still counts.</summary>
     private async Task<ActionResult?> PreviousAsync(string key, CancellationToken ct) =>
         await _services.Idempotency.GetAsync(key, ct).ConfigureAwait(false) is { } done && this.StillDone(done, Time.GetUtcNow())
@@ -258,7 +269,7 @@ public abstract class ResponseActionBase : IResponseAction
 
     private async Task<ActionResult> RunClaimedAsync(ActionRequest request, string key, CancellationToken ct)
     {
-        var trying = CanFindOwnWork ? IdempotencyKey.Compute(request.IncidentArmId, Name + ":trying", IdempotencyTarget(request)) : null;
+        var trying = TryingKey(request);
         var (asked, unsure) = (false, false);
         ActionResult result;
         try

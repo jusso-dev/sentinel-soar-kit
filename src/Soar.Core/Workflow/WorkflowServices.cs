@@ -208,25 +208,79 @@ public sealed class WorkflowServices(
     private static ActionRequest Request(string incidentArmId, IncidentContext? incident, string playbook, string correlationId, PlannedStep step, string? approvedBy) =>
         new(incidentArmId, step.TargetId, step.Reason, approvedBy, correlationId, playbook, step.Parameters, incident, step.ModeCap);
 
-    public Task<ActionResult> RunStepAsync(RunStepInput input, CancellationToken ct)
+    public async Task<ActionResult> RunStepAsync(RunStepInput input, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(input);
         if (!actions.TryGet(input.Step.ActionName, out var action))
         {
-            return Task.FromResult(ActionResult.Failed($"Unknown action {input.Step.ActionName}.", "unknown-action"));
+            return ActionResult.Failed($"Unknown action {input.Step.ActionName}.", "unknown-action");
         }
 
         if (input.Step.Undo is { } record)
         {
             // Undo is always approval-gated. The workflow asked; check again here, as the action pipeline does.
             return options.CurrentValue.Mode > SoarMode.DryRun && string.IsNullOrWhiteSpace(input.ApprovedBy)
-                ? Task.FromResult(ActionResult.Skipped($"Undoing {input.Step.ActionName} needs an approval.", GuardCodes.ApprovalRequired))
-                : action.RollbackAsync(record, ct, input.ApprovedBy);
+                ? ActionResult.Skipped($"Undoing {input.Step.ActionName} needs an approval.", GuardCodes.ApprovalRequired)
+                : await action.RollbackAsync(record, ct, input.ApprovedBy).ConfigureAwait(false);
         }
 
         var run = input.Workflow;
-        return action.ExecuteAsync(Request(run.Incident.IncidentArmId, run.Incident, run.Playbook, run.CorrelationId, input.Step, input.ApprovedBy), ct);
+        var request = Request(run.Incident.IncidentArmId, run.Incident, run.Playbook, run.CorrelationId, input.Step, input.ApprovedBy);
+        if (await ClosedMeanwhileAsync(input, action, request, ct).ConfigureAwait(false) is { } closed)
+        {
+            await AuditAsync(run, ModePolicy.Cap(options.CurrentValue.Mode, input.Step.ModeCap), new(input.Step, closed, input.ApprovedBy), ct).ConfigureAwait(false);
+            // The approval wasn't used. If an alert reopens the incident, the next run may ask again.
+            await ForgetAskedAsync(run, input.Step, ct).ConfigureAwait(false);
+            return closed;
+        }
+
+        return await action.ExecuteAsync(request, ct).ConfigureAwait(false);
     }
+
+    /// <summary>How long an approved action waits to hear whether its incident is still open.</summary>
+    private static readonly TimeSpan StateTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// An approval can come hours after the card, and by then an analyst may have closed the incident as a false positive. The
+    /// approver can't see that on the card. Whenever there's doubt the approved action goes ahead: containment that was wrong
+    /// can be undone.
+    /// </summary>
+    private async Task<ActionResult?> ClosedMeanwhileAsync(RunStepInput input, IResponseAction action, ActionRequest request, CancellationToken ct)
+    {
+        var (step, incident) = (input.Step, input.Workflow.Incident);
+        if (string.IsNullOrWhiteSpace(input.ApprovedBy) || options.CurrentValue.Mode <= SoarMode.DryRun
+            || ActionNames.NotAResponse.Contains(step.ActionName) || step.ActionName == ActionNames.CloseIncident
+            // Somebody ran the playbook on an incident that was closed already, so they meant to.
+            || incident.Status is null || IsClosed(incident.Status))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(StateTimeout);
+            var now = await incidents.GetStateAsync(incident.IncidentArmId, limit.Token).ConfigureAwait(false);
+            var benign = IsClosed(now.Status)
+                && (string.Equals(now.Classification, nameof(IncidentClassification.FalsePositive), StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(now.Classification, nameof(IncidentClassification.BenignPositive), StringComparison.OrdinalIgnoreCase))
+                // Defender merged it into another incident, where the threat goes on.
+                && !now.Labels.Contains(IncidentLabels.MergedAway, StringComparer.OrdinalIgnoreCase)
+                // This kit closed it, and not a person who looked.
+                && now.ClassificationComment?.StartsWith(IIncidentWriter.ClosedByKit, StringComparison.Ordinal) != true;
+
+            return !benign || await action.HasBegunAsync(request, ct).ConfigureAwait(false)
+                ? null
+                : ActionResult.Skipped($"Not done: the incident had been closed as {now.Classification} by then.", GuardCodes.IncidentClosed);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Couldn't check whether {Incident} was closed, so {Action} goes ahead as approved", incident.IncidentArmId, step.ActionName);
+            return null;
+        }
+    }
+
+    private static bool IsClosed(string? status) => string.Equals(status, "Closed", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Builds the approval card and hands it to the approval workflow (DESIGN.md 5.5).</summary>
     public async Task RequestApprovalAsync(ApprovalRequest request, CancellationToken ct)
@@ -352,30 +406,7 @@ public sealed class WorkflowServices(
         ArgumentNullException.ThrowIfNull(input);
         foreach (var o in input.Outcomes.Where(o => o.NotRun))
         {
-            var record = new AuditRecord(
-                TimeGenerated: time.GetUtcNow(),
-                IncidentId: input.Workflow.Incident.IncidentArmId,
-                Playbook: input.Workflow.Playbook,
-                Action: o.Step.Undo is null ? o.Step.ActionName : $"{o.Step.ActionName}:rollback",
-                Target: o.Step.TargetId,
-                Mode: input.Mode.ToString(),
-                Decision: $"{(o.Result.Status == ActionStatus.Failed ? "fail" : "skip")}:{o.Result.ErrorCode}",
-                ApprovedBy: o.ApprovedBy,
-                Result: o.Result.Status.ToString(),
-                ErrorCode: o.Result.ErrorCode,
-                CorrelationId: input.Workflow.CorrelationId,
-                IdempotencyKey: KeyOf(input.Workflow, o.Step),
-                DurationMs: 0,
-                GitSha: build.GitSha);
-            try
-            {
-                await audit.WriteAsync(record, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogError(ex, "Audit write failed for {Action} on {Target} ({CorrelationId})", o.Step.ActionName, o.Step.TargetId, input.Workflow.CorrelationId);
-            }
-
+            await AuditAsync(input.Workflow, input.Mode, o, ct).ConfigureAwait(false);
             if (o.Result.ErrorCode == NotDoneCard.ApprovalRequestFailed && o.Step.Undo is null)
             {
                 await ForgetAskedAsync(input.Workflow, o.Step, ct).ConfigureAwait(false);
@@ -383,7 +414,34 @@ public sealed class WorkflowServices(
         }
     }
 
-    /// <summary>Nobody saw the card, so another run may ask.</summary>
+    private async Task AuditAsync(WorkflowInput run, SoarMode mode, StepOutcome o, CancellationToken ct)
+    {
+        var record = new AuditRecord(
+            TimeGenerated: time.GetUtcNow(),
+            IncidentId: run.Incident.IncidentArmId,
+            Playbook: run.Playbook,
+            Action: o.Step.Undo is null ? o.Step.ActionName : $"{o.Step.ActionName}:rollback",
+            Target: o.Step.TargetId,
+            Mode: mode.ToString(),
+            Decision: $"{(o.Result.Status == ActionStatus.Failed ? "fail" : "skip")}:{o.Result.ErrorCode}",
+            ApprovedBy: o.ApprovedBy,
+            Result: o.Result.Status.ToString(),
+            ErrorCode: o.Result.ErrorCode,
+            CorrelationId: run.CorrelationId,
+            IdempotencyKey: KeyOf(run, o.Step),
+            DurationMs: 0,
+            GitSha: build.GitSha);
+        try
+        {
+            await audit.WriteAsync(record, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Audit write failed for {Action} on {Target} ({CorrelationId})", o.Step.ActionName, o.Step.TargetId, run.CorrelationId);
+        }
+    }
+
+    /// <summary>Nobody saw the card, or its answer wasn't used, so another run may ask.</summary>
     private async Task ForgetAskedAsync(WorkflowInput run, PlannedStep step, CancellationToken ct)
     {
         try

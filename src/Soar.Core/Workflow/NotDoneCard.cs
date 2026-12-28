@@ -27,6 +27,7 @@ public static class NotDoneCard
         NotChecked,
         SharedService,
         Undecided,
+        Closed,
     }
 
     /// <summary>For a run that couldn't even work out what to do, after every try. One card for each playbook on an incident.</summary>
@@ -98,6 +99,11 @@ public static class NotDoneCard
                 : $"Nobody who can approve decided within {SoarCards.FormatDuration(timeout)}.");
         }
 
+        if (Any(Why.Closed))
+        {
+            message.Add("This incident was closed as a false positive or benign after the kit asked for approval, so what's marked \"Incident closed\" wasn't done, although it was approved.");
+        }
+
         if (!missed.TrueForAll(m => m.Why is Why.NotConfirmed or Why.SharedService))
         {
             message.Add(undo
@@ -116,7 +122,7 @@ public static class NotDoneCard
             new Dictionary<string, string>
             {
                 [NotifyTeamsAction.KindParameter] = kind.ToString(),
-                [NotifyTeamsAction.PriorityParameter] = kind == NotifyKind.ProtectedTarget || (input.Incident.Severity == IncidentSeverity.High && !undo) ? "true" : "false",
+                [NotifyTeamsAction.PriorityParameter] = kind == NotifyKind.ProtectedTarget || (input.Incident.Severity == IncidentSeverity.High && !undo && !missed.TrueForAll(m => m.Why == Why.Closed)) ? "true" : "false",
                 [NotifyTeamsAction.MessageParameter] = string.Join(' ', message),
                 [NotifyTeamsAction.NotesParameter] = NotifyTeamsAction.EncodeNotes(lines),
                 // An incident can gain an alert every few minutes, and each run meets the same protected account again. One
@@ -158,6 +164,7 @@ public static class NotDoneCard
             (ActionStatus.Skipped, GuardCodes.GuardError or GuardCodes.Misconfigured) => Why.NotChecked,
             (ActionStatus.Skipped, GuardCodes.NotConfirmed) => Why.NotConfirmed,
             (ActionStatus.Skipped, GuardCodes.SharedService) => Why.SharedService,
+            (ActionStatus.Skipped, GuardCodes.IncidentClosed) => Why.Closed,
             _ => null,
         };
     }
@@ -175,6 +182,7 @@ public static class NotDoneCard
             _ => null,
         };
         return why == Why.NotConfirmed ? $"Not confirmed: {step}"
+            : why == Why.Closed ? $"Incident closed: {step}"
             : label is null ? step
             : $"{label}: {CardText.Safe(o.Result.Message, MaxReason)} {step}";
     }

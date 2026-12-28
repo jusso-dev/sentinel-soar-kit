@@ -56,6 +56,18 @@ public class NotDoneCardTests
         Assert.Contains("Not blocked: why", card[NotifyTeamsAction.NotesParameter], StringComparison.Ordinal);
     }
 
+    /// <summary>An analyst has looked at it, so this can wait. The approver still has to hear that nothing happened.</summary>
+    [Fact]
+    public void An_approval_that_came_after_the_incident_was_closed_is_answered_without_urgency()
+    {
+        var closed = new StepOutcome(Step(ActionNames.DisableUser), ActionResult.Skipped("why", GuardCodes.IncidentClosed), Kit.ApproverUpn);
+        var card = For([closed])!;
+        Assert.Contains("closed as a false positive or benign", card[NotifyTeamsAction.MessageParameter], StringComparison.Ordinal);
+        Assert.Contains("Incident closed: disable-user", card[NotifyTeamsAction.NotesParameter], StringComparison.Ordinal);
+        Assert.Equal("false", card[NotifyTeamsAction.PriorityParameter]);
+        Assert.Equal("true", For([closed, new(Step(ActionNames.RevokeSessions), ActionResult.Failed("boom", "x"))])![NotifyTeamsAction.PriorityParameter]);
+    }
+
     [Theory]
     [InlineData(GuardCodes.GuardError)]
     [InlineData(GuardCodes.Misconfigured)]

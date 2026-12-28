@@ -142,6 +142,8 @@ internal sealed class OfflineClients(ILogger<OfflineClients> logger, IOptionsMon
         return null;
     }
 
+    public Task<IncidentState> GetStateAsync(string incidentArmId, CancellationToken ct) => Task.FromResult(new IncidentState("Active", null, null, []));
+
     public Task AddCommentAsync(string incidentArmId, string message, CancellationToken ct) => Log($"comment ({message.Length} chars): {message}", incidentArmId);
     public Task AddLabelsAsync(string incidentArmId, IReadOnlyCollection<string> labels, CancellationToken ct) => Log($"labels {string.Join(',', labels)}", incidentArmId);
 

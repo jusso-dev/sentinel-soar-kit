@@ -83,4 +83,7 @@ public static class GuardCodes
 
     /// <summary>The incident isn't what it was when the decision was made.</summary>
     public const string IncidentChanged = "incident-changed";
+
+    /// <summary>The incident was closed as a false positive or benign while its approval card was open.</summary>
+    public const string IncidentClosed = "incident-closed";
 }

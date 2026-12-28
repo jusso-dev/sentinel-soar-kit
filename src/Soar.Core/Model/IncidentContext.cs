@@ -17,6 +17,9 @@ public sealed record IncidentContext
     /// <summary>For showing to people only. Defender renames incidents, so never decide on this: use <see cref="Alerts"/>.</summary>
     public string Title { get; init; } = "";
     public IncidentSeverity Severity { get; init; }
+
+    /// <summary>New, Active or Closed when the run started. Null if the payload didn't say, and in runs from before this was kept.</summary>
+    public string? Status { get; init; }
     public IReadOnlyList<string> ProductNames { get; init; } = [];
     public IReadOnlyList<string> Labels { get; init; } = [];
 

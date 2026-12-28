@@ -14,6 +14,14 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
 {
     private const int MaxLabelAttempts = 3;
 
+    public async Task<IncidentState> GetStateAsync(string incidentArmId, CancellationToken ct)
+    {
+        var incident = await GetAsync($"{Path(incidentArmId)}?api-version={apiVersion}", ct).ConfigureAwait(false);
+        var props = incident?["properties"] as JsonObject ?? throw new ApiException("Incident has no properties.");
+        return new(Str(props, "status"), Str(props, "classification"), Str(props, "classificationComment"),
+            [.. Items(props, "labels").Select(l => Str(l, "labelName")).OfType<string>()]);
+    }
+
     public async Task AddCommentAsync(string incidentArmId, string message, CancellationToken ct)
     {
         var path = $"{Path(incidentArmId)}/comments/{Guid.NewGuid()}?api-version={apiVersion}";

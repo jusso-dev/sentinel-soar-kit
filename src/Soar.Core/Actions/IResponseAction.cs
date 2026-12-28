@@ -29,6 +29,12 @@ public interface IResponseAction
     /// <summary>Identifies this action on this target in this incident: the same key means the same thing done twice.</summary>
     string KeyFor(ActionRequest request);
 
+    /// <summary>
+    /// Whether this was done and still counts, or this same run was in the middle of it when the app stopped. Then
+    /// <see cref="ExecuteAsync"/> has to finish it, whatever has changed since.
+    /// </summary>
+    Task<bool> HasBegunAsync(ActionRequest request, CancellationToken ct);
+
     /// <summary>Runs the full pipeline: switches, idempotency, guards, approval, DryRun, API call, audit.</summary>
     Task<ActionResult> ExecuteAsync(ActionRequest request, CancellationToken ct);
 
