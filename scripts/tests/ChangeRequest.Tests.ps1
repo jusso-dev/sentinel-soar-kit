@@ -48,6 +48,8 @@ Describe 'Set-SoarConfig' {
         @{ Change = 'allow-domain'; Extra = @{ Value = 'Partner.Example' }; Check = { param($c) $c.allowlist.domains -contains 'partner.example' } }
         @{ Change = 'allow-ip'; Extra = @{ Value = '203.0.113.0/24' }; Check = { param($c) $c.allowlist.ipRanges -contains '203.0.113.0/24' } }
         @{ Change = 'allow-file'; Extra = @{ Value = 'A' * 64 }; Check = { param($c) $c.allowlist.fileHashes -contains ('a' * 64) } }
+        @{ Change = 'allow-domain'; Extra = @{ Value = 'partner.azurewebsites.net' }; Check = { param($c) $c.allowlist.domains -contains 'partner.azurewebsites.net' } }
+        @{ Change = 'protect-user'; Extra = @{ Value = 'al@contoso.com' }; Check = { param($c) $c.protectedIdentities.upnPatterns -contains 'al@contoso.com' } }
         @{ Change = 'protect-user'; Extra = @{ Value = 'svc-*@contoso.com' }; Check = { param($c) $c.protectedIdentities.upnPatterns -contains 'svc-*@contoso.com' } }
         @{ Change = 'protect-device'; Extra = @{ Value = 'erp01.corp.contoso.com' }; Check = { param($c) $c.protectedDevices.devices -contains 'erp01.corp.contoso.com' } }
         @{ Change = 'known-benign'; Extra = @{ Value = 'Backup job on *'; Owner = 'it@contoso.com' }; Check = { param($c) $r = $c.noiseReduction.knownBenign[-1]; $r.alertNamePattern -eq 'Backup job on *' -and $r.owner -eq 'it@contoso.com' -and $r.reviewBy } }
@@ -75,6 +77,10 @@ Describe 'Set-SoarConfig' {
         @{ Change = 'allow-ip'; Value = 'example.com' }
         @{ Change = 'allow-file'; Value = 'abc' }
         @{ Change = 'protect-user'; Value = '*@*' }
+        @{ Change = 'protect-user'; Value = '*@contoso.com' }
+        @{ Change = 'protect-user'; Value = 'a?*@contoso.com' }
+        @{ Change = 'allow-domain'; Value = 'azurewebsites.net' }
+        @{ Change = 'allow-domain'; Value = 'GitHub.io' }
         @{ Change = 'protect-device'; Value = '../x' }
         @{ Change = 'known-benign'; Value = '*' }
         @{ Change = 'known-benign'; Value = '*malware*' }

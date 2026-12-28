@@ -74,6 +74,17 @@ $Owner = "$Owner".Trim()
 if ($Change -ne 'mode' -and -not $Value) { throw "'$Change' needs a value." }
 if ($Change -in 'mode', 'playbook' -and -not $Mode) { throw "'$Change' needs a mode: Off, DryRun, ApprovalOnly or Enforce." }
 
+# Anyone can get a name under these, and phishing pages often have one. Allowing one of them switches blocking off for all.
+$sharedHosts = @(
+    'azurewebsites.net', 'core.windows.net', 'blob.core.windows.net', 'web.core.windows.net', 'windows.net', 'cloudapp.net', 'cloudapp.azure.com',
+    'azureedge.net', 'azurefd.net', 'trafficmanager.net', 'azurestaticapps.net', 'sharepoint.com', 'onmicrosoft.com',
+    'amazonaws.com', 's3.amazonaws.com', 'cloudfront.net', 'awsapprunner.com', 'amplifyapp.com',
+    'web.app', 'firebaseapp.com', 'appspot.com', 'run.app', 'googleusercontent.com', 'blogspot.com',
+    'github.io', 'githubusercontent.com', 'gitlab.io', 'pages.dev', 'workers.dev', 'r2.dev', 'trycloudflare.com',
+    'netlify.app', 'vercel.app', 'herokuapp.com', 'onrender.com', 'glitch.me', 'repl.co', 'ngrok.io', 'ngrok-free.app',
+    'weebly.com', 'wixsite.com', 'wordpress.com', 'webflow.io', 'duckdns.org'
+)
+
 function Add-ToList {
     # Adds $Value to a list like allowlist.domains, creating what's missing. Returns $false when it's already there.
     param([string] $Section, [string] $Name, [string] $Item)
@@ -119,6 +130,9 @@ $summary = switch ($Change) {
         if ($Value.Length -gt 253 -or $Value -notmatch '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$' -or $Value -match '^(com|co|net|org|gov|edu|ac)\.[a-z]{2}$') {
             throw "'$Value' isn't a domain that can be allowed. Use the full name, for example partner.example."
         }
+        if ($Value -in $sharedHosts) {
+            throw "Anyone can get a site under $Value, so allowing it would allow phishing pages too. Give the full name of the one you mean, for example partner.$Value."
+        }
         $changed = Add-ToList -Section 'allowlist' -Name 'domains' -Item $Value
         "Never block $Value for $Client"
     }
@@ -153,6 +167,11 @@ $summary = switch ($Change) {
     'protect-user' {
         if ($Value -notmatch '^[^@\s]+@[^@\s]+$' -or $Value -match '^[*?]+@[*?.]+$') {
             throw "'$Value' must look like a sign-in name, and can use *, for example svc-*@contoso.com. It can't match everyone."
+        }
+        # *@contoso.com is everyone, for a client called Contoso: the kit would never act on a user again.
+        $before = $Value.Split('@')[0]
+        if ($before -match '[*?]' -and ($before -replace '[*?]', '').Length -lt 3) {
+            throw "'$Value' matches too many people. Give at least 3 characters before the @ besides * and ?, for example svc-*@contoso.com. It can't match everyone."
         }
         $changed = Add-ToList -Section 'protectedIdentities' -Name 'upnPatterns' -Item $Value
         "Never act on users matching $Value for $Client"
