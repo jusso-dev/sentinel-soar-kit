@@ -57,4 +57,12 @@ public sealed record IncidentContext
 
     /// <summary>Entities dropped because they failed validation, as "Kind: reason". Shown in the incident comment.</summary>
     public IReadOnlyList<string> RejectedEntities { get; init; } = [];
+
+    /// <summary>
+    /// False when an address, link or hash on the incident couldn't be read, so nobody has looked it up. A kind of hash the kit
+    /// doesn't use is no gap: the same file has another one beside it.
+    /// </summary>
+    [JsonIgnore]
+    public bool AllIndicatorsRead => !RejectedEntities.Any(r => r.StartsWith("RelatedEntities:", StringComparison.Ordinal)
+        || Enum.GetNames<IndicatorType>().Any(kind => r.StartsWith(kind + ":", StringComparison.Ordinal)));
 }

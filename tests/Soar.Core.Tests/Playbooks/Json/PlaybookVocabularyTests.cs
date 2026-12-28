@@ -308,6 +308,24 @@ public class PlaybookVocabularyTests
         Assert.Equal("1", PlaybookFacts.Read("incident.usersWhoClickedCount", context).Display);
     }
 
+    /// <summary>close-informational closes an incident on "no match", so it has to mean that everything was looked up.</summary>
+    [Theory]
+    [InlineData("""{"kind":"Ip","properties":{"address":"999.1.1.1"}}""", false)]
+    [InlineData("""{"kind":"Url","properties":{"url":"evil.example/no-scheme"}}""", false)]
+    [InlineData("""{"kind":"FileHash","properties":{"algorithm":"SHA256","hashValue":"cut off"}}""", false)]
+    [InlineData("""{"kind":"FileHash","properties":{"algorithm":"SHA256AC","hashValue":"x"}}""", true)]
+    [InlineData("""{"kind":"Account","properties":{"accountName":"SYSTEM","ntDomain":"NT AUTHORITY"}}""", true)]
+    public void No_threat_intel_match_is_only_said_when_every_indicator_was_read(string entity, bool known)
+    {
+        var payload = System.Text.Json.Nodes.JsonNode.Parse(Fixtures.Json("device-low"))!;
+        payload["object"]!["properties"]!["relatedEntities"]!.AsArray().Add(System.Text.Json.Nodes.JsonNode.Parse(entity));
+        Assert.True(Soar.Core.Parsing.SentinelIncidentParser.TryParse(payload.ToJsonString(), out var incident, out var error), error);
+        var enriched = incident! with { Enrichment = new IncidentEnrichment { Sources = [SourceNames.ThreatIntel] } };
+
+        var fact = PlaybookFacts.Read("incident.threatIntelMatch", new FactContext(enriched, new SoarOptions()));
+        Assert.Equal((known, known ? "false" : FactValue.Unknown.Display), (fact.Known, fact.Display));
+    }
+
     [Fact]
     public void Fact_lookup_helpers_handle_null_and_empty_inputs_safely()
     {

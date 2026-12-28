@@ -155,6 +155,7 @@ public static class PlaybookFacts
             c => c.Ran(SourceNames.Related) ? FactValue.Number(c.Enrichment!.RelatedIncidents.Count(r => r.SameAlerts)) : FactValue.Unknown),
         YesNo("incident.threatIntelMatch", FactScope.Incident, SourceNames.ThreatIntel, "Any indicator or email sender on the incident is in the client's threat intelligence.",
             c => c.Incident.Indicators.Any(i => i.ThreatIntelMatch) || (c.Enrichment?.ThreatIntelMatches.Count ?? 0) > 0 ? FactValue.YesNo(true)
+                : !c.Incident.AllIndicatorsRead ? FactValue.Unknown
                 : c.Ran(SourceNames.ThreatIntel) ? FactValue.YesNo(false)
                 : c.Incident.Indicators.Count == 0 && !c.Incident.MailMessages.Any(m => m.Sender is not null) ? FactValue.YesNo(false)
                 : FactValue.Unknown),

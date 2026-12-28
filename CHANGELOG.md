@@ -82,3 +82,4 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - Text on an incident comment or in an email could show back to front, if an attacker put a character that does that in, say, the name of an app. Teams cards already took those out; comments and emails do too now.
 - A phishing report could be closed as clean when its links hadn't been checked: when Defender hadn't listed them yet, or answered without a list. It isn't any more, and the comment says what wasn't checked.
 - The full address of every link in a reported mail is compared with threat intelligence now. Before, only its domain was, so a known phishing page on a shared host, or on a domain on your allowlist, wasn't noticed.
+- In JSON playbooks, `incident.threatIntelMatch` was "no" even when an address, link or file hash on the incident couldn't be read and so was never looked up. It's unknown then. The `close-informational` playbook closes incidents on that "no".
