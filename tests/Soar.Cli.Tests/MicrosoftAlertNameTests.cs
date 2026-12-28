@@ -28,6 +28,8 @@ public class MicrosoftAlertNameTests
     [InlineData("data-exfiltration", "Unusual file share activity (by user)")]
     [InlineData("data-exfiltration", "Unusual multiple file download activities")]
     [InlineData("data-exfiltration", "Unusual volume of external file sharing")]
+    [InlineData("compromised-sender", "User restricted from sending email")]
+    [InlineData("compromised-sender", "Suspicious email sending patterns detected")]
     [InlineData("ransomware", "Possible ransomware activity")]
     [InlineData("ransomware", "File backups were deleted")]
     public void The_library_playbook_for_it_looks_for_it(string playbook, string alert)

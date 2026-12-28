@@ -30,6 +30,7 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - People who opened a phishing attachment that was flagged are followed up like people who clicked a link, and the card names the devices.
 - The weekly report names data connectors and automation rules that are failing, counts cards that couldn't be posted, lists known-benign rules that need a review, and lists the kit's Defender blocks that end within a week.
 - JSON playbooks can act on `usersWhoOpened`, and check `incident.usersWhoOpenedCount` and `incident.fileDeviceCount`. The `malicious-file` playbook sends a priority card when the file is on five devices or more.
+- A library playbook, `compromised-sender`, for a user whom Exchange Online stopped sending, or whose mailbox sends far more than usual.
 - `soar check <file>` checks one playbook, and `soar check --json` prints the results for scripts.
 - The incident comment links to the Defender action centre.
 
@@ -105,3 +106,5 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - In a JSON playbook, an empty value in a list, such as `"contains": ["Chief", ""]`, made the condition true for everybody, so a step meant for a few ran for all. It's refused now, by the builder page, `soar check` and the responder. If a client's playbook has one, that playbook stops until it's removed, and the "JSON playbook rejected" alert says so.
 - When a run couldn't even plan, for example because storage was down for a minute, nobody was told: Sentinel had its "accepted", and the incident got no comment and no card. A card says so now.
 - When Teams didn't take an approval card, usually because its connection had expired, the kit waited the full 30 minutes or 4 hours for an answer nobody could give. It now stops at once and tells the on-call, by email too for a High incident.
+- Defender for Office 365 can name a user only as the owner of a mailbox, and the kit ignored that. An alert about forwarding or an inbox rule then had nobody on it, and `respond-inbox-rule` did nothing. The owner counts as the account now, for alerts about what the mailbox does. In a phishing alert the owners are the victims, so there they don't.
+- A mail that Defender listed only as a user's submission, and not as a mail message, wasn't seen, so a phishing report could end with "no email actions". It's read now.

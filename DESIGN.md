@@ -1291,7 +1291,7 @@ The provider-side questions from v0.1 are answered (see Decisions). What's left 
 
 ## 19. Items to verify
 
-**What only a real tenant can answer has a test plan in [docs/tenant-tests.md](docs/tenant-tests.md)**, T1 to T43: what you need, what to do, what a pass looks like, and what to change when it isn't one. It covers what the build left open: Sentinel's payloads and automation rules, private networking, Defender's and Graph's answers and permissions, the hunting columns, and features the kit doesn't have yet.
+**What only a real tenant can answer has a test plan in [docs/tenant-tests.md](docs/tenant-tests.md)**, T1 to T44: what you need, what to do, what a pass looks like, and what to change when it isn't one. It covers what the build left open: Sentinel's payloads and automation rules, private networking, Defender's and Graph's answers and permissions, the hunting columns, and features the kit doesn't have yet.
 
 One of them is recorded here as well, because guessing at it would do harm:
 

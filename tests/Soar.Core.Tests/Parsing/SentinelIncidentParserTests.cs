@@ -235,6 +235,32 @@ public class AlertParsingTests
         Assert.Equal((3, "Anomalous Token"), (Fixtures.Incident("merged").Alerts.Count, Fixtures.Incident("merged").Alerts[0].Kind));
     }
 
+    /// <summary>Defender for Office 365 can list a reported mail as the submission only.</summary>
+    [Fact]
+    public void A_reported_mail_counts_whether_it_is_listed_as_the_mail_or_as_the_submission()
+    {
+        var usual = Fixtures.Incident("phish-user-reported");
+        var json = System.Text.Json.Nodes.JsonNode.Parse(Fixtures.Json("phish-user-reported"))!;
+        var entities = json["object"]!["properties"]!["relatedEntities"]!.AsArray();
+        var mail = entities.First(e => (string?)e!["kind"] == "MailMessage")!;
+        var submission = mail.DeepClone();
+        submission["kind"] = "SubmissionMail";
+        var had = submission["properties"]!.AsObject();
+        had["sender"] = usual.MailMessages[0].Sender;
+        had.Remove("p2Sender");
+        had.Remove("p1Sender");
+        had.Remove("threats");
+
+        // Both: the fuller one wins, whichever comes first.
+        entities.Insert(0, submission);
+        Assert.True(SentinelIncidentParser.TryParse(json.ToJsonString(), out var both, out _));
+        Assert.Equivalent(usual.MailMessages, both!.MailMessages, strict: true);
+
+        entities.Remove(mail);
+        Assert.True(SentinelIncidentParser.TryParse(json.ToJsonString(), out var only, out _));
+        Assert.Equal(usual.MailMessages.Select(m => (m.NetworkMessageId, m.Recipient, m.Sender, m.Subject)), only!.MailMessages.Select(m => (m.NetworkMessageId, m.Recipient, m.Sender, m.Subject)));
+    }
+
     private static IncidentContext Parse(string from, string to)
     {
         var json = Fixtures.Json("identity-high");

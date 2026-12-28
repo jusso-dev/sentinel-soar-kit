@@ -44,6 +44,9 @@ public sealed record IncidentContext
     /// <summary>MITRE ATT&amp;CK tactics on the incident, as Sentinel names them (for example <c>CredentialAccess</c>).</summary>
     public IReadOnlyList<string> Tactics { get; init; } = [];
     public IReadOnlyList<AccountEntity> Accounts { get; init; } = [];
+
+    /// <summary>Whose mailboxes the alerts name. Often the victims, so they aren't accounts to act on: see <see cref="Parsing.MailboxOwners"/>.</summary>
+    public IReadOnlyList<AccountEntity> Mailboxes { get; init; } = [];
     public IReadOnlyList<HostEntity> Hosts { get; init; } = [];
     public IReadOnlyList<IndicatorEntity> Indicators { get; init; } = [];
     public IReadOnlyList<MailMessageEntity> MailMessages { get; init; } = [];

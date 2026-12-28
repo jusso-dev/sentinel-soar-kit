@@ -64,6 +64,8 @@ public static class SentinelIncidentParser
         var indicators = new List<IndicatorEntity>();
         var mails = new List<MailMessageEntity>();
         var apps = new List<ApplicationEntity>();
+        var mailboxes = new List<AccountEntity>();
+        var submissions = new List<MailMessageEntity>();
         var rejected = new List<string>();
 
         if (props.ValueKind == JsonValueKind.Object
@@ -80,7 +82,7 @@ public static class SentinelIncidentParser
                 }
 
                 count++;
-                ParseEntity(entity, accounts, hosts, indicators, mails, apps, rejected);
+                ParseEntity(entity, accounts, hosts, indicators, mails, apps, mailboxes, submissions, rejected);
             }
         }
 
@@ -120,13 +122,15 @@ public static class SentinelIncidentParser
             Labels = GetLabels(props),
             Tactics = GetStringArray(props, "additionalData", "tactics"),
             Accounts = MergeAccounts(accounts),
+            Mailboxes = MergeAccounts(mailboxes),
             Hosts = MergeHosts(hosts),
             Indicators = DistinctBy(indicators, i => $"{i.Type}|{i.Value.ToUpperInvariant()}"),
-            MailMessages = DistinctBy(mails, m => $"{m.NetworkMessageId}|{m.Recipient}".ToUpperInvariant()),
+            MailMessages = DistinctBy([.. mails, .. submissions], m => $"{m.NetworkMessageId}|{m.Recipient}".ToUpperInvariant()),
             Applications = DistinctBy(apps, a => a.AppId.ToUpperInvariant()),
             IncidentUrl = SafeUrl(GetString(props, "additionalData", "providerIncidentUrl")) ?? SafeUrl(GetString(props, "incidentUrl")),
             RejectedEntities = rejected,
         };
+        context = context.AllAlertsListed ? MailboxOwners.AddTo(context, context.Alerts) : context;
         return true;
     }
 
@@ -199,6 +203,8 @@ public static class SentinelIncidentParser
         List<IndicatorEntity> indicators,
         List<MailMessageEntity> mails,
         List<ApplicationEntity> apps,
+        List<AccountEntity> mailboxes,
+        List<MailMessageEntity> submissions,
         List<string> rejected)
     {
         if (entity.ValueKind != JsonValueKind.Object)
@@ -229,6 +235,21 @@ public static class SentinelIncidentParser
                     }
 
                     accounts.Add(new AccountEntity(upn, objectId));
+                    return;
+                }
+
+            case "Mailbox":
+                {
+                    // Not its primary address: that needn't be the sign-in name, and could be somebody else's.
+                    var objectId = GetString(p, "externalDirectoryObjectId");
+                    var upn = GetString(p, "upn");
+                    objectId = EntityValidator.IsGuid(objectId) && !Guid.Parse(objectId!).Equals(Guid.Empty) ? objectId!.ToLowerInvariant() : null;
+                    upn = EntityValidator.IsUpn(upn) ? upn : null;
+                    if (objectId is not null || upn is not null)
+                    {
+                        mailboxes.Add(new AccountEntity(upn, objectId));
+                    }
+
                     return;
                 }
 
@@ -301,6 +322,24 @@ public static class SentinelIncidentParser
                         Truncate(GetString(p, "subject"), 256),
                         GetStringArray(p, "threats"),
                         Truncate(GetString(p, "deliveryAction"), 128)));
+                    return;
+                }
+
+            // What a user reported. The same mail is often there as a MailMessage too, which says more, so that one is kept.
+            case "SubmissionMail":
+                {
+                    var id = GetString(p, "networkMessageId");
+                    var recipient = GetString(p, "recipient");
+                    if (EntityValidator.IsNetworkMessageId(id) && EntityValidator.IsEmailAddress(recipient))
+                    {
+                        submissions.Add(new MailMessageEntity(
+                            id!.ToLowerInvariant(), recipient!, FirstValid(EntityValidator.IsEmailAddress, GetString(p, "sender")), Truncate(GetString(p, "subject"), 256), [], null));
+                    }
+                    else
+                    {
+                        rejected.Add("SubmissionMail: invalid network message ID or recipient");
+                    }
+
                     return;
                 }
 
@@ -506,7 +545,7 @@ public static class SentinelIncidentParser
         return $"{hostName}.{dns}";
     }
 
-    private static List<AccountEntity> MergeAccounts(List<AccountEntity> accounts)
+    internal static List<AccountEntity> MergeAccounts(List<AccountEntity> accounts)
     {
         var merged = new List<AccountEntity>(accounts.Count);
         foreach (var account in accounts)

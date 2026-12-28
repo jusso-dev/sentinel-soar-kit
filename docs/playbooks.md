@@ -55,12 +55,13 @@ To give one client its own version, put a file with the same name in `clients/<c
 
 ## The library
 
-14 playbooks ready to use. None is on until a client lists it.
+15 playbooks ready to use. None is on until a client lists it.
 
 | Playbook | What it's for | Does by itself | Asks first |
 |---|---|---|---|
 | `admin-at-risk` | An admin account is on a medium or high identity incident. Pages someone and lists the steps to do by hand, because the kit never acts on admins | `set-incident-severity`, `notify-teams`, `add-incident-task` | Nothing |
 | `close-informational` | Closes quiet informational incidents: no threat intelligence match, nothing related, no protected account | `close-incident` | Nothing |
+| `compromised-sender` | Exchange Online stopped a user sending, or saw them send far too much. Usually somebody else is using the mailbox | `revoke-sessions`, `add-incident-task`, `notify-teams` | `force-password-change`, `delete-inbox-rule` |
 | `credential-dumping` | Something is reading passwords from memory on a device | `collect-package`, `add-incident-task`, `notify-teams` | `isolate-device`, `revoke-sessions` |
 | `data-exfiltration` | A large or unusual download or share. Could be an attacker, or someone leaving | `tag-incident`, `add-incident-task`, `notify-teams` | `revoke-sessions` |
 | `executive-watch` | Medium and high incidents that involve senior people. Edit the job titles to suit | `notify-teams`, `tag-incident` | Nothing |

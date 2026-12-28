@@ -1,0 +1,56 @@
+{
+  "$schema": "../schemas/playbook.schema.json",
+  "id": "compromised-sender",
+  "name": "Mailbox sending spam",
+  "description": "Exchange Online stopped a user sending, or saw them send far more than usual. Most often someone else is using the mailbox. Signs the user out, asks before anything more, and lists what to do before the user may send again.",
+  "owner": "SOC team",
+  "trigger": {
+    "alertNameContains": ["user restricted from sending email", "suspicious email sending patterns"],
+    "mustHave": ["account"]
+  },
+  "steps": [
+    { "do": "revoke-sessions", "because": "{{user.name}}'s mailbox is sending mail like a spammer's" },
+    { "do": "force-password-change", "because": "Whoever sends from this mailbox may have the password" },
+    { "do": "delete-inbox-rule", "because": "Attackers hide the replies and bounces with inbox rules" },
+    {
+      "do": "add-incident-task",
+      "with": {
+        "title": "Look at what was sent",
+        "description": "In Explorer, filter on sender {{user.name}}. Remove what went to colleagues, and warn the people outside who got it."
+      }
+    },
+    {
+      "do": "add-incident-task",
+      "with": {
+        "title": "Let the user send again, last of all",
+        "description": "Once the password is changed and the MFA methods, inbox rules and forwarding are checked: Defender portal > Email & collaboration > Review > Restricted entities > Unblock. It can take an hour."
+      }
+    },
+    {
+      "do": "notify-teams",
+      "with": { "message": "{{user.name}}'s mailbox may be sending spam or phishing. The incident's comment says what was done. If there's an approval card, answer it now.", "priority": true }
+    }
+  ],
+  "tests": [
+    {
+      "name": "Signs out, and asks before the password and rules",
+      "incident": { "alertName": "User restricted from sending email", "severity": "High", "accounts": ["alice@contoso.com"] },
+      "expect": { "automatic": ["revoke-sessions", "add-incident-task", "notify-teams"], "approval": ["force-password-change", "delete-inbox-rule"] }
+    },
+    {
+      "name": "Unusual sending, before Exchange stops it",
+      "incident": { "alertName": "Suspicious email sending patterns detected", "severity": "Medium", "accounts": ["alice@contoso.com"] },
+      "expect": { "automatic": ["revoke-sessions", "add-incident-task", "notify-teams"], "approval": ["force-password-change", "delete-inbox-rule"] }
+    },
+    {
+      "name": "Not for the whole tenant's sending",
+      "incident": { "alertName": "Tenant restricted from sending email", "severity": "High", "accounts": ["alice@contoso.com"] },
+      "expect": { "runs": false }
+    },
+    {
+      "name": "Ignores unrelated alerts",
+      "incident": "identity-high",
+      "expect": { "runs": false }
+    }
+  ]
+}

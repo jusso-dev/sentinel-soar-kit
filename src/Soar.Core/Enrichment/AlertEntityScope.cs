@@ -53,11 +53,13 @@ public sealed class AlertEntityScope(ISentinelLogsClient logs, ILogger<AlertEnti
         var narrowed = incident with
         {
             Accounts = [.. incident.Accounts.Where(a => onAlerts.Has(a.ObjectId) || onAlerts.Has(a.Upn))],
+            Mailboxes = [.. incident.Mailboxes.Where(a => onAlerts.Has(a.ObjectId) || onAlerts.Has(a.Upn))],
             Hosts = [.. incident.Hosts.Where(h => onAlerts.Has(h.MachineId) || onAlerts.Has(h.HostName))],
             Indicators = [.. incident.Indicators.Where(i => onAlerts.Has(i.Value))],
             MailMessages = [.. incident.MailMessages.Where(m => onAlerts.Has(m.NetworkMessageId))],
             Applications = [.. incident.Applications.Where(a => onAlerts.Has(a.AppId) || apps.Contains(a.AppId))],
         };
+        narrowed = MailboxOwners.AddTo(narrowed, about);
         var leftOut = Names(incident).Except(Names(narrowed), StringComparer.OrdinalIgnoreCase).ToList();
         return narrowed with { Focus = focus with { EntitiesKnown = true, LeftOut = leftOut } };
     }
