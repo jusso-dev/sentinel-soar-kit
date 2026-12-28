@@ -152,6 +152,11 @@ public sealed class UserEnrichmentSource(IUserProfileClient profiles, IUserDirec
             });
         }
 
+        if (incident.Accounts.Count > Math.Max(1, config.Enrichment.MaxEntities))
+        {
+            notes.Add($"Only the first {Math.Max(1, config.Enrichment.MaxEntities)} of {incident.Accounts.Count} accounts had their roles and risk looked up.");
+        }
+
         if (!config.Licences.EntraIdP2)
         {
             notes.Add("User risk not checked: needs Entra ID P2.");

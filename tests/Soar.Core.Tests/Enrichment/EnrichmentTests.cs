@@ -709,6 +709,17 @@ public class InboxRuleAssessmentTests
         Assert.True(Assess(FakeMailboxRules.Rule("2", "X500", forwardTo: ["raw-target"])).Suspicious);
     }
 
+    /// <summary>Graph can't always name a folder, and a hidden one is where these rules put things.</summary>
+    [Fact]
+    public void A_folder_that_cant_be_named_isnt_taken_for_a_harmless_one()
+    {
+        var finding = Assess(FakeMailboxRules.Rule("1", ".", moveTo: "f-hidden", subjectContains: ["invoice"]), null);
+        Assert.Equal(["moves to a folder that can't be named messages containing invoice"], finding.Reasons);
+        Assert.Contains("move to a folder that can't be named", finding.Summary, StringComparison.Ordinal);
+        Assert.False(Assess(FakeMailboxRules.Rule("2", "Newsletters", moveTo: "f1", subjectContains: ["newsletter"]), null).Suspicious);
+        Assert.False(Assess(FakeMailboxRules.Rule("3", "Flag", subjectContains: ["invoice"]), null).Suspicious);
+    }
+
     [Fact]
     public async Task Inbox_rule_enrichment_resolves_and_caches_folder_names_and_notes_over_50_accounts()
     {
@@ -762,7 +773,7 @@ public class OAuthScopeTests
         kit.OAuthGrants.Grants.Add(new OAuthGrant("grant-other-1234", spId, "Principal", Kit.BobId, "res-1", "Mail.Read"));
 
         var apps = Enumerable.Range(1, 6).Select(i => new ApplicationEntity($"{i}{i}{i}{i}{i}{i}{i}{i}-1111-1111-1111-111111111111", $"App{i}")).ToList();
-        var incident = Fixtures.Incident("identity-high") with { Applications = apps };
+        var incident = Fixtures.Incident("identity-high") with { Applications = apps, Accounts = [new(Kit.AliceUpn, Kit.AliceId), new("ghost@contoso.com", null)] };
 
         var enriched = await kit.Enrichment.EnrichAsync(incident, PlaybookTypes.RespondOAuthConsent, default);
 
@@ -771,6 +782,7 @@ public class OAuthScopeTests
         Assert.Contains(enriched.Enrichment.Notes, n => n.Contains("no service principal", StringComparison.Ordinal));
         Assert.Contains(enriched.Enrichment.Notes, n => n.Contains("tenant-wide admin consent", StringComparison.Ordinal));
         Assert.Contains(enriched.Enrichment.Notes, n => n.Contains("no verified publisher", StringComparison.Ordinal));
+        Assert.Contains("ghost@contoso.com wasn't found in Entra ID, so their consents weren't checked.", enriched.Enrichment.Notes);
     }
 
     [Fact]
@@ -789,6 +801,7 @@ public class OAuthScopeTests
         var enriched = await kit.Enrichment.EnrichAsync(incident, PlaybookTypes.Notify, default);
 
         Assert.Contains(enriched.Enrichment!.Notes, n => n.Contains("not found in Entra ID", StringComparison.Ordinal));
+        Assert.Contains("Only the first 1 of 2 accounts had their roles and risk looked up.", enriched.Enrichment.Notes);
         Assert.Contains(enriched.Enrichment.ProtectedAccounts, a => a.Contains("not checked: over 1 accounts", StringComparison.Ordinal));
         Assert.Single(enriched.Enrichment.Devices);
     }

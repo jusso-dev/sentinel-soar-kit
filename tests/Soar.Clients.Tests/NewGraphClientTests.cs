@@ -172,7 +172,7 @@ public class IncidentCloseTests
     private readonly StubHandler _stub = new();
 
     private static string Incident(string status = "New") =>
-        $$$"""{"etag":"\"e1\"","properties":{"title":"T","severity":"Low","status":"{{{status}}}","labels":[{"labelName":"x","labelType":"User"}],"incidentNumber":5,"createdTimeUtc":"2026-11-17T00:00:00Z"}}""";
+        $$$"""{"etag":"\"e1\"","properties":{"title":"T","severity":"Low","status":"{{{status}}}","labels":[{"labelName":"x","labelType":"User"}],"incidentNumber":5,"createdTimeUtc":"2026-11-17T00:00:00Z","additionalData":{"alertsCount":1} }}""";
 
     private static readonly AssessedIncident Assessed = new(1, IncidentSeverity.Low);
 
@@ -204,17 +204,20 @@ public class IncidentCloseTests
         Assert.Equal(change is null ? 2 : 1, _stub.Requests.Count);
     }
 
-    [Fact]
-    public async Task ChangeSince_handles_non_numeric_alertsCount_and_rejects_numeric_severity_strings()
+    /// <summary>Not knowing whether an alert was added isn't the same as knowing that none was.</summary>
+    [Theory]
+    [InlineData("""{"severity":"Low","status":"New"}""", "Sentinel didn't say how many alerts")]
+    [InlineData("""{"severity":"Low","status":"New","additionalData":{}}""", "Sentinel didn't say how many alerts")]
+    [InlineData("""{"severity":"Low","status":"New","additionalData":{"alertsCount":"two"}}""", "Sentinel didn't say how many alerts")]
+    [InlineData("""{"status":"New","additionalData":{"alertsCount":1}}""", "Sentinel didn't say how severe")]
+    [InlineData("""{"severity":"3","status":"New","additionalData":{"alertsCount":1}}""", "Sentinel didn't say how severe")]
+    public async Task An_incident_that_cant_be_compared_isnt_closed(string live, string reason)
     {
-        var live = """{"etag":"\"e1\"","properties":{"severity":"3","status":"New","additionalData":{"alertsCount":"two"}}}""";
-        _stub.Respond(HttpStatusCode.OK, live).Respond(HttpStatusCode.OK, "{}");
-
+        _stub.Respond(HttpStatusCode.OK, $$"""{"etag":"\"e1\"","properties":{{live}}}""");
         var result = await new SentinelIncidentWriter(_stub.Client("https://management.azure.com/"), "2025-09-01")
             .CloseAsync(Kit.IncidentArmId, IncidentClassification.BenignPositive, "c", Assessed, default);
-
-        Assert.Null(result);
-        Assert.Equal(2, _stub.Requests.Count);
+        Assert.StartsWith(reason, result, StringComparison.Ordinal);
+        Assert.Single(_stub.Requests);
     }
 
     [Fact]

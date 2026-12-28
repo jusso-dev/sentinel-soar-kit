@@ -326,6 +326,22 @@ public class PlaybookVocabularyTests
         Assert.Equal((known, known ? "false" : FactValue.Unknown.Display), (fact.Known, fact.Display));
     }
 
+    [Theory]
+    [InlineData(0, 1, null)]
+    [InlineData(0, 0, "0")]
+    [InlineData(3, 1, "3")]
+    public void A_file_on_a_device_is_never_on_no_devices(int seen, int hosts, string? expected)
+    {
+        var incident = new IncidentContext
+        {
+            IncidentArmId = "x",
+            Hosts = [.. Enumerable.Repeat(new HostEntity(Kit.Workstation, "ws-1"), hosts)],
+            Enrichment = new IncidentEnrichment { Sources = [SourceNames.Files], Files = [new FileEnrichment("h", seen, [], null)] },
+        };
+        var fact = PlaybookFacts.Read("incident.fileDeviceCount", new FactContext(incident, new SoarOptions()));
+        Assert.Equal(expected, fact.Known ? fact.Display : null);
+    }
+
     [Fact]
     public void Fact_lookup_helpers_handle_null_and_empty_inputs_safely()
     {

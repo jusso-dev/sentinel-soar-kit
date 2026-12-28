@@ -49,7 +49,7 @@ public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defen
         // Filter on status server side: a device with a long action history could push the pending one out of a top-N page.
         var filter = $"machineId eq {ODataString(machineId)} and type eq {ODataString(actionType)} and (status eq 'Pending' or status eq 'InProgress')";
         var node = await GetAsync($"machineactions?$filter={Uri.EscapeDataString(filter)}&$top=20", ct).ConfigureAwait(false);
-        return RequiredItems(node, "value").Any(a => Str(a, "status") is "Pending" or "InProgress");
+        return RequiredRows(node, "value").Any(a => Str(a, "status") is "Pending" or "InProgress");
     }
 
     public async Task<MachineActionResult?> GetMachineActionAsync(string actionId, CancellationToken ct)
@@ -83,7 +83,7 @@ public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defen
     {
         var filter = $"indicatorValue eq {ODataString(value)} and indicatorType eq {ODataString(type.ToString())}";
         var node = await GetAsync($"indicators?$filter={Uri.EscapeDataString(filter)}&$top=1", ct).ConfigureAwait(false);
-        return RequiredItems(node, "value").FirstOrDefault() is { } found
+        return RequiredRows(node, "value").FirstOrDefault() is { } found
             ? new ExistingIndicator(Id(found, "indicator"), Str(found, "action") ?? "unknown", Str(found, "title"))
             : null;
     }

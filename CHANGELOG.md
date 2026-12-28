@@ -83,3 +83,7 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - A phishing report could be closed as clean when its links hadn't been checked: when Defender hadn't listed them yet, or answered without a list. It isn't any more, and the comment says what wasn't checked.
 - The full address of every link in a reported mail is compared with threat intelligence now. Before, only its domain was, so a known phishing page on a shared host, or on a domain on your allowlist, wasn't noticed.
 - In JSON playbooks, `incident.threatIntelMatch` was "no" even when an address, link or file hash on the incident couldn't be read and so was never looked up. It's unknown then. The `close-informational` playbook closes incidents on that "no".
+- An incident is no longer closed when Sentinel doesn't say how many alerts it has now, or how severe it is. That used to count as "nothing changed".
+- An inbox rule that moves mail about invoices or payments to a folder Graph can't name is called suspicious now. It was taken for a harmless folder.
+- The comment says so when somebody on a consent incident isn't in Entra ID and wasn't checked, and when there were too many accounts to look up the roles and risk of all of them.
+- In JSON playbooks, `incident.fileDeviceCount` was 0 for a file on one of the incident's own devices when Defender had no events for it. It's unknown then.

@@ -177,7 +177,9 @@ public static class PlaybookFacts
                 ? FactValue.Number(people)
                 : FactValue.Unknown),
         Number("incident.fileDeviceCount", FactScope.Incident, SourceNames.Files, "On how many devices the most widespread file on this incident has been in the last 30 days. Needs Defender for Endpoint Plan 2.", "5",
-            c => c.Ran(SourceNames.Files) ? FactValue.Number(c.Enrichment!.Files.Select(f => f.Devices).DefaultIfEmpty(0).Max()) : FactValue.Unknown),
+            // A file on a device of this incident is on one at least. None means that Defender has no events for it (yet).
+            c => c.Ran(SourceNames.Files) && c.Enrichment!.Files.Select(f => f.Devices).DefaultIfEmpty(0).Max() is var devices
+                && (devices > 0 || c.Incident.Hosts.Count == 0) ? FactValue.Number(devices) : FactValue.Unknown),
         YesNo("time.businessHours", FactScope.Incident, null, "It's inside the client's business hours (soar.config.json, businessHours).",
             c => FactValue.YesNo(c.Config.BusinessHours.IsWithin(c.Enrichment?.EnrichedAt ?? DateTimeOffset.UtcNow))),
 

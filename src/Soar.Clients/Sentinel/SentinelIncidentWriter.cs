@@ -76,18 +76,26 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
 
     private static string? ChangeSince(AssessedIncident assessed, JsonObject live)
     {
-        if (TryGetAlertCount(live, out var alerts) && alerts > assessed.Alerts)
+        // Sentinel always says both. Without them nobody knows that nothing was added.
+        if (!TryGetAlertCount(live, out var alerts))
+        {
+            return "Sentinel didn't say how many alerts it has now.";
+        }
+
+        if (alerts > assessed.Alerts)
         {
             return $"it has {alerts} alerts now, and had {assessed.Alerts} when this was decided.";
         }
 
-        return live["severity"] is JsonValue sv && sv.TryGetValue<string>(out var sevText)
-            && !int.TryParse(sevText, out _)
-            && Enum.TryParse<IncidentSeverity>(sevText, ignoreCase: true, out var severity)
-            && Enum.IsDefined(severity)
-            && severity > assessed.Severity
-            ? $"its severity is {severity} now, and was {assessed.Severity} when this was decided."
-            : null;
+        if (live["severity"] is not JsonValue sv || !sv.TryGetValue<string>(out var sevText)
+            || int.TryParse(sevText, out _)
+            || !Enum.TryParse<IncidentSeverity>(sevText, ignoreCase: true, out var severity)
+            || !Enum.IsDefined(severity))
+        {
+            return "Sentinel didn't say how severe it is now.";
+        }
+
+        return severity > assessed.Severity ? $"its severity is {severity} now, and was {assessed.Severity} when this was decided." : null;
     }
 
     private static bool TryGetAlertCount(JsonObject live, out long alerts)

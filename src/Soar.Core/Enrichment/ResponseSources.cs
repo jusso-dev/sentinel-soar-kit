@@ -330,11 +330,13 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
             .Where(k => !string.IsNullOrEmpty(k) && BecKeywords.Any(b => k.Contains(b, StringComparison.OrdinalIgnoreCase)))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var unread = IsUnreadFolder(folderName);
-        var hides = rule.Delete || rule.PermanentDelete || unread
+        // A folder Graph can't name can be a hidden one, so it isn't taken for a harmless one.
+        var unnamed = rule.MoveToFolder is not null && folderName is null;
+        var hides = rule.Delete || rule.PermanentDelete || unread || unnamed
             || (folderName is not null && HidingFolders.Contains(folderName.Trim(), StringComparer.OrdinalIgnoreCase));
         if (hides && keywords.Count > 0)
         {
-            reasons.Add($"{(rule.Delete || rule.PermanentDelete ? "deletes" : $"moves to {folderName}")} messages containing {string.Join(", ", keywords.Take(5))}");
+            reasons.Add($"{(rule.Delete || rule.PermanentDelete ? "deletes" : $"moves to {folderName ?? "a folder that can't be named"}")} messages containing {string.Join(", ", keywords.Take(5))}");
         }
 
         if (hides && rule.MarkAsRead && rule.SubjectContains.Count + rule.BodyContains.Count + rule.BodyOrSubjectContains.Count + rule.SenderContains.Count + rule.FromAddresses.Count == 0)
@@ -357,7 +359,7 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
             rule.ForwardAsAttachmentTo.Count > 0 ? $"forward as attachment to {string.Join(", ", rule.ForwardAsAttachmentTo)}" : null,
             rule.Delete ? "delete" : null,
             rule.PermanentDelete ? "permanently delete" : null,
-            folderName is not null ? $"move to {folderName}" : null,
+            folderName is not null ? $"move to {folderName}" : unnamed ? "move to a folder that can't be named" : null,
             rule.MarkAsRead ? "mark as read" : null,
             keywords.Count > 0 ? $"keywords {string.Join(", ", keywords.Take(5))}" : null,
             senders.Count > 0 ? $"mail from {string.Join(", ", senders.Take(5))}{(senders.Count > 5 ? $" and {senders.Count - 5} more" : "")}" : null,
@@ -447,6 +449,10 @@ public sealed class OAuthGrantEnrichmentSource(IOAuthGrantClient grants, IUserDi
             if (user is not null)
             {
                 users[user.Id] = user.UserPrincipalName;
+            }
+            else
+            {
+                notes.Add($"{account.Upn ?? account.TargetId} wasn't found in Entra ID, so their consents weren't checked.");
             }
         }
 

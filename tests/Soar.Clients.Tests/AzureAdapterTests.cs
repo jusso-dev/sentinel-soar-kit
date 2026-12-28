@@ -140,6 +140,7 @@ public partial class AzureAdapterTests
         var transport = new global::Azure.Core.Pipeline.HttpClientTransport(new HttpClient(new StubHandler()
             .Respond(System.Net.HttpStatusCode.OK, """{"tables":[{"name":"PrimaryResult","columns":[{"name":"Title","type":"string"}],"rows":[["Hi"]]}],"error":{"code":"PartialError","message":"query timed out"}}""")
             .Respond(System.Net.HttpStatusCode.OK, """{"tables":[]}""")
+            .Respond(System.Net.HttpStatusCode.OK, """{"tables":[{"name":"PrimaryResult","columns":[{"name":"Title","type":"string"}],"rows":[]}]}""")
             .Respond(System.Net.HttpStatusCode.OK, """{"tables":[{"name":"PrimaryResult","columns":[{"name":"Title","type":"string"},{"name":"Tags","type":"dynamic"}],"rows":[["Ok","[\"a\"]"]]}]}""")));
         var logs = new global::Azure.Monitor.Query.LogsQueryClient(
             new FakeCredential(),
@@ -149,6 +150,7 @@ public partial class AzureAdapterTests
         var ex = await Assert.ThrowsAsync<RequestFailedException>(() => client.QueryAsync("T", TimeSpan.FromHours(1), default));
         Assert.Contains("query timed out", ex.Message, StringComparison.Ordinal);
 
+        await Assert.ThrowsAsync<Soar.Clients.Http.ApiException>(() => client.QueryAsync("T", TimeSpan.FromHours(1), default));
         Assert.Empty(await client.QueryAsync("T", TimeSpan.FromHours(1), default));
 
         var row = Assert.Single(await client.QueryAsync("T", TimeSpan.FromHours(1), default));

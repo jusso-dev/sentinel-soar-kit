@@ -391,7 +391,7 @@ public class SentinelAndWorkflowCoverageTests
         _stub.Respond(HttpStatusCode.OK, """{"etag":"e","properties":{"severity":"High","status":"New"}}""")
             .Respond(HttpStatusCode.OK, """{"etag":"e","properties":{"title":"t","severity":"Low","status":"New","description":null,"labels":null}}""")
             .Respond(HttpStatusCode.OK, "{}")
-            .Respond(HttpStatusCode.OK, """{"etag":"e","properties":{"title":"t","severity":"Low","status":"New"}}""")
+            .Respond(HttpStatusCode.OK, """{"etag":"e","properties":{"title":"t","severity":"Low","status":"New","additionalData":{"alertsCount":1}}}""")
             .Respond(HttpStatusCode.OK, "{}")
             .Respond(HttpStatusCode.OK, "[]")
             .Respond(HttpStatusCode.OK, """{"properties":"not-an-object"}""")
