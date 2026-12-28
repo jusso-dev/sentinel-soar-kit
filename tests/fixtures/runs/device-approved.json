@@ -1,0 +1,68 @@
+[
+  {
+    "Name": "Plan",
+    "What": null,
+    "Answer": "{\u0022Plan\u0022:{\u0022Playbook\u0022:\u0022respond-device\u0022,\u0022Steps\u0022:[{\u0022ActionName\u0022:\u0022run-av-scan\u0022,\u0022TargetKind\u0022:\u0022Device\u0022,\u0022TargetId\u0022:\u00220123456789abcdef0123456789abcdef01234567\u0022,\u0022Mode\u0022:\u0022Auto\u0022,\u0022Reason\u0022:\u0022Device alert: quick scan\u0022,\u0022Parameters\u0022:null,\u0022ModeCap\u0022:null,\u0022Undo\u0022:null,\u0022Refused\u0022:null},{\u0022ActionName\u0022:\u0022collect-package\u0022,\u0022TargetKind\u0022:\u0022Device\u0022,\u0022TargetId\u0022:\u00220123456789abcdef0123456789abcdef01234567\u0022,\u0022Mode\u0022:\u0022Auto\u0022,\u0022Reason\u0022:\u0022Device alert: collect evidence\u0022,\u0022Parameters\u0022:null,\u0022ModeCap\u0022:null,\u0022Undo\u0022:null,\u0022Refused\u0022:null},{\u0022ActionName\u0022:\u0022isolate-device\u0022,\u0022TargetKind\u0022:\u0022Device\u0022,\u0022TargetId\u0022:\u00220123456789abcdef0123456789abcdef01234567\u0022,\u0022Mode\u0022:\u0022RequiresApproval\u0022,\u0022Reason\u0022:\u0022Device alert: Malware was detected on a device\u0022,\u0022Parameters\u0022:null,\u0022ModeCap\u0022:null,\u0022Undo\u0022:null,\u0022Refused\u0022:null}],\u0022Notes\u0022:[\u0022FileSha256 275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f has no threat intel match, so it isn\\u0027t blocked.\u0022],\u0022Labels\u0022:[],\u0022Quiet\u0022:false,\u0022AutoSteps\u0022:[{\u0022ActionName\u0022:\u0022run-av-scan\u0022,\u0022TargetKind\u0022:\u0022Device\u0022,\u0022TargetId\u0022:\u00220123456789abcdef0123456789abcdef01234567\u0022,\u0022Mode\u0022:\u0022Auto\u0022,\u0022Reason\u0022:\u0022Device alert: quick scan\u0022,\u0022Parameters\u0022:null,\u0022ModeCap\u0022:null,\u0022Undo\u0022:null,\u0022Refused\u0022:null},{\u0022ActionName\u0022:\u0022collect-package\u0022,\u0022TargetKind\u0022:\u0022Device\u0022,\u0022TargetId\u0022:\u00220123456789abcdef0123456789abcdef01234567\u0022,\u0022Mode\u0022:\u0022Auto\u0022,\u0022Reason\u0022:\u0022Device alert: collect evidence\u0022,\u0022Parameters\u0022:null,\u0022ModeCap\u0022:null,\u0022Undo\u0022:null,\u0022Refused\u0022:null}],\u0022ApprovalSteps\u0022:[{\u0022ActionName\u0022:\u0022isolate-device\u0022,\u0022TargetKind\u0022:\u0022Device\u0022,\u0022TargetId\u0022:\u00220123456789abcdef0123456789abcdef01234567\u0022,\u0022Mode\u0022:\u0022RequiresApproval\u0022,\u0022Reason\u0022:\u0022Device alert: Malware was detected on a device\u0022,\u0022Parameters\u0022:null,\u0022ModeCap\u0022:null,\u0022Undo\u0022:null,\u0022Refused\u0022:null}]},\u0022Mode\u0022:\u0022Enforce\u0022,\u0022ApprovalTimeout\u0022:\u002204:00:00\u0022,\u0022EnrichedIncident\u0022:{\u0022IncidentArmId\u0022:\u0022/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/a1b2c3d4-0003-4000-8000-000000000003\u0022,\u0022IncidentNumber\u0022:103,\u0022CreatedTime\u0022:\u00222026-11-17T01:00:00\u002B00:00\u0022,\u0022Title\u0022:\u0022Malware was detected on a device\u0022,\u0022Severity\u0022:\u0022Medium\u0022,\u0022ProductNames\u0022:[\u0022Microsoft Defender for Endpoint\u0022],\u0022Labels\u0022:[],\u0022Alerts\u0022:[{\u0022Id\u0022:\u0022d0d0d0d0-0103-4000-8000-000000000103\u0022,\u0022Name\u0022:\u0022Malware was detected on a device\u0022,\u0022RuleName\u0022:null,\u0022ProductName\u0022:\u0022Microsoft Defender for Endpoint\u0022,\u0022Tactics\u0022:[],\u0022Severity\u0022:\u0022Medium\u0022,\u0022AppIds\u0022:[]}],\u0022AlertCount\u0022:1,\u0022Focus\u0022:null,\u0022Tactics\u0022:[],\u0022Accounts\u0022:[],\u0022Hosts\u0022:[{\u0022MachineId\u0022:\u00220123456789abcdef0123456789abcdef01234567\u0022,\u0022HostName\u0022:\u0022WS-0042.corp.contoso.com\u0022}],\u0022Indicators\u0022:[{\u0022Type\u0022:\u0022FileSha256\u0022,\u0022Value\u0022:\u0022275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f\u0022,\u0022ThreatIntelMatch\u0022:false}],\u0022MailMessages\u0022:[],\u0022Applications\u0022:[],\u0022IncidentUrl\u0022:null,\u0022Enrichment\u0022:{\u0022EnrichedAt\u0022:\u00222026-11-17T01:00:00\u002B00:00\u0022,\u0022Users\u0022:[],\u0022SignIns\u0022:[],\u0022SignInsFor\u0022:null,\u0022Devices\u0022:[{\u0022MachineId\u0022:\u00220123456789abcdef0123456789abcdef01234567\u0022,\u0022ComputerDnsName\u0022:\u0022ws-0042.corp.contoso.com\u0022,\u0022OsPlatform\u0022:\u0022Windows11\u0022,\u0022RiskScore\u0022:\u0022Medium\u0022,\u0022ExposureLevel\u0022:\u0022Low\u0022,\u0022HealthStatus\u0022:\u0022Active\u0022,\u0022DeviceGroup\u0022:null,\u0022Tags\u0022:[],\u0022VpnAddress\u0022:null}],\u0022RelatedIncidents\u0022:[],\u0022Email\u0022:null,\u0022InboxRules\u0022:[],\u0022InboxRulesNotRead\u0022:[],\u0022OAuthGrants\u0022:[],\u0022Files\u0022:[{\u0022Hash\u0022:\u0022275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f\u0022,\u0022Devices\u0022:0,\u0022DeviceNames\u0022:[],\u0022FirstSeen\u0022:null}],\u0022ThreatIntelMatches\u0022:[],\u0022ProtectedAccounts\u0022:[],\u0022Lookups\u0022:[],\u0022Sources\u0022:[\u0022threat intel\u0022,\u0022devices\u0022,\u0022files\u0022],\u0022Notes\u0022:[]},\u0022RejectedEntities\u0022:[]}}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "RunStep",
+    "What": "run-av-scan 0123456789abcdef0123456789abcdef01234567",
+    "Answer": "{\u0022Status\u0022:\u0022Succeeded\u0022,\u0022Message\u0022:\u0022RunAntiVirusScan submitted (status Pending).\u0022,\u0022ExternalId\u0022:\u0022ma-1\u0022,\u0022ErrorCode\u0022:null}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "RunStep",
+    "What": "collect-package 0123456789abcdef0123456789abcdef01234567",
+    "Answer": "{\u0022Status\u0022:\u0022Succeeded\u0022,\u0022Message\u0022:\u0022CollectInvestigationPackage submitted (status Pending).\u0022,\u0022ExternalId\u0022:\u0022ma-2\u0022,\u0022ErrorCode\u0022:null}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "RequestApproval",
+    "What": "1.1: isolate-device 0123456789abcdef0123456789abcdef01234567",
+    "Answer": "true",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "WaitForApproval",
+    "What": null,
+    "Answer": "{\u0022Approved\u0022:true,\u0022ResponderUpn\u0022:\u0022approver@contoso.com\u0022,\u0022Comment\u0022:null,\u0022CardId\u0022:null}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "ValidateApproval",
+    "What": "isolate-device 0123456789abcdef0123456789abcdef01234567",
+    "Answer": "{\u0022Valid\u0022:true,\u0022Code\u0022:null,\u0022Reason\u0022:null}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "RunStep",
+    "What": "isolate-device 0123456789abcdef0123456789abcdef01234567",
+    "Answer": "{\u0022Status\u0022:\u0022Succeeded\u0022,\u0022Message\u0022:\u0022Isolate submitted (status Pending).\u0022,\u0022ExternalId\u0022:\u0022ma-3\u0022,\u0022ErrorCode\u0022:null}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "WriteBack",
+    "What": null,
+    "Answer": "true",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "Delay",
+    "What": "00:01:00",
+    "Answer": "true",
+    "Now": "2026-11-17T01:01:00+00:00"
+  },
+  {
+    "Name": "Confirm",
+    "What": null,
+    "Answer": "[{\u0022Status\u0022:\u0022Succeeded\u0022,\u0022Message\u0022:\u0022Isolate confirmed by Defender.\u0022,\u0022ExternalId\u0022:\u0022ma-3\u0022,\u0022ErrorCode\u0022:null}]",
+    "Now": "2026-11-17T01:01:00+00:00"
+  },
+  {
+    "Name": "WriteConfirmation",
+    "What": null,
+    "Answer": "true",
+    "Now": "2026-11-17T01:01:00+00:00"
+  }
+]

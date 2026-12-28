@@ -1,0 +1,38 @@
+[
+  {
+    "Name": "Plan",
+    "What": null,
+    "Answer": "{\u0022Plan\u0022:{\u0022Playbook\u0022:\u0022respond-email\u0022,\u0022Steps\u0022:[{\u0022ActionName\u0022:\u0022soft-delete-email\u0022,\u0022TargetKind\u0022:\u0022Email\u0022,\u0022TargetId\u0022:\u00225f1c0e2a-7b3d-4c8e-9a10-2b3c4d5e6f70\u0022,\u0022Mode\u0022:\u0022RequiresApproval\u0022,\u0022Reason\u0022:\u0022Suspicious: no malicious Defender verdict\u0022,\u0022Parameters\u0022:{\u0022recipients\u0022:\u0022carol@contoso.com\u0022},\u0022ModeCap\u0022:null,\u0022Undo\u0022:null,\u0022Refused\u0022:null}],\u0022Notes\u0022:[\u0022Nobody reached a URL from these messages.\u0022,\u0022Block the sender manually in the Tenant Allow/Block List: New-TenantAllowBlockListItems -ListType Sender -Block -Entries \\u0027newsletter@marketing.example\\u0027\u0022],\u0022Labels\u0022:[],\u0022Quiet\u0022:false,\u0022AutoSteps\u0022:[],\u0022ApprovalSteps\u0022:[{\u0022ActionName\u0022:\u0022soft-delete-email\u0022,\u0022TargetKind\u0022:\u0022Email\u0022,\u0022TargetId\u0022:\u00225f1c0e2a-7b3d-4c8e-9a10-2b3c4d5e6f70\u0022,\u0022Mode\u0022:\u0022RequiresApproval\u0022,\u0022Reason\u0022:\u0022Suspicious: no malicious Defender verdict\u0022,\u0022Parameters\u0022:{\u0022recipients\u0022:\u0022carol@contoso.com\u0022},\u0022ModeCap\u0022:null,\u0022Undo\u0022:null,\u0022Refused\u0022:null}]},\u0022Mode\u0022:\u0022Enforce\u0022,\u0022ApprovalTimeout\u0022:\u002204:00:00\u0022,\u0022EnrichedIncident\u0022:{\u0022IncidentArmId\u0022:\u0022/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/a1b2c3d4-0006-4000-8000-000000000006\u0022,\u0022IncidentNumber\u0022:106,\u0022CreatedTime\u0022:\u00222026-11-17T01:00:00\u002B00:00\u0022,\u0022Title\u0022:\u0022Email reported by user as malware or phish\u0022,\u0022Severity\u0022:\u0022Low\u0022,\u0022ProductNames\u0022:[\u0022Microsoft Defender for Office 365\u0022],\u0022Labels\u0022:[],\u0022Alerts\u0022:[{\u0022Id\u0022:\u0022d0d0d0d0-0106-4000-8000-000000000106\u0022,\u0022Name\u0022:\u0022Email reported by user as malware or phish\u0022,\u0022RuleName\u0022:null,\u0022ProductName\u0022:\u0022Microsoft Defender for Office 365\u0022,\u0022Tactics\u0022:[],\u0022Severity\u0022:\u0022Medium\u0022,\u0022AppIds\u0022:[]}],\u0022AlertCount\u0022:1,\u0022Focus\u0022:null,\u0022Tactics\u0022:[],\u0022Accounts\u0022:[],\u0022Hosts\u0022:[],\u0022Indicators\u0022:[],\u0022MailMessages\u0022:[{\u0022NetworkMessageId\u0022:\u00225f1c0e2a-7b3d-4c8e-9a10-2b3c4d5e6f70\u0022,\u0022Recipient\u0022:\u0022carol@contoso.com\u0022,\u0022Sender\u0022:\u0022newsletter@marketing.example\u0022,\u0022Subject\u0022:\u0022Your account\u0022,\u0022Threats\u0022:[],\u0022DeliveryAction\u0022:\u0022Delivered\u0022}],\u0022Applications\u0022:[],\u0022IncidentUrl\u0022:null,\u0022Enrichment\u0022:{\u0022EnrichedAt\u0022:\u00222026-11-17T01:00:00\u002B00:00\u0022,\u0022Users\u0022:[],\u0022SignIns\u0022:[],\u0022SignInsFor\u0022:null,\u0022Devices\u0022:[],\u0022RelatedIncidents\u0022:[],\u0022Email\u0022:{\u0022Copies\u0022:[],\u0022Clicks\u0022:[],\u0022ClicksChecked\u0022:true,\u0022UnattributedClicks\u0022:0,\u0022ClicksTruncated\u0022:false,\u0022CopiesTruncated\u0022:false,\u0022UnreadCopies\u0022:0,\u0022ArtefactsTruncated\u0022:false,\u0022FlaggedAttachments\u0022:0,\u0022OpensChecked\u0022:true,\u0022Opened\u0022:[]},\u0022InboxRules\u0022:[],\u0022InboxRulesNotRead\u0022:[],\u0022OAuthGrants\u0022:[],\u0022Files\u0022:[],\u0022ThreatIntelMatches\u0022:[],\u0022ProtectedAccounts\u0022:[],\u0022Lookups\u0022:[],\u0022Sources\u0022:[\u0022threat intel\u0022,\u0022email\u0022],\u0022Notes\u0022:[]},\u0022RejectedEntities\u0022:[]}}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "RequestApproval",
+    "What": "1.1: soft-delete-email 5f1c0e2a-7b3d-4c8e-9a10-2b3c4d5e6f70",
+    "Answer": "true",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "WaitForApproval",
+    "What": null,
+    "Answer": "{\u0022Approved\u0022:true,\u0022ResponderUpn\u0022:\u0022approver@contoso.com\u0022,\u0022Comment\u0022:null,\u0022CardId\u0022:null}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "ValidateApproval",
+    "What": "soft-delete-email 5f1c0e2a-7b3d-4c8e-9a10-2b3c4d5e6f70",
+    "Answer": "{\u0022Valid\u0022:true,\u0022Code\u0022:null,\u0022Reason\u0022:null}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "RunStep",
+    "What": "soft-delete-email 5f1c0e2a-7b3d-4c8e-9a10-2b3c4d5e6f70",
+    "Answer": "{\u0022Status\u0022:\u0022Succeeded\u0022,\u0022Message\u0022:\u0022Soft delete submitted for 1 recipient(s).\u0022,\u0022ExternalId\u0022:\u0022https://security.microsoft.com/action-center/history?bulkId=1\u0022,\u0022ErrorCode\u0022:null}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "WriteBack",
+    "What": null,
+    "Answer": "true",
+    "Now": "2026-11-17T01:00:00+00:00"
+  }
+]

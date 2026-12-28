@@ -1,0 +1,68 @@
+[
+  {
+    "Name": "Plan",
+    "What": null,
+    "Answer": "{\u0022Plan\u0022:{\u0022Playbook\u0022:\u0022respond-user\u0022,\u0022Steps\u0022:[{\u0022ActionName\u0022:\u0022revoke-sessions\u0022,\u0022TargetKind\u0022:\u0022User\u0022,\u0022TargetId\u0022:\u0022aaaaaaaa-1111-2222-3333-444444444444\u0022,\u0022Mode\u0022:\u0022Auto\u0022,\u0022Reason\u0022:\u0022Identity alert: Impossible travel activity\u0022,\u0022Parameters\u0022:null,\u0022ModeCap\u0022:null,\u0022Undo\u0022:null,\u0022Refused\u0022:null},{\u0022ActionName\u0022:\u0022confirm-compromised\u0022,\u0022TargetKind\u0022:\u0022User\u0022,\u0022TargetId\u0022:\u0022aaaaaaaa-1111-2222-3333-444444444444\u0022,\u0022Mode\u0022:\u0022Auto\u0022,\u0022Reason\u0022:\u0022High severity identity incident\u0022,\u0022Parameters\u0022:null,\u0022ModeCap\u0022:null,\u0022Undo\u0022:null,\u0022Refused\u0022:null},{\u0022ActionName\u0022:\u0022disable-user\u0022,\u0022TargetKind\u0022:\u0022User\u0022,\u0022TargetId\u0022:\u0022aaaaaaaa-1111-2222-3333-444444444444\u0022,\u0022Mode\u0022:\u0022RequiresApproval\u0022,\u0022Reason\u0022:\u0022High severity identity incident\u0022,\u0022Parameters\u0022:null,\u0022ModeCap\u0022:null,\u0022Undo\u0022:null,\u0022Refused\u0022:null}],\u0022Notes\u0022:[],\u0022Labels\u0022:[],\u0022Quiet\u0022:false,\u0022AutoSteps\u0022:[{\u0022ActionName\u0022:\u0022revoke-sessions\u0022,\u0022TargetKind\u0022:\u0022User\u0022,\u0022TargetId\u0022:\u0022aaaaaaaa-1111-2222-3333-444444444444\u0022,\u0022Mode\u0022:\u0022Auto\u0022,\u0022Reason\u0022:\u0022Identity alert: Impossible travel activity\u0022,\u0022Parameters\u0022:null,\u0022ModeCap\u0022:null,\u0022Undo\u0022:null,\u0022Refused\u0022:null},{\u0022ActionName\u0022:\u0022confirm-compromised\u0022,\u0022TargetKind\u0022:\u0022User\u0022,\u0022TargetId\u0022:\u0022aaaaaaaa-1111-2222-3333-444444444444\u0022,\u0022Mode\u0022:\u0022Auto\u0022,\u0022Reason\u0022:\u0022High severity identity incident\u0022,\u0022Parameters\u0022:null,\u0022ModeCap\u0022:null,\u0022Undo\u0022:null,\u0022Refused\u0022:null}],\u0022ApprovalSteps\u0022:[{\u0022ActionName\u0022:\u0022disable-user\u0022,\u0022TargetKind\u0022:\u0022User\u0022,\u0022TargetId\u0022:\u0022aaaaaaaa-1111-2222-3333-444444444444\u0022,\u0022Mode\u0022:\u0022RequiresApproval\u0022,\u0022Reason\u0022:\u0022High severity identity incident\u0022,\u0022Parameters\u0022:null,\u0022ModeCap\u0022:null,\u0022Undo\u0022:null,\u0022Refused\u0022:null}]},\u0022Mode\u0022:\u0022Enforce\u0022,\u0022ApprovalTimeout\u0022:\u002200:30:00\u0022,\u0022EnrichedIncident\u0022:{\u0022IncidentArmId\u0022:\u0022/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-sentinel/providers/Microsoft.OperationalInsights/workspaces/law-sentinel/providers/Microsoft.SecurityInsights/Incidents/a1b2c3d4-0001-4000-8000-000000000001\u0022,\u0022IncidentNumber\u0022:101,\u0022CreatedTime\u0022:\u00222026-11-17T01:00:00\u002B00:00\u0022,\u0022Title\u0022:\u0022Impossible travel activity\u0022,\u0022Severity\u0022:\u0022High\u0022,\u0022ProductNames\u0022:[\u0022Microsoft Entra ID Protection\u0022],\u0022Labels\u0022:[],\u0022Alerts\u0022:[{\u0022Id\u0022:\u0022d0d0d0d0-0101-4000-8000-000000000101\u0022,\u0022Name\u0022:\u0022Impossible travel activity\u0022,\u0022RuleName\u0022:null,\u0022ProductName\u0022:\u0022Microsoft Entra ID Protection\u0022,\u0022Tactics\u0022:[],\u0022Severity\u0022:\u0022Medium\u0022,\u0022AppIds\u0022:[]}],\u0022AlertCount\u0022:1,\u0022Focus\u0022:null,\u0022Tactics\u0022:[],\u0022Accounts\u0022:[{\u0022Upn\u0022:\u0022alice@contoso.com\u0022,\u0022ObjectId\u0022:\u0022aaaaaaaa-1111-2222-3333-444444444444\u0022,\u0022TargetId\u0022:\u0022aaaaaaaa-1111-2222-3333-444444444444\u0022}],\u0022Hosts\u0022:[],\u0022Indicators\u0022:[{\u0022Type\u0022:\u0022IpAddress\u0022,\u0022Value\u0022:\u0022203.0.113.50\u0022,\u0022ThreatIntelMatch\u0022:false}],\u0022MailMessages\u0022:[],\u0022Applications\u0022:[],\u0022IncidentUrl\u0022:null,\u0022Enrichment\u0022:{\u0022EnrichedAt\u0022:\u00222026-11-17T01:00:00\u002B00:00\u0022,\u0022Users\u0022:[{\u0022TargetId\u0022:\u0022aaaaaaaa-1111-2222-3333-444444444444\u0022,\u0022UserPrincipalName\u0022:\u0022alice@contoso.com\u0022,\u0022DisplayName\u0022:\u0022alice\u0022,\u0022Department\u0022:\u0022Finance\u0022,\u0022JobTitle\u0022:\u0022Analyst\u0022,\u0022AccountEnabled\u0022:true,\u0022RiskLevel\u0022:\u0022none\u0022,\u0022DirectoryRoles\u0022:[],\u0022RiskDetections\u0022:[]}],\u0022SignIns\u0022:[],\u0022SignInsFor\u0022:[\u0022alice@contoso.com\u0022],\u0022Devices\u0022:[],\u0022RelatedIncidents\u0022:[],\u0022Email\u0022:null,\u0022InboxRules\u0022:[],\u0022InboxRulesNotRead\u0022:[],\u0022OAuthGrants\u0022:[],\u0022Files\u0022:[],\u0022ThreatIntelMatches\u0022:[],\u0022ProtectedAccounts\u0022:[],\u0022Lookups\u0022:[],\u0022Sources\u0022:[\u0022threat intel\u0022,\u0022users\u0022,\u0022sign-ins\u0022],\u0022Notes\u0022:[]},\u0022RejectedEntities\u0022:[]}}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "RunStep",
+    "What": "revoke-sessions aaaaaaaa-1111-2222-3333-444444444444",
+    "Answer": "{\u0022Status\u0022:\u0022Succeeded\u0022,\u0022Message\u0022:\u0022Sign-in sessions revoked. Revocation can take a few minutes to apply.\u0022,\u0022ExternalId\u0022:null,\u0022ErrorCode\u0022:null}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "RunStep",
+    "What": "confirm-compromised aaaaaaaa-1111-2222-3333-444444444444",
+    "Answer": "{\u0022Status\u0022:\u0022Succeeded\u0022,\u0022Message\u0022:\u0022User confirmed compromised in ID Protection.\u0022,\u0022ExternalId\u0022:\u0022aaaaaaaa-1111-2222-3333-444444444444\u0022,\u0022ErrorCode\u0022:null}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "RequestApproval",
+    "What": "1.1: disable-user aaaaaaaa-1111-2222-3333-444444444444",
+    "Answer": "true",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "WaitForApproval",
+    "What": null,
+    "Answer": "{\u0022Approved\u0022:true,\u0022ResponderUpn\u0022:\u0022bob@contoso.com\u0022,\u0022Comment\u0022:null,\u0022CardId\u0022:null}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "ValidateApproval",
+    "What": "disable-user aaaaaaaa-1111-2222-3333-444444444444",
+    "Answer": "{\u0022Valid\u0022:false,\u0022Code\u0022:\u0022not-approver\u0022,\u0022Reason\u0022:\u0022bob@contoso.com is not in the approver group.\u0022}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "RequestApproval",
+    "What": "1.2: disable-user aaaaaaaa-1111-2222-3333-444444444444",
+    "Answer": "true",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "WaitForApproval",
+    "What": null,
+    "Answer": "{\u0022Approved\u0022:true,\u0022ResponderUpn\u0022:\u0022approver@contoso.com\u0022,\u0022Comment\u0022:null,\u0022CardId\u0022:null}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "ValidateApproval",
+    "What": "disable-user aaaaaaaa-1111-2222-3333-444444444444",
+    "Answer": "{\u0022Valid\u0022:true,\u0022Code\u0022:null,\u0022Reason\u0022:null}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "RunStep",
+    "What": "disable-user aaaaaaaa-1111-2222-3333-444444444444",
+    "Answer": "{\u0022Status\u0022:\u0022Succeeded\u0022,\u0022Message\u0022:\u0022Account disabled.\u0022,\u0022ExternalId\u0022:null,\u0022ErrorCode\u0022:null}",
+    "Now": "2026-11-17T01:00:00+00:00"
+  },
+  {
+    "Name": "WriteBack",
+    "What": null,
+    "Answer": "true",
+    "Now": "2026-11-17T01:00:00+00:00"
+  }
+]

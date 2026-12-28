@@ -222,6 +222,8 @@ Use this when no existing action makes the API call you need.
 8. **Plan it** from a playbook's Plan method (section 1.3).
 9. **Tests.** Copy [`templates/action/ExampleUserActionTests.cs`](../templates/action/ExampleUserActionTests.cs): it succeeds with an approver, refuses a protected target and calls nothing in DryRun. Add a rollback test if you implemented rollback, and client tests in `tests/Soar.Clients.Tests` for the HTTP call.
 
+**Runs that are waiting for an approval when you deploy** are played back by Durable through the new code. In `IncidentWorkflow`, a new call may only come after everything that was there before, or depend on something only new runs have. `OpenRunTests` plays recorded runs back and fails when that's broken. Fix the code then, not the recording.
+
 Anything that crosses a Durable boundary must round-trip through System.Text.Json, and enums need `[JsonConverter(typeof(JsonStringEnumConverter<T>))]`; `SerializationContractTests` covers this.
 
 ## 3. Add an enrichment source

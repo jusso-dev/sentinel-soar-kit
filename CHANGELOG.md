@@ -103,3 +103,4 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - The same for blocking an indicator and removing an app's consent: they were called failed, and undo didn't know about them. Undo also said "failed" when the user had the same consent again already.
 - Undo lifted a containment that another incident relied on without saying so. The approval card now names those incidents.
 - In a JSON playbook, an empty value in a list, such as `"contains": ["Chief", ""]`, made the condition true for everybody, so a step meant for a few ran for all. It's refused now, by the builder page, `soar check` and the responder. If a client's playbook has one, that playbook stops until it's removed, and the "JSON playbook rejected" alert says so.
+- When a run couldn't even plan, for example because storage was down for a minute, nobody was told: Sentinel had its "accepted", and the incident got no comment and no card. A card says so now.

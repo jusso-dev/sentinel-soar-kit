@@ -28,6 +28,22 @@ public static class NotDoneCard
         Undecided,
     }
 
+    /// <summary>For a run that couldn't even work out what to do, after every try. One card for each playbook on an incident.</summary>
+    public static PlannedStep NotPlanned(WorkflowInput input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return new(ActionNames.NotifyTeams, TargetKind.Incident, input.Incident.IncidentArmId, ActionMode.Notify, "The run failed",
+            new Dictionary<string, string>
+            {
+                [NotifyTeamsAction.KindParameter] = nameof(NotifyKind.NotDone),
+                [NotifyTeamsAction.PriorityParameter] = input.Incident.Severity == IncidentSeverity.High ? "true" : "false",
+                [NotifyTeamsAction.MessageParameter] = $"The kit couldn't work out what to do about this incident, so {input.Playbook} did nothing. "
+                    + (input.Playbook == PlaybookTypes.RespondUndo ? "Run the undo playbook again." : "Handle it by hand. The kit only tries again if the incident is sent to it again, for example when an alert joins it.")
+                    + $" The error is in Application Insights, under correlation ID {input.CorrelationId}.",
+                [NotifyTeamsAction.OnceParameter] = "not-planned",
+            });
+    }
+
     /// <summary>The step that posts the card, or null when everything was done, denied or not needed.</summary>
     public static PlannedStep? For(WorkflowInput input, IReadOnlyList<StepOutcome> outcomes, TimeSpan timeout)
     {

@@ -80,7 +80,18 @@ public static class IncidentWorkflow
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(ops);
 
-        var planned = await ops.PlanAsync(input).ConfigureAwait(true);
+        PlanResult planned;
+        try
+        {
+            planned = await ops.PlanAsync(input).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Sentinel was told the incident was accepted, so nobody would look. The run still fails, and the next trigger tries again.
+            await RunStepSafelyAsync(ops, new(input, NotDoneCard.NotPlanned(input), null)).ConfigureAwait(true);
+            throw;
+        }
+
         var (plan, mode, timeout) = (planned.Plan, planned.Mode, planned.ApprovalTimeout);
         input = input with { Incident = planned.EnrichedIncident ?? input.Incident };
         var outcomes = new List<StepOutcome>();

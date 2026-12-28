@@ -27,7 +27,9 @@ public class SafetyRegressionTests
         private readonly Queue<ApprovalDecision?> _answers = new(answers);
         public List<ApprovalRequest> Asked { get; } = [];
         public int FailComments { get; set; }
-        public Task<PlanResult> PlanAsync(WorkflowInput input) => kit.Workflow.PlanAsync(input, default);
+        public bool FailPlan { get; set; }
+        public Task<PlanResult> PlanAsync(WorkflowInput input) =>
+            FailPlan ? throw new InvalidOperationException("storage is down") : kit.Workflow.PlanAsync(input, default);
         public Task<ActionResult> RunStepAsync(RunStepInput input) => kit.Workflow.RunStepAsync(input, default);
         public Task RequestApprovalAsync(ApprovalRequest request)
         {
@@ -70,6 +72,27 @@ public class SafetyRegressionTests
         {
             Accounts = [.. Enumerable.Range(0, people).Select(i => new AccountEntity($"user{i}@contoso.com", null))],
         };
+    }
+
+    /// <summary>Sentinel was told "accepted". Without a card, an incident the kit never looked at looks like one it's handling.</summary>
+    [Theory]
+    [InlineData(SoarMode.Enforce, 1)]
+    [InlineData(SoarMode.DryRun, 1)]
+    [InlineData(SoarMode.Off, 0)]
+    public async Task Somebody_is_told_when_a_run_cannot_even_plan(SoarMode mode, int cards)
+    {
+        _kit.Config.Mode = mode;
+        var ops = new Ops(_kit, Yes) { FailPlan = true };
+        var input = Input(PlaybookTypes.RespondUser, Fixtures.Incident("identity-high"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => IncidentWorkflow.RunAsync(input, "inst", ops));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => IncidentWorkflow.RunAsync(input, "inst", ops));
+
+        // Once, however often it's tried.
+        Assert.Equal(cards, _kit.Notifications.Posted.Count);
+        Assert.All(_kit.Notifications.Posted, p => Assert.Contains("did nothing", p.Card.ToJsonString(), StringComparison.Ordinal));
+        Assert.All(_kit.Notifications.Posted, p => Assert.True(p.Priority));
+        Assert.Empty(_kit.Identity.Calls);
     }
 
     // ----- Approval cards -----
