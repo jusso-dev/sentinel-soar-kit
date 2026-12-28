@@ -163,6 +163,25 @@ public class TableActionHistoryTests
         await _table.Received(1).DeleteEntityAsync(stored.PartitionKey, "key1", ETag.All, Arg.Any<CancellationToken>());
     }
 
+    /// <summary>1,000 mailboxes is the most <c>phishing.maxCopies</c> allows, and more than one 32K text column holds.</summary>
+    [Fact]
+    public async Task The_biggest_email_removal_can_still_be_undone()
+    {
+        TableEntity? stored = null;
+        _table.UpsertEntityAsync(Arg.Do<TableEntity>(e => stored = e), TableUpdateMode.Replace, Arg.Any<CancellationToken>()).Returns(Substitute.For<Response>());
+        var history = new TableActionHistory(_table);
+        var recipients = string.Join(',', Enumerable.Range(0, 1000).Select(i => $"firstname.lastname+{i:D4}@subsidiary.contoso.com"));
+        await history.AddAsync(new ActionRecord(Kit.IncidentArmId, ActionNames.SoftDeleteEmail, "m1", "ext", "c", new Dictionary<string, string> { ["recipients"] = recipients }, "key1", Now), default);
+
+        var text = stored!.Where(c => c.Key.StartsWith("Record", StringComparison.Ordinal)).Select(c => Assert.IsType<string>(c.Value)).ToList();
+        Assert.True(text.Count > 1);
+        Assert.All(text, t => Assert.InRange(t.Length, 1, 32_768));
+
+        _table.QueryAsync<TableEntity>(Arg.Any<string>(), cancellationToken: Arg.Any<CancellationToken>())
+            .Returns(AsyncPageable<TableEntity>.FromPages([Page<TableEntity>.FromValues([stored!], null, Substitute.For<Response>())]));
+        Assert.Equal(recipients, Assert.Single(await history.ListAsync(Kit.IncidentArmId, default)).Parameters!["recipients"]);
+    }
+
     [Fact]
     public async Task Run_counts_go_up_and_retry_when_another_run_got_there_first()
     {

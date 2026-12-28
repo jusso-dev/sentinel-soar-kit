@@ -15,6 +15,13 @@ namespace Soar.Clients.Azure;
 public sealed class TableActionHistory(TableClient table) : IActionHistory, IRunLimiter
 {
     private const string RecordColumn = "Record";
+
+    /// <summary>
+    /// A text column holds 32K characters at most. The record of an email removal lists every recipient, so the biggest ones
+    /// don't fit in one, and those are the ones somebody most needs to undo. The rest goes in Record2, Record3 and so on.
+    /// </summary>
+    private const int MaxColumnLength = 30_000;
+
     private const string CountColumn = "Count";
     private const string RunsPartition = "runs";
     private const int MaxAttempts = 8;
@@ -22,10 +29,14 @@ public sealed class TableActionHistory(TableClient table) : IActionHistory, IRun
     public async Task AddAsync(ActionRecord record, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(record);
-        var entity = new TableEntity(Partition(record.IncidentArmId), InMemoryActionHistory.KeyOf(record))
+        var entity = new TableEntity(Partition(record.IncidentArmId), InMemoryActionHistory.KeyOf(record));
+        var json = JsonSerializer.Serialize(record);
+        for (var part = 0; part * MaxColumnLength < json.Length; part++)
         {
-            [RecordColumn] = JsonSerializer.Serialize(record),
-        };
+            var start = part * MaxColumnLength;
+            entity[Column(part)] = json[start..Math.Min(start + MaxColumnLength, json.Length)];
+        }
+
         await table.UpsertEntityAsync(entity, TableUpdateMode.Replace, ct).ConfigureAwait(false);
     }
 
@@ -35,7 +46,13 @@ public sealed class TableActionHistory(TableClient table) : IActionHistory, IRun
         var filter = TableClient.CreateQueryFilter($"PartitionKey eq {Partition(incidentArmId)}");
         await foreach (var entity in table.QueryAsync<TableEntity>(filter, cancellationToken: ct).ConfigureAwait(false))
         {
-            if (entity.GetString(RecordColumn) is { } json && JsonSerializer.Deserialize<ActionRecord>(json) is { } record)
+            var json = new StringBuilder();
+            for (var part = 0; entity.GetString(Column(part)) is { } text; part++)
+            {
+                json.Append(text);
+            }
+
+            if (json.Length > 0 && JsonSerializer.Deserialize<ActionRecord>(json.ToString()) is { } record)
             {
                 records.Add(record);
             }
@@ -77,6 +94,9 @@ public sealed class TableActionHistory(TableClient table) : IActionHistory, IRun
             }
         }
     }
+
+    private static string Column(int part) =>
+        part == 0 ? RecordColumn : RecordColumn + (part + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private static string Partition(string incidentArmId)
     {
