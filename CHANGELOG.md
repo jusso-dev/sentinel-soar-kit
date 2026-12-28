@@ -37,6 +37,8 @@ The last two go to the priority channel for a High incident and the SOC channel 
 
 ### Fixed
 
+- If the kit restarted while it was checking whether an isolation, app restriction or quarantine took effect, a failure could go unreported, so nobody knew the device wasn't contained. It's reported now.
+- An incident could get the same comment twice when Sentinel's answer to the first got lost.
 - Approving a card after somebody had closed the incident as a false positive or benign still disabled the account or isolated the device. It isn't done now, and a card tells the approver. Undo works on closed incidents as before.
 - Pressing the Kill switch button a second time, for example for Off after ApprovalOnly, could wait over an hour if a deployment was running. The newer press now takes over straight away.
 - `New-ResponderAppRegistration.ps1` printed the settings to paste into `soar.config.json` with stray backslashes instead of quotes.

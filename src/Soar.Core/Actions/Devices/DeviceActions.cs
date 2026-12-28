@@ -100,8 +100,9 @@ public abstract class DeviceActionBase(ActionServices services, ProtectedDeviceG
     /// <summary>What became of an action Defender accepted (<see cref="IConfirmableAction"/>).</summary>
     public async Task<ActionResult?> ConfirmAsync(ActionRequest request, ActionResult submitted, CancellationToken ct) =>
         await IsOnRecordAsync(request, submitted, ct).ConfigureAwait(false)
-            ? await ConfirmAsync(MachineActionType, submitted, message => DidNotHappenAsync(request, message, ct), ct).ConfigureAwait(false)
-            : ActionResult.Skipped("Undone or done again since, so this one no longer counts.", GuardCodes.Superseded);
+            ? await ConfirmAsync(MachineActionType, submitted, message => DidNotHappenAsync(request, submitted, message, ct), ct).ConfigureAwait(false)
+            : await FoundNotAppliedAsync(request, submitted, ct).ConfigureAwait(false)
+            ?? ActionResult.Skipped("Undone or done again since, so this one no longer counts.", GuardCodes.Superseded);
 
     public Task<ActionResult?> ConfirmRollbackAsync(ActionRecord record, ActionResult submitted, string? approvedBy, CancellationToken ct) =>
         ConfirmAsync($"undoing {MachineActionType}", submitted, message => RollbackDidNotHappenAsync(record, message, approvedBy, ct), ct);

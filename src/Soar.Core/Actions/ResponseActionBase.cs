@@ -409,16 +409,34 @@ public abstract class ResponseActionBase : IResponseAction
     }
 
     /// <summary>
+    /// What an earlier look found, when that was that the action never happened. The app may have stopped before it could say
+    /// so, or another run looked first. Null when it was undone, or done again since.
+    /// </summary>
+    protected async Task<ActionResult?> FoundNotAppliedAsync(ActionRequest request, ActionResult submitted, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(submitted);
+        return await Idempotency.GetAsync(KeyFor(request), ct).ConfigureAwait(false) is null
+            ? (await Idempotency.GetAsync(NotAppliedKey(request, submitted), ct).ConfigureAwait(false))?.Result
+            : null;
+    }
+
+    private string NotAppliedKey(ActionRequest request, ActionResult submitted) =>
+        IdempotencyKey.Compute(request.IncidentArmId, Name + ":not-applied", submitted.ExternalId ?? "");
+
+    /// <summary>
     /// For an action the API accepted that then didn't happen. It isn't done, so a later run may do it, and there's nothing
     /// to undo.
     /// </summary>
-    protected async Task<ActionResult> DidNotHappenAsync(ActionRequest request, string message, CancellationToken ct)
+    protected async Task<ActionResult> DidNotHappenAsync(ActionRequest request, ActionResult submitted, string message, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(submitted);
         var started = Stopwatch.GetTimestamp();
         var key = KeyFor(request);
-        await ForgetAsync(new ActionRecord(request.IncidentArmId, Name, request.TargetId, null, request.CorrelationId, request.Parameters, key), ct).ConfigureAwait(false);
         var result = ActionResult.Failed(message, GuardCodes.NotApplied);
+        // Before the rest is cleared: whoever looks again couldn't tell this from an undo, and nobody would hear of it.
+        await Idempotency.SetAsync(NotAppliedKey(request, submitted), new DoneAction(result, Time.GetUtcNow()), ct).ConfigureAwait(false);
+        await ForgetAsync(new ActionRecord(request.IncidentArmId, Name, request.TargetId, null, request.CorrelationId, request.Parameters, key), ct).ConfigureAwait(false);
         await WriteAuditAsync(request.IncidentArmId, request.Playbook, Name, request.TargetId, ModePolicy.Cap(Options.Mode, request.ModeCap), "confirm",
             request.ApprovedBy, result, request.CorrelationId, key, started, ct).ConfigureAwait(false);
         return result;

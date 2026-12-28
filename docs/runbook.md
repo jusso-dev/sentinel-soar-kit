@@ -75,7 +75,7 @@ Defender adds alerts to incidents that already exist, renames them, and merges o
 | "The kit couldn't work out what to do about this incident" on that card | Planning failed three times, for example because storage or the playbooks couldn't be read. **Nothing was done.** Handle the incident by hand, and look up the correlation ID in Application Insights |
 | "Not confirmed" on that card | Defender accepted an isolation, app restriction or quarantine but hadn't done it 15 minutes later, usually because the device is off. **It isn't contained yet.** Defender does it when the device is back; watch it in the action centre, and find the device if you can. The incident's second comment says what became of each one |
 | "Nobody decided on a High incident" card | An approval ran out of time, its card couldn't be posted, or only people outside `SOAR-Approvers` answered. **The actions on the card weren't done, and that playbook won't ask again.** Do them in the Defender or Entra portal if they're still needed. If it says the approval card couldn't be posted, also check the `approval` workflow's run history and the Teams connection |
-| "Incident closed" on a "Not everything was done" card | Somebody closed the incident as a false positive or benign before the approval came, so the approved action wasn't done. If it's still needed, do it in the Defender or Entra portal. An incident closed as a true positive, or without a verdict, doesn't stop an approval |
+| "Incident closed" on a "Not everything was done" card | Somebody closed the incident as a false positive or benign after the kit asked for approval, so the action wasn't done, although it was approved. If it's still needed, do it in the Defender or Entra portal. An incident closed as a true positive, or without a verdict, doesn't stop an approval |
 | "Approvers were already asked, or it was refused" | An earlier card for the same action on the same target is still open, or was answered. It isn't asked again until that card's time is up |
 | The kit did nothing on an incident tagged `Redirected` | Defender merged it into another incident and closed it. The kit works on the other one |
 | "None of this incident's alerts are ones respond-email handles" in the workflow's run history | The rule fires on the product. The responder then checks the alert's name |
@@ -125,7 +125,7 @@ An undone action is audited as `<action>:rollback`, with who approved it.
 | `soar-skipped:protected` | A protected identity or device was hit. **Look now.** |
 | `soar-skipped:timed-out` | Nobody approved in time. No action taken. |
 | `soar-skipped:denied` | An approver said no |
-| `soar-skipped:incident-closed` | The incident was closed as a false positive or benign before the approval came, so the approved action wasn't done |
+| `soar-skipped:incident-closed` | The incident was closed as a false positive or benign after the kit asked for approval, so the action wasn't done, although it was approved |
 | `soar-skipped:not-approver` | The response came from someone outside `SOAR-Approvers` |
 | `soar-skipped:self-approval` | Someone tried to approve an action on their own account |
 | `soar-skipped:allowlisted` | Indicator on the client allowlist, or the hash of an empty file |

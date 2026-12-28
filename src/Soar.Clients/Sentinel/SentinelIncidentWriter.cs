@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using Soar.Clients.Http;
 using Soar.Core.Abstractions;
@@ -7,7 +9,7 @@ using Soar.Core.Model;
 namespace Soar.Clients.Sentinel;
 
 /// <summary>
-/// Sentinel incidents ARM API (DESIGN.md 5.6). Comments are PUT with a new ID. Labels need a read-modify-write
+/// Sentinel incidents ARM API (DESIGN.md 5.6). A comment's ID comes from its text, so writing it again replaces it. Labels need a read-modify-write
 /// of the incident with its ETag; a concurrent update (412) is retried a few times.
 /// </summary>
 public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) : JsonApiClient(http, "Sentinel"), IIncidentWriter
@@ -24,7 +26,10 @@ public sealed class SentinelIncidentWriter(HttpClient http, string apiVersion) :
 
     public async Task AddCommentAsync(string incidentArmId, string message, CancellationToken ct)
     {
-        var path = $"{Path(incidentArmId)}/comments/{Guid.NewGuid()}?api-version={apiVersion}";
+        // The same text on the same incident gets the same ID. Durable writes it again when the answer got lost, and each run's
+        // comment names its correlation ID, so no two comments that differ in meaning are alike.
+        var id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"{incidentArmId.ToUpperInvariant()}\n{message}")).AsSpan(0, 16));
+        var path = $"{Path(incidentArmId)}/comments/{id}?api-version={apiVersion}";
         using var _ = await SendJsonAsync(HttpMethod.Put, path, new { properties = new { message } }, ct).ConfigureAwait(false);
     }
 

@@ -189,6 +189,21 @@ public class SentinelIncidentWriterTests
         Assert.Equal("<p>hi</p>", (string?)JsonNode.Parse(body!)!["properties"]!["message"]);
     }
 
+    /// <summary>Durable repeats the write when the answer to it got lost, and the comment may be there already.</summary>
+    [Fact]
+    public async Task Writing_the_same_comment_again_replaces_it()
+    {
+        _stub.Respond(HttpStatusCode.Created, "{}").Respond(HttpStatusCode.OK, "{}").Respond(HttpStatusCode.Created, "{}").Respond(HttpStatusCode.Created, "{}");
+        await Writer.AddCommentAsync(Kit.IncidentArmId, "<p>hi</p>", default);
+        await Writer.AddCommentAsync(Kit.IncidentArmId, "<p>hi</p>", default);
+        await Writer.AddCommentAsync(Kit.IncidentArmId, "<p>something else</p>", default);
+        await Writer.AddCommentAsync(Kit.IncidentArmId + "9", "<p>hi</p>", default);
+
+        var ids = _stub.Requests.Select(r => r.Url.Split("/comments/")[1]).ToList();
+        Assert.Equal(ids[0], ids[1]);
+        Assert.Equal(3, ids.Distinct().Count());
+    }
+
     [Fact]
     public async Task Labels_are_merged_with_existing_and_sent_with_etag()
     {
