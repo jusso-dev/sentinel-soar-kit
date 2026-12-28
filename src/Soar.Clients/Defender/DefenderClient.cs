@@ -52,6 +52,17 @@ public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defen
         return RequiredRows(node, "value").Any(a => Str(a, "status") is "Pending" or "InProgress");
     }
 
+    public async Task<MachineActionResult?> FindMachineActionAsync(string machineId, string actionType, string mark, DateTimeOffset since, CancellationToken ct)
+    {
+        // Defender can't filter on the comment.
+        var filter = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"machineId eq {ODataString(machineId)} and type eq {ODataString(actionType)} and creationDateTimeUtc ge {since.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}");
+        var node = await GetAsync($"machineactions?$filter={Uri.EscapeDataString(filter)}", ct).ConfigureAwait(false);
+        return RequiredRows(node, "value").FirstOrDefault(a => Str(a, "requestorComment")?.Contains(mark, StringComparison.Ordinal) == true) is { } found
+            ? new MachineActionResult(Id(found, "machine action"), Str(found, "status") ?? "Unknown")
+            : null;
+    }
+
     public async Task<MachineActionResult?> GetMachineActionAsync(string actionId, CancellationToken ct)
     {
         var node = await GetOrNullAsync($"machineactions/{Segment(actionId)}", ct).ConfigureAwait(false);

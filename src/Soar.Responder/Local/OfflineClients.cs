@@ -100,6 +100,8 @@ internal sealed class OfflineClients(ILogger<OfflineClients> logger, IOptionsMon
         Task.FromResult<DefenderMachine?>(new DefenderMachine(machineId, "offline-device", [], null, "Active", "Medium", "10.0.0.10", "Windows11", "Medium"));
 
     public Task<bool> HasPendingMachineActionAsync(string machineId, string actionType, CancellationToken ct) => Task.FromResult(false);
+    public Task<MachineActionResult?> FindMachineActionAsync(string machineId, string actionType, string mark, DateTimeOffset since, CancellationToken ct) =>
+        Task.FromResult<MachineActionResult?>(null);
     public Task<MachineActionResult?> GetMachineActionAsync(string actionId, CancellationToken ct) =>
         Task.FromResult<MachineActionResult?>(new(actionId, MachineActionStatuses.Succeeded));
 

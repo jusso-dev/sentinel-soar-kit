@@ -87,3 +87,5 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - An inbox rule that moves mail about invoices or payments to a folder Graph can't name is called suspicious now. It was taken for a harmless folder.
 - The comment says so when somebody on a consent incident isn't in Entra ID and wasn't checked, and when there were too many accounts to look up the roles and risk of all of them.
 - In JSON playbooks, `incident.fileDeviceCount` was 0 for a file on one of the incident's own devices when Defender had no events for it. It's unknown then.
+- While Microsoft was throttling the kit, an approved action could be reported as failed without ever being sent. The HTTP library counted "slow down" as a fault and held back every call for a few seconds. It doesn't any more, and a call that was held back is tried again.
+- If the answer to disabling an account or to a device action got lost, or the app restarted at that moment, the kit called it failed or "already disabled", though it had just been done, and undo didn't know about it. It now looks for its own work and reports it.

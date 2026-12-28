@@ -1,0 +1,365 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using Azure.Core;
+using Soar.Testing;
+
+namespace Soar.Responder.Tests.EndToEnd;
+
+/// <summary>What can go wrong with Microsoft's side of a call.</summary>
+[Flags]
+public enum Trouble
+{
+    None = 0,
+
+    /// <summary>The first call to each address gets a 429, and so does every seventh call after that.</summary>
+    Throttled = 1,
+
+    /// <summary>The first read of each address gets a 503.</summary>
+    Flaky = 2,
+
+    /// <summary>Answers take a while, and not the same while, so calls overtake each other.</summary>
+    Slow = 4,
+
+    /// <summary>A token works for ten calls. Later ones have to come with a newer token.</summary>
+    ShortTokens = 8,
+
+    All = Throttled | Flaky | Slow | ShortTokens,
+}
+
+/// <summary>
+/// Graph, Defender, Sentinel, Log Analytics and the two Logic App workflows, as far as the kit uses them. It keeps state, so a
+/// second "disable" is told apart from the first, and it hands out lists one item to a page.
+/// </summary>
+internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
+{
+    private const string Graph = "https://graph.microsoft.com/v1.0/";
+    private readonly ConcurrentDictionary<string, int> _calls = new(StringComparer.Ordinal);
+    private readonly Lock _gate = new();
+    private int _total;
+    private int _etag = 1;
+
+    /// <summary>Every change that was carried out, for example <c>isolate 0123…</c>.</summary>
+    public ConcurrentQueue<string> Changes { get; } = new();
+    public ConcurrentQueue<string> Comments { get; } = new();
+    public ConcurrentQueue<JsonNode> ApprovalCards { get; } = new();
+    public ConcurrentQueue<JsonNode> Cards { get; } = new();
+    public HashSet<string> Labels { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public ConcurrentDictionary<string, bool> Disabled { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public ConcurrentDictionary<string, string> MachineActions { get; } = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string> _comments = new(StringComparer.OrdinalIgnoreCase);
+    public ConcurrentQueue<string> Unexpected { get; } = new();
+    public int Refused;
+
+    /// <summary>Carries out the change and then loses the answer, once, for the first change that starts with this.</summary>
+    public string? LoseAnswerTo { get; set; }
+
+    /// <summary>One call that goes wrong, by its number, and how: a status to answer with, or 0 to drop the connection before it's carried out.</summary>
+    public (int Call, HttpStatusCode Status)? Fails { get; set; }
+    public string? Failed { get; private set; }
+    public int Calls => _total;
+
+    /// <summary>The app dies when the first change that starts with this has been carried out, before it hears so.</summary>
+    public string? DieAfter { get; set; }
+    public TaskCompletionSource Died { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public FakeCredential Credential { get; } = new((trouble & Trouble.ShortTokens) != 0 ? 10 : int.MaxValue);
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var url = request.RequestUri!;
+        var body = request.Content is null ? null : JsonNode.Parse(await request.Content.ReadAsStringAsync(cancellationToken) is { Length: > 0 } text ? text : "null");
+        var n = _calls.AddOrUpdate($"{request.Method} {url}", 1, (_, c) => c + 1);
+        var total = Interlocked.Increment(ref _total);
+        if ((trouble & Trouble.Slow) != 0)
+        {
+            await Task.Delay(total * 7 % 23, cancellationToken);
+        }
+
+        if (Fails is { } fails && fails.Call == total)
+        {
+            Failed = $"{request.Method} {url.Host}{url.AbsolutePath}";
+            return fails.Status == 0 ? throw new HttpRequestException("The connection was closed.") : Later(request, fails.Status);
+        }
+
+        if (!url.Host.EndsWith("logic.example", StringComparison.Ordinal) && !Credential.Accepts(request.Headers.Authorization?.Parameter))
+        {
+            Interlocked.Increment(ref Refused);
+            return Reply(request, HttpStatusCode.Unauthorized, """{"error":{"code":"InvalidAuthenticationToken"}}""");
+        }
+
+        if ((trouble & Trouble.Throttled) != 0 && (n == 1 || total % 7 == 0))
+        {
+            return Later(request, HttpStatusCode.TooManyRequests);
+        }
+
+        if ((trouble & Trouble.Flaky) != 0 && request.Method == HttpMethod.Get && n == ((trouble & Trouble.Throttled) != 0 ? 2 : 1))
+        {
+            return Later(request, HttpStatusCode.ServiceUnavailable);
+        }
+
+        var before = Changes.Count;
+        var (status, answer) = Answer(request.Method, url, Uri.UnescapeDataString(url.PathAndQuery), body, request);
+        if (Changes.Count > before && Changes.LastOrDefault() is { } change)
+        {
+            if (DieAfter is { } last && change.StartsWith(last, StringComparison.Ordinal))
+            {
+                // The app stops here. Nothing it was doing goes any further.
+                DieAfter = null;
+                Died.SetResult();
+                await Task.Delay(Timeout.Infinite, CancellationToken.None);
+            }
+
+            if (LoseAnswerTo is { } lost && change.StartsWith(lost, StringComparison.Ordinal))
+            {
+                LoseAnswerTo = null;
+                throw new HttpRequestException("The connection was closed.");
+            }
+        }
+
+        return Reply(request, status, answer);
+    }
+
+    private static HttpResponseMessage Later(HttpRequestMessage request, HttpStatusCode status)
+    {
+        var response = Reply(request, status, "{}");
+        response.Headers.RetryAfter = new(TimeSpan.Zero);
+        return response;
+    }
+
+    private static HttpResponseMessage Reply(HttpRequestMessage request, HttpStatusCode status, string body) =>
+        new(status) { RequestMessage = request, Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+    private void Change(string what) => Changes.Enqueue(what);
+
+    private (HttpStatusCode, string) Answer(HttpMethod method, Uri url, string path, JsonNode? body, HttpRequestMessage request)
+    {
+        lock (_gate)
+        {
+            return url.Host switch
+            {
+                "graph.microsoft.com" => AnswerGraph(method, path["/v1.0/".Length..], body),
+                "api.security.microsoft.com" => AnswerDefender(method, path["/api/".Length..], body),
+                "management.azure.com" => AnswerSentinel(method, path, body, request),
+                "api.loganalytics.io" => (HttpStatusCode.OK, LogRows(body!["query"]!.ToString())),
+                "approval.logic.example" => Accept(ApprovalCards, body!),
+                "post.logic.example" => Accept(Cards, body!),
+                _ => Lost(method, path),
+            };
+        }
+    }
+
+    private static (HttpStatusCode, string) Accept(ConcurrentQueue<JsonNode> to, JsonNode body)
+    {
+        to.Enqueue(body);
+        return (HttpStatusCode.Accepted, "");
+    }
+
+    private (HttpStatusCode, string) Lost(HttpMethod method, string path)
+    {
+        Unexpected.Enqueue($"{method} {path}");
+        return (HttpStatusCode.NotFound, "{}");
+    }
+
+    // ----- Graph -----
+
+    private static readonly Dictionary<string, (string Id, string Upn)> Users = new[]
+    {
+        (Kit.AliceId, Kit.AliceUpn), (Kit.ApproverId, Kit.ApproverUpn), ("d0000000-0000-4000-8000-000000000001", "carol@contoso.com"),
+    }.SelectMany(u => new[] { (Key: u.Item1, u), (Key: u.Item2, u) }).ToDictionary(x => x.Key, x => x.u, StringComparer.OrdinalIgnoreCase);
+
+    private (HttpStatusCode, string) AnswerGraph(HttpMethod method, string path, JsonNode? body)
+    {
+        var segments = path.Split('?')[0].Split('/');
+        if (segments[0] == "users" && Users.TryGetValue(segments[1], out var user))
+        {
+            var rest = string.Join('/', segments.Skip(2));
+            switch (rest)
+            {
+                case "" when method == HttpMethod.Get:
+                    return Ok(new JsonObject
+                    {
+                        ["id"] = user.Id, ["userPrincipalName"] = user.Upn, ["displayName"] = user.Upn, ["accountEnabled"] = !Disabled.ContainsKey(user.Id),
+                    });
+                case "" when body!["accountEnabled"] is { } enabled:
+                    Change($"{(enabled.GetValue<bool>() ? "enable" : "disable")} {user.Upn}");
+                    _ = enabled.GetValue<bool>() ? Disabled.TryRemove(user.Id, out _) : Disabled.TryAdd(user.Id, true);
+                    return (HttpStatusCode.NoContent, "");
+                case "" when body!["passwordProfile"] is not null:
+                    Change($"password {user.Upn}");
+                    return (HttpStatusCode.NoContent, "");
+                case "revokeSignInSessions":
+                    Change($"revoke {user.Upn}");
+                    return (HttpStatusCode.OK, """{"value":true}""");
+                case "checkMemberGroups":
+                    return Ok(List(body!["groupIds"]!.AsArray().Select(g => g!.ToString()).Where(g => g == Kit.ApproverGroupId && user.Id == Kit.ApproverId).Select(g => (JsonNode)g)));
+                case "getMemberGroups":
+                    return Ok(List(["70000000-0000-4000-8000-000000000001"]));
+                case "transitiveMemberOf/microsoft.graph.directoryRole":
+                    return Page(path, [Role("11111111-0000-4000-8000-000000000001"), Role("11111111-0000-4000-8000-000000000002"), Role("11111111-0000-4000-8000-000000000003")]);
+            }
+        }
+
+        return segments switch
+        {
+            ["roleManagement", "directory", "roleEligibilitySchedules"] => Page(path,
+                [.. Enumerable.Range(1, 3).Select(i => new JsonObject { ["principalId"] = $"e0000000-0000-4000-8000-00000000000{i}", ["roleDefinitionId"] = "62e90394-69f5-4237-9190-012177145e10" })]),
+            ["identityProtection", "riskyUsers", "confirmCompromised"] => Done($"confirm {Users[body!["userIds"]![0]!.ToString()].Upn}", HttpStatusCode.NoContent),
+            ["identityProtection", "riskyUsers", _] => (HttpStatusCode.OK, """{"riskLevel":"high","riskState":"atRisk"}"""),
+            ["identityProtection", "riskDetections"] => Page(path, [Risk("unfamiliarFeatures"), Risk("anonymizedIPAddress")]),
+            ["security", "runHuntingQuery"] => (HttpStatusCode.OK, HuntingRows(body!["query"]!.ToString())),
+            ["security", "collaboration", "analyzedEmails", "remediate"] => Done(
+                $"{body!["action"]} {string.Join(',', body["analyzedEmails"]!.AsArray().Select(e => e!["recipientEmailAddress"]!.ToString()).Order(StringComparer.Ordinal))}", HttpStatusCode.Accepted),
+            _ => Lost(method, path),
+        };
+
+        static JsonObject Role(string id) => new() { ["roleTemplateId"] = id };
+        static JsonObject Risk(string type) => new() { ["riskEventType"] = type, ["riskLevel"] = "high", ["riskState"] = "atRisk", ["detectedDateTime"] = "2026-11-17T00:00:00Z" };
+    }
+
+    private (HttpStatusCode, string) Done(string change, HttpStatusCode status)
+    {
+        Change(change);
+        return (status, "");
+    }
+
+    private static (HttpStatusCode, string) Ok(JsonNode node) => (HttpStatusCode.OK, node.ToJsonString());
+
+    private static JsonObject List(IEnumerable<JsonNode> items) => new() { ["value"] = new JsonArray([.. items]) };
+
+    /// <summary>One item to a page, with a link to the next.</summary>
+    private static (HttpStatusCode, string) Page(string path, JsonObject[] items)
+    {
+        var at = path.IndexOf("$skiptoken=", StringComparison.Ordinal) is var i and >= 0 ? int.Parse(path[(i + 11)..], CultureInfo.InvariantCulture) : 0;
+        var page = List([items[at]]);
+        if (at + 1 < items.Length)
+        {
+            page["@odata.nextLink"] = $"{Graph}{path.Split('?')[0]}?$skiptoken={at + 1}";
+        }
+
+        return Ok(page);
+    }
+
+    private static string HuntingRows(string query)
+    {
+        const string Id = "73ca4154-58d8-43d0-a890-08dc18c52e6d";
+        static JsonObject Copy(string to) => new()
+        {
+            ["NetworkMessageId"] = Id, ["RecipientEmailAddress"] = to, ["SenderFromAddress"] = "billing@evil-invoices.example", ["Subject"] = "Overdue invoice",
+            ["ThreatTypes"] = "Phish", ["LatestDeliveryLocation"] = "Inbox", ["IsNearCopy"] = false, ["SameSenderAndSubject"] = true,
+        };
+        JsonObject[] rows = query.Contains("\"unlisted\"", StringComparison.Ordinal) ? [new() { ["Kind"] = "domain", ["Value"] = "evil-invoices.example" }]
+            : query.Contains("EmailPostDeliveryEvents", StringComparison.Ordinal) ? [Copy("hannah.jarvis@contoso.com"), Copy("carol@contoso.com")]
+            : query.Contains("UrlClickEvents", StringComparison.Ordinal) ? [new()
+            {
+                ["AccountUpn"] = "carol@contoso.com", ["Url"] = "https://evil-invoices.example/pay", ["ActionType"] = "ClickAllowed", ["ThreatTypes"] = "Phish",
+                ["Timestamp"] = "2026-11-17T00:10:00Z", ["NetworkMessageId"] = Id,
+            }]
+            : [];
+        return new JsonObject { ["results"] = new JsonArray(rows) }.ToJsonString();
+    }
+
+    // ----- Defender -----
+
+    private (HttpStatusCode, string) AnswerDefender(HttpMethod method, string path, JsonNode? body)
+    {
+        var segments = path.Split('?')[0].Split('/');
+        switch (segments)
+        {
+            case ["machines", var id]:
+                return Ok(new JsonObject { ["id"] = id, ["computerDnsName"] = "ws-0042.corp.contoso.com", ["machineTags"] = new JsonArray(), ["rbacGroupName"] = "Workstations", ["riskScore"] = "High" });
+            case ["machines", var machine, var verb]:
+                Change($"{verb} {machine[..4]}");
+                MachineActions[verb] = "Pending";
+                _comments[verb] = body!["comment"]!.ToString();
+                return (HttpStatusCode.Created, new JsonObject { ["id"] = verb, ["status"] = "Pending" }.ToJsonString());
+            case ["machineactions"]:
+                // The kit asks for one type at a time, by Defender's name for it.
+                var type = path.Split("type eq '")[1].Split('\'')[0];
+                return Ok(List(MachineActions.Where(a => (a.Value == "Pending" || !path.Contains("status eq", StringComparison.Ordinal)) && a.Key.Equals(type, StringComparison.OrdinalIgnoreCase))
+                    .Select(a => (JsonNode)new JsonObject { ["id"] = a.Key, ["status"] = a.Value, ["requestorComment"] = _comments[a.Key] })));
+            case ["machineactions", var action]:
+                MachineActions[action] = "Succeeded";
+                return Ok(new JsonObject { ["id"] = action, ["status"] = "Succeeded" });
+            case ["indicators"] when method == HttpMethod.Get:
+                return Ok(List([]));
+            case ["indicators"]:
+                Change($"block {body!["indicatorValue"]}");
+                return (HttpStatusCode.OK, """{"id":"995"}""");
+            default:
+                return Lost(method, path);
+        }
+    }
+
+    // ----- Sentinel -----
+
+    private (HttpStatusCode, string) AnswerSentinel(HttpMethod method, string path, JsonNode? body, HttpRequestMessage request)
+    {
+        if (path.Contains("/comments/", StringComparison.Ordinal))
+        {
+            Comments.Enqueue(body!["properties"]!["message"]!.ToString());
+            return (HttpStatusCode.Created, "{}");
+        }
+
+        if (path.Contains("/tasks/", StringComparison.Ordinal))
+        {
+            return Done($"task {body!["properties"]!["title"]}", HttpStatusCode.Created);
+        }
+
+        if (method == HttpMethod.Put)
+        {
+            var sent = body!["etag"]?.ToString() ?? string.Join("", request.Headers.IfMatch);
+            if (!sent.Contains($"e{_etag}", StringComparison.Ordinal))
+            {
+                return (HttpStatusCode.PreconditionFailed, "{}");
+            }
+
+            _etag++;
+            Labels.UnionWith(body["properties"]!["labels"]?.AsArray().Select(l => l!["labelName"]!.ToString()) ?? []);
+            return (HttpStatusCode.OK, "{}");
+        }
+
+        return Ok(new JsonObject
+        {
+            ["etag"] = $"\"e{_etag}\"",
+            ["properties"] = new JsonObject
+            {
+                ["title"] = "T", ["severity"] = "High", ["status"] = "New", ["additionalData"] = new JsonObject { ["alertsCount"] = 1 },
+                ["labels"] = new JsonArray([.. Labels.Select(l => (JsonNode)new JsonObject { ["labelName"] = l, ["labelType"] = "User" })]),
+            },
+        });
+    }
+
+    private static string LogRows(string query)
+    {
+        // Threat intelligence knows the file and the phishing link. Nothing else is asked for one column.
+        var known = query.Contains("ObservableValue", StringComparison.Ordinal);
+        string[] hits = ["275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f", "https://evil-invoices.example/pay"];
+        return new JsonObject
+        {
+            ["tables"] = new JsonArray(new JsonObject
+            {
+                ["name"] = "PrimaryResult",
+                ["columns"] = new JsonArray(new JsonObject { ["name"] = known ? "ObservableValue" : "IncidentName", ["type"] = "string" }),
+                ["rows"] = new JsonArray([.. (known ? hits : []).Select(h => (JsonNode)new JsonArray(h))]),
+            }),
+        }.ToJsonString();
+    }
+}
+
+/// <summary>Hands out a token until it's nearly used up, then the next one, as Azure.Identity does near a token's expiry.</summary>
+internal sealed class FakeCredential(int callsPerToken) : TokenCredential
+{
+    private int _asked;
+
+    public bool Accepts(string? token) =>
+        token?.Split('-') is ["token", var n] && int.Parse(n, CultureInfo.InvariantCulture) >= (Volatile.Read(ref _asked) / callsPerToken) - 15;
+
+    public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+        new($"token-{(Interlocked.Increment(ref _asked) - 1) / callsPerToken}", DateTimeOffset.UtcNow.AddHours(1));
+
+    public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(GetToken(requestContext, cancellationToken));
+}

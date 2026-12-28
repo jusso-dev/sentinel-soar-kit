@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.Http.Resilience;
 using Polly;
+using Polly.CircuitBreaker;
 
 namespace Soar.Clients.Http;
 
@@ -9,6 +10,9 @@ namespace Soar.Clients.Http;
 /// because the request wasn't processed. 5xx, timeouts and network errors are retried only for safe methods
 /// (GET, HEAD), so a POST such as <c>isolate</c> is never sent twice. Some POSTs only read, such as a hunting query or a
 /// group check: those say so with <see cref="ReadOnly"/>.
+///
+/// The circuit breaker holds calls back for a few seconds when an API keeps failing. A 429 isn't failing: it says when to come
+/// back, and a busy incident gets plenty of them. A call the breaker held back was never sent, so it can always be tried again.
 /// </summary>
 public static class RetryPolicy
 {
@@ -18,7 +22,7 @@ public static class RetryPolicy
     public static bool ShouldRetry(HttpMethod method, HttpStatusCode? status, Exception? exception, bool readOnly = false)
     {
         ArgumentNullException.ThrowIfNull(method);
-        if (status == HttpStatusCode.TooManyRequests)
+        if (status == HttpStatusCode.TooManyRequests || exception is BrokenCircuitException)
         {
             return true;
         }
@@ -29,13 +33,13 @@ public static class RetryPolicy
             return false;
         }
 
-        if (exception is HttpRequestException or TimeoutException or Polly.Timeout.TimeoutRejectedException)
-        {
-            return true;
-        }
-
-        return status is { } s && ((int)s >= 500 || s == HttpStatusCode.RequestTimeout);
+        return IsFailure(status, exception);
     }
+
+    /// <summary>Whether this counts towards opening the circuit.</summary>
+    public static bool IsFailure(HttpStatusCode? status, Exception? exception) =>
+        exception is HttpRequestException or TimeoutException or Polly.Timeout.TimeoutRejectedException
+        || (status is { } s && ((int)s >= 500 || s == HttpStatusCode.RequestTimeout));
 
     public static void Configure(HttpStandardResilienceOptions options)
     {
@@ -45,6 +49,7 @@ public static class RetryPolicy
         options.AttemptTimeout.Timeout = TimeSpan.FromSeconds(60);
         options.TotalRequestTimeout.Timeout = TimeSpan.FromMinutes(3);
         options.CircuitBreaker.SamplingDuration = TimeSpan.FromMinutes(2); // must be at least twice the attempt timeout
+        options.CircuitBreaker.ShouldHandle = args => ValueTask.FromResult(IsFailure(args.Outcome.Result?.StatusCode, args.Outcome.Exception));
         options.Retry.MaxRetryAttempts = 4;
         options.Retry.UseJitter = true;
         options.Retry.ShouldRetryAfterHeader = true;

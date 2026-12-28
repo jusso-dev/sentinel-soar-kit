@@ -99,6 +99,19 @@ public class DefenderClientTests
     }
 
     [Fact]
+    public async Task Finds_the_action_a_run_asked_for_by_its_comment()
+    {
+        const string Actions = """{"value":[{"id":"a1","status":"Pending","requestorComment":"Isolate, please"},{"id":"a2","status":"Pending"},{"id":"a3","status":"Succeeded","requestorComment":"SOAR x: y (incident 1, correlation c-7)"}]}""";
+        _stub.Respond(HttpStatusCode.OK, Actions).Respond(HttpStatusCode.OK, Actions).Respond(HttpStatusCode.OK, "{}");
+        var since = new DateTimeOffset(2026, 12, 28, 10, 0, 0, TimeSpan.FromHours(11));
+
+        Assert.Equal(new MachineActionResult("a3", "Succeeded"), await Client.FindMachineActionAsync("m1", MachineActionTypes.Isolate, "correlation c-7", since, default));
+        Assert.Equal($"{Base}machineactions?$filter=machineId eq 'm1' and type eq 'Isolate' and creationDateTimeUtc ge 2026-12-27T23:00:00Z", Uri.UnescapeDataString(_stub.Requests[0].Url));
+        Assert.Null(await Client.FindMachineActionAsync("m1", MachineActionTypes.Isolate, "correlation c-8", since, default));
+        await Assert.ThrowsAsync<Soar.Clients.Http.ApiException>(() => Client.FindMachineActionAsync("m1", MachineActionTypes.Isolate, "correlation c-7", since, default));
+    }
+
+    [Fact]
     public async Task Reads_what_became_of_an_action()
     {
         _stub.Respond(HttpStatusCode.OK, """{"id":"5382f7ea-7557-4ab7-9782-d50480024a4e","type":"Isolate","status":"TimeOut"}""")

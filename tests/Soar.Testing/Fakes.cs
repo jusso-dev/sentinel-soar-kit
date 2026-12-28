@@ -114,6 +114,9 @@ public sealed class FakeDefenderClient : IDefenderClient
     public Task<bool> HasPendingMachineActionAsync(string machineId, string actionType, CancellationToken ct) =>
         Task.FromResult(Pending.Contains((machineId, actionType)));
 
+    public Task<MachineActionResult?> FindMachineActionAsync(string machineId, string actionType, string mark, DateTimeOffset since, CancellationToken ct) =>
+        Task.FromResult<MachineActionResult?>(null);
+
     /// <summary>What Defender says about an action it accepted, given how many times it's been asked. Null: it doesn't know it.</summary>
     public Func<int, string?> StatusOnLook { get; set; } = _ => "Succeeded";
     public int Looks { get; private set; }

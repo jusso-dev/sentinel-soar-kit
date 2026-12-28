@@ -43,6 +43,42 @@ public class RetryPolicyTests
         Assert.False(RetryPolicy.ShouldRetry(HttpMethod.Post, HttpStatusCode.Forbidden, null, readOnly: true));
     }
 
+    /// <summary>The breaker holds a call back without sending it, so it's as safe to try again as one that got a 429.</summary>
+    [Fact]
+    public void A_call_that_was_held_back_is_retried_whatever_it_does()
+    {
+        Assert.True(RetryPolicy.ShouldRetry(HttpMethod.Post, null, new Polly.CircuitBreaker.BrokenCircuitException()));
+        Assert.False(RetryPolicy.IsFailure(HttpStatusCode.TooManyRequests, null));
+        Assert.True(RetryPolicy.IsFailure(HttpStatusCode.BadGateway, null));
+    }
+
+    /// <summary>A busy incident gets throttled a lot. The library counts that as failing by default, and would then hold back everything.</summary>
+    [Fact]
+    public async Task Throttling_never_stops_a_call_from_being_made()
+    {
+        var calls = 0;
+        var services = new ServiceCollection();
+        services.AddHttpClient("api").ConfigurePrimaryHttpMessageHandler(() => new Throttling(() => Interlocked.Increment(ref calls) % 3 == 0))
+            .AddStandardResilienceHandler(RetryPolicy.Configure);
+        await using var provider = services.BuildServiceProvider();
+        var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient("api");
+        for (var i = 0; i < 300; i++)
+        {
+            using var response = await client.PostAsync(new Uri("https://api.example/disable"), null);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+    }
+
+    private sealed class Throttling(Func<bool> busy) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(busy() ? HttpStatusCode.TooManyRequests : HttpStatusCode.OK) { RequestMessage = request };
+            response.Headers.RetryAfter = new(TimeSpan.Zero);
+            return Task.FromResult(response);
+        }
+    }
+
     [Fact]
     public void Network_errors_retry_only_for_get()
     {

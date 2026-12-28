@@ -84,6 +84,22 @@ public abstract class ResponseActionBase : IResponseAction
     /// <summary>Override with <c>true</c> when <see cref="RollbackCoreAsync"/> is implemented.</summary>
     public virtual bool CanUndo => false;
 
+    /// <summary>
+    /// Looks before the action is asked for: a result when there's nothing to do, such as an account somebody disabled already.
+    /// Only what comes after this look can be this run's own work.
+    /// </summary>
+    protected virtual Task<ActionResult?> LookFirstAsync(ActionRequest request, CancellationToken ct) => Task.FromResult<ActionResult?>(null);
+
+    /// <summary>Override with <c>true</c> when <see cref="FindOwnWorkAsync"/> is implemented.</summary>
+    protected virtual bool CanFindOwnWork => false;
+
+    /// <summary>
+    /// What this same run already did to the target, or null. Asked when the app stopped in the middle of the action, and when
+    /// the answer to it got lost: Microsoft may have carried it out either way. Without this it would be called failed, or
+    /// "already set", and undo wouldn't know about it.
+    /// </summary>
+    protected virtual Task<ActionResult?> FindOwnWorkAsync(ActionRequest request, CancellationToken ct) => Task.FromResult<ActionResult?>(null);
+
     public abstract Task<GuardResult> CheckGuardsAsync(ActionRequest request, CancellationToken ct);
 
     protected abstract Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct);
@@ -235,10 +251,21 @@ public abstract class ResponseActionBase : IResponseAction
 
     private async Task<ActionResult> RunClaimedAsync(ActionRequest request, string key, CancellationToken ct)
     {
+        var trying = CanFindOwnWork ? IdempotencyKey.Compute(request.IncidentArmId, Name + ":trying", IdempotencyTarget(request)) : null;
+        var asked = false;
         ActionResult result;
         try
         {
-            result = await ExecuteCoreAsync(request, ct).ConfigureAwait(false);
+            var done = await WasCutShortAsync(trying, request, ct).ConfigureAwait(false) ? await OwnWorkAsync(request, ct).ConfigureAwait(false) : null;
+            done ??= await LookFirstAsync(request, ct).ConfigureAwait(false);
+            if (done is null)
+            {
+                await NoteTryingAsync(trying, request, ct).ConfigureAwait(false);
+                asked = true;
+                done = await ExecuteCoreAsync(request, ct).ConfigureAwait(false);
+            }
+
+            result = done;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -247,11 +274,20 @@ public abstract class ResponseActionBase : IResponseAction
             var hint = ex.GetType().Name.Contains("Timeout", StringComparison.Ordinal)
                 ? " The request timed out and may still have been processed; check before retrying."
                 : "";
-            result = ActionResult.Failed($"{Name} failed: {ex.Message}{hint}", ex.GetType().Name);
+            result = (asked && CanFindOwnWork ? await OwnWorkAsync(request, ct).ConfigureAwait(false) : null)
+                ?? ActionResult.Failed($"{Name} failed: {ex.Message}{hint}", ex.GetType().Name);
         }
 
+        // From here on it has happened or it hasn't, and either has to be written down even if the app is stopping.
+        ct = CancellationToken.None;
         if (result.Status == ActionStatus.Succeeded)
         {
+            // Undo first. Once it's on record as done, a run that was cut short here wouldn't come back to add this.
+            if (CanUndo)
+            {
+                await RecordForUndoAsync(request, result, key, ct).ConfigureAwait(false);
+            }
+
             try
             {
                 await _services.Idempotency.SetAsync(key, new DoneAction(result, Time.GetUtcNow()), ct).ConfigureAwait(false);
@@ -261,14 +297,55 @@ public abstract class ResponseActionBase : IResponseAction
                 // The action has happened; losing the record only risks a harmless repeat, so keep the result.
                 Logger.LogError(ex, "Idempotency write failed for {Action} on {Target}", Name, request.TargetId);
             }
+        }
 
-            if (CanUndo)
-            {
-                await RecordForUndoAsync(request, result, key, ct).ConfigureAwait(false);
-            }
+        if (trying is not null)
+        {
+            await TryAsync(() => _services.Idempotency.RemoveAsync(trying, ct), request).ConfigureAwait(false);
         }
 
         return result;
+    }
+
+    /// <summary>Whether this run was already doing this when the app stopped.</summary>
+    private async Task<bool> WasCutShortAsync(string? trying, ActionRequest request, CancellationToken ct)
+    {
+        var before = false;
+        if (trying is not null)
+        {
+            await TryAsync(async () => before = (await _services.Idempotency.GetAsync(trying, ct).ConfigureAwait(false))?.Result.ExternalId == request.CorrelationId, request).ConfigureAwait(false);
+        }
+
+        return before;
+    }
+
+    private async Task NoteTryingAsync(string? trying, ActionRequest request, CancellationToken ct)
+    {
+        if (trying is not null)
+        {
+            var note = new DoneAction(ActionResult.Succeeded("Being done.", request.CorrelationId), Time.GetUtcNow());
+            await TryAsync(() => _services.Idempotency.SetAsync(trying, note, ct), request).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<ActionResult?> OwnWorkAsync(ActionRequest request, CancellationToken ct)
+    {
+        ActionResult? found = null;
+        await TryAsync(async () => found = await FindOwnWorkAsync(request, ct).ConfigureAwait(false), request).ConfigureAwait(false);
+        return found;
+    }
+
+    /// <summary>For what only helps: the action goes on without it.</summary>
+    private async Task TryAsync(Func<Task> run, ActionRequest request)
+    {
+        try
+        {
+            await run().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogWarning(ex, "Couldn't check or note whether {Action} on {Target} was cut short", Name, request.TargetId);
+        }
     }
 
     private async Task RecordForUndoAsync(ActionRequest request, ActionResult result, string key, CancellationToken ct)

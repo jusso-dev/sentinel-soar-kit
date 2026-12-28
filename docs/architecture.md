@@ -301,7 +301,7 @@ The full list, with threat IDs and recommended hardening, is in [threat-model.md
 | `svc-soar-teams` is a user account | The Teams connector needs a licensed user | No admin roles, protected group, channel membership only; consider Conditional Access for it |
 | Managed identities can't be targeted by Conditional Access | Microsoft platform limit | No public inbound path, egress control, least privilege, guards, kill switch, quarterly access reviews |
 | `MailboxSettings.ReadWrite` is tenant-wide | Graph has no narrower app role for rule deletion | Only granted with `inboxRules`; scope with Exchange RBAC for Applications where possible (to verify) |
-| Not yet proven against a tenant with Defender licences | The dev tenant has none | `docs/dev-testing.md` lists what was proved and DESIGN section 19 what's left |
+| Not yet proven against a tenant with Defender licences | The dev tenant has none | `docs/dev-testing.md` lists what was proved and `docs/tenant-tests.md` how to test what's left |
 
 ## 10. Inside the responder
 
@@ -366,7 +366,7 @@ Every HTTP client shares one resilience policy (`Soar.Clients/Http/RetryPolicy.c
 |---|---|
 | 429 | Always, any method, honouring `Retry-After` |
 | 5xx, 408, connection errors, timeouts | GET, HEAD, and POSTs that only read (hunting queries, group checks). A POST that changes something (isolate, disable, block) is never retried on these, because the first attempt may have succeeded; idempotency and the operator decide instead |
-| Limits | 4 retries with jitter, 60 s per attempt, 3 minutes in total, circuit breaker sampled over 2 minutes |
+| Limits | 4 retries with jitter, 60 s per attempt, 3 minutes in total, circuit breaker sampled over 2 minutes. Being throttled doesn't trip it, and a call it holds back was never sent, so that one is tried again whatever it does |
 
 ## 11. The orchestration
 
@@ -416,8 +416,8 @@ Every response action derives from `ResponseActionBase`, which runs the same che
 | 4 | Approval: an approval-gated action never runs without a named approver | Skipped |
 | 5 | `DryRun`: everything above, then stop without the API call | `dry-run` |
 | 6 | Claim a 10-minute lease (`doing-` partition) and re-check idempotency so two concurrent runs execute once; the lease is always released in `finally` (with `CancellationToken.None`) even on cancellation or failure | `already-pending`, `duplicate`, or Failed `idempotency-error` |
-| 7 | Execute the Graph or Defender call. A client-side timeout is reported with a note that the request may still have been processed | Failed, with the error code |
-| 8 | Store the idempotency record (on success only; a failed write is logged and only risks a harmless repeat) and any undo record, then write exactly one audit row | An audit write failure is logged with the correlation ID and doesn't hide the result |
+| 7 | Execute the Graph or Defender call. If the answer gets lost, or the app stopped in the middle, disabling a user and the device actions look for what this same run already did and report that. Otherwise a timeout is reported with a note that the request may still have been processed | Failed, with the error code |
+| 8 | Store any undo record, then the idempotency record (on success only; a failed write is logged and only risks a harmless repeat), even if the app is stopping. Then write exactly one audit row | An audit write failure is logged with the correlation ID and doesn't hide the result |
 
 Actions:
 

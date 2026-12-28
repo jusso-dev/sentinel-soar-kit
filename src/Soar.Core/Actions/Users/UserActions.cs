@@ -38,17 +38,23 @@ public sealed class DisableUserAction(ActionServices services, ProtectedIdentity
     public override bool CanUndo => true;
     public override ActionMode DefaultMode => ActionMode.RequiresApproval;
 
+    // Somebody who left has a disabled account already. Recording that as the kit's work would let undo switch it on.
+    protected override async Task<ActionResult?> LookFirstAsync(ActionRequest request, CancellationToken ct) =>
+        await directory.GetUserAsync(request.TargetId, ct).ConfigureAwait(false) is { AccountEnabled: false }
+            ? ActionResult.Skipped("The account was already disabled, so it was left alone.", GuardCodes.AlreadySet)
+            : null;
+
     protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
     {
-        // Somebody who left has a disabled account already. Recording that as the kit's work would let undo switch it on.
-        if (await directory.GetUserAsync(request.TargetId, ct).ConfigureAwait(false) is { AccountEnabled: false })
-        {
-            return ActionResult.Skipped("The account was already disabled, so it was left alone.", GuardCodes.AlreadySet);
-        }
-
         await identity.SetAccountEnabledAsync(request.TargetId, enabled: false, ct).ConfigureAwait(false);
         return ActionResult.Succeeded("Account disabled.");
     }
+
+    protected override bool CanFindOwnWork => true;
+
+    // It was enabled when this run looked, just before it asked: LookFirstAsync.
+    protected override async Task<ActionResult?> FindOwnWorkAsync(ActionRequest request, CancellationToken ct) =>
+        await directory.GetUserAsync(request.TargetId, ct).ConfigureAwait(false) is { AccountEnabled: false } ? ActionResult.Succeeded("Account disabled.") : null;
 
     protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
     {

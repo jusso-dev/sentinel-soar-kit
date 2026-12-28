@@ -39,6 +39,14 @@ public abstract class DeviceActionBase(ActionServices services, ProtectedDeviceG
         return ActionResult.Succeeded($"{MachineActionType} submitted (status {action.Status}).", action.Id);
     }
 
+    protected override bool CanFindOwnWork => true;
+
+    // The comment names this run, so it can't be somebody else's.
+    protected override async Task<ActionResult?> FindOwnWorkAsync(ActionRequest request, CancellationToken ct) =>
+        await Defender.FindMachineActionAsync(request.TargetId, MachineActionType, RunMark(request), Time.GetUtcNow() - TimeSpan.FromHours(1), ct).ConfigureAwait(false) is { } action
+            ? ActionResult.Succeeded($"{MachineActionType} submitted (status {action.Status}).", action.Id)
+            : null;
+
     /// <summary>What became of an action Defender accepted (<see cref="IConfirmableAction"/>).</summary>
     public async Task<ActionResult?> ConfirmAsync(ActionRequest request, ActionResult submitted, CancellationToken ct) =>
         await IsOnRecordAsync(request, submitted, ct).ConfigureAwait(false)
@@ -70,8 +78,12 @@ public abstract class DeviceActionBase(ActionServices services, ProtectedDeviceG
     protected abstract Task<MachineActionResult> RunMachineActionAsync(ActionRequest request, string comment, CancellationToken ct);
 
     protected static string Comment(ActionRequest request) =>
-        $"SOAR {request.Playbook}: {request.Reason} (incident {IncidentName(request.IncidentArmId)}, correlation {request.CorrelationId})"
+        $"SOAR {request.Playbook}: {request.Reason} (incident {IncidentName(request.IncidentArmId)}, {RunMark(request)})"
         + (string.IsNullOrWhiteSpace(request.ApprovedBy) ? "" : $", approved by {request.ApprovedBy}");
+
+    /// <summary>The part of the comment that tells this run's action from any other, one for each file.</summary>
+    private static string RunMark(ActionRequest request) =>
+        $"correlation {request.CorrelationId}" + (request.GetParameter(QuarantineFileAction.Sha1Parameter) is { } file ? $", file {file}" : "");
 
     private static string IncidentName(string? armId)
     {
