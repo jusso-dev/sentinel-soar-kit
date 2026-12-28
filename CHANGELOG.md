@@ -10,6 +10,7 @@ What changes for the people who run the kit. The newest release comes first. A r
 - Turn on auditing and health monitoring in the client's Sentinel settings. The weekly report needs it to name data connectors that have stopped working.
 - If the client has a full-tunnel VPN, list its ranges in `enrichment.vpnRanges`.
 - Run `scripts/Test-ClientConfig.ps1`. It now refuses an address range the kit can't read, such as `10.0.0` or `10.0.0.0/33`. Those used to be ignored, so the address wasn't on the allowlist. It also refuses a domain written like `*.acme.example` (write `acme.example`, which covers its subdomains), `24:00:00` for a day (that was read as 24 days; write `1.00:00:00`), dates that don't exist, unknown time zones, schedules and email addresses that can't work, and a network too small for its tier (`strict` needs a /23).
+- If a test tenant uses `network.tier: none`, add `network.testTenant: true` to its config. That tier has public endpoints, and used to pass the config check for any client. It's refused now without that line.
 - Deploying a runner now needs `runnerRepoUrl`, the URL of your private deployment repository. It used to register to the kit's own repository, which is public now: a stranger's pull request could have run on a machine inside a client's network.
 - Have a client admin run `scripts/Grant-AppRoles.ps1` again. `enrichmentComment`, `riskySignIn`, and JSON playbooks that look at the user, need one new Graph role, `IdentityRiskEvent.Read.All`. The pipeline's role check fails until it's granted.
 

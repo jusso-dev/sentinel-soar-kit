@@ -5,7 +5,7 @@
 .DESCRIPTION
     Read-only. Exits 1 if any file fails, so CI fails on a typo in a protected-group ID rather than the guard
     failing closed in production. Also refuses:
-      - a network too small for its tier;
+      - a network too small for its tier, or tier none, which leaves the endpoints public, outside a test tenant;
       - a client folder whose name doesn't match its "client" value;
       - a template value left in a client config: the all-zero GUID, the word REPLACE, or a contoso or
         example.com address. Each one is listed by its JSON path, so a new client sees everything left to fill
@@ -159,6 +159,9 @@ function Find-UnusableValue {
     }
     # network.bicep carves fixed subnets out of it, and strict needs two more for the firewall.
     $network = $Config['network'] ?? @{}
+    if ($network['tier'] -eq 'none' -and $network['testTenant'] -ne $true) {
+        "network.tier: none leaves the responder, its storage and Key Vault open to the internet, with only sign-in in front. It's for a test tenant. Use standard or strict, or set network.testTenant to true if this is one"
+    }
     if ($network['tier'] -in 'standard', 'strict') {
         $space = [string]$network['addressSpace']
         $widest = $network['tier'] -eq 'strict' ? 23 : 24

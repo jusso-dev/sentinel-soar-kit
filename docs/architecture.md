@@ -146,7 +146,7 @@ Strict needs a /23 address space; standard fits a /24.
 
 Private DNS zones linked to the VNet: `privatelink.azurewebsites.net`, `privatelink.{blob,queue,table,file}.core.windows.net`, `privatelink.vaultcore.azure.net`, `privatelink.monitor.azure.com`, `privatelink.oms.opinsights.azure.com`, `privatelink.ods.opinsights.azure.com`, `privatelink.agentsvc.azure-automation.net`. A client with central private DNS can pass `centralPrivateDnsResourceGroupId` and the kit only adds VNet links.
 
-Tier `none` (public Function restricted to the `LogicApps` tag and the Logic App's outbound IPs) exists for test and demo tenants only. It's never offered to clients.
+Tier `none` (public Function restricted to the `LogicApps` tag and the Logic App's outbound IPs) exists for test and demo tenants only. It's never offered to clients: `Test-ClientConfig.ps1` refuses it, in CI and before a deployment, unless the config says `network.testTenant: true`.
 
 ## 4. Identities and permissions
 

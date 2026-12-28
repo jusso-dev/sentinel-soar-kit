@@ -129,12 +129,22 @@ Describe 'Test-ClientConfig' {
         @{ Tier = 'standard'; Space = '10.300.0.0/24'; Exit = 1 }
         @{ Tier = 'strict'; Space = '10.250.0.0/24'; Exit = 1 }
         @{ Tier = 'strict'; Space = '10.250.0.0/23'; Exit = 0 }
-        @{ Tier = 'none'; Space = '10.250.0.0/28'; Exit = 0 }
     ) {
         $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c; $c.network.tier = $Tier; $c.network.addressSpace = $Space }
         $out = & $script:Script -Root $root -Client acme 6>&1 | Out-String
         $LASTEXITCODE | Should -Be $Exit
         if ($Exit) { $out | Should -Match 'network.addressSpace: ' }
+    }
+
+    It 'public endpoints with testTenant <Test>: exit <Exit>' -ForEach @(
+        @{ Test = $null; Exit = 1 }
+        @{ Test = $false; Exit = 1 }
+        @{ Test = $true; Exit = 0 }
+    ) {
+        $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c; $c.network.tier = 'none'; $c.network.addressSpace = '10.250.0.0/28'; if ($null -ne $Test) { $c.network.testTenant = $Test } }
+        $out = & $script:Script -Root $root -Client acme 6>&1 | Out-String
+        $LASTEXITCODE | Should -Be $Exit
+        if ($Exit) { $out | Should -Match 'network.tier: none leaves' }
     }
 
     It 'refuses a pasted <Name> in <Section>.<Key>' -ForEach @(

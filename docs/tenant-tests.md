@@ -10,7 +10,7 @@ Deploy the kit to the test tenant ([dev-testing.md](dev-testing.md)) and keep it
 
 | You need | For |
 |---|---|
-| **A.** Azure and Sentinel, tier `none` | Groups 1 and 2 |
+| **A.** Azure and Sentinel, tier `none` (with `network.testTenant` set to `true`) | Groups 1 and 2 |
 | **B.** The same with tier `standard` (and `strict` for the ones that say so) | Group 3 |
 | **C.** Defender for Endpoint Plan 2 with one onboarded test machine, and Defender for Office 365 Plan 2 | Group 4 |
 | **D.** Entra ID P2 | Group 5 |

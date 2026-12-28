@@ -714,7 +714,7 @@ flowchart TB
 | Cost | WS1 is roughly US$175 a month at Microsoft's example rates ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/logic-apps/logic-apps-pricing)) | Cents a month |
 | Ops | One more resource to run, and more networking to get right | Simple |
 
-The Consumption option stays in the kit as `network.tier: none` for test and demo use only. It isn't offered to clients.
+The Consumption option stays in the kit as `network.tier: none` for test and demo use only. It isn't offered to clients, and the config check refuses it without `network.testTenant: true`.
 
 ### 10.4 Function app
 

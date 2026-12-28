@@ -544,7 +544,11 @@
             "strict",
             "none"
           ],
-          "description": "none is for test and demo only (DESIGN.md 10.3)."
+          "description": "none is for test and demo only (DESIGN.md 10.3), and needs testTenant."
+        },
+        "testTenant": {
+          "type": "boolean",
+          "description": "This is a test or demo tenant, so tier none, with its public endpoints, is allowed."
         },
         "addressSpace": {
           "type": "string",
