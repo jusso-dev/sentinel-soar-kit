@@ -1,6 +1,6 @@
 using System.Globalization;
-using System.Net;
 using System.Text;
+using Soar.Core.Cards;
 using Soar.Core.Decisions;
 using Soar.Core.Model;
 
@@ -296,5 +296,5 @@ public static class IncidentCommentBuilder
         sb.Append("</ul>");
     }
 
-    private static string E(string value) => WebUtility.HtmlEncode(value);
+    private static string E(string value) => CardText.Html(value);
 }

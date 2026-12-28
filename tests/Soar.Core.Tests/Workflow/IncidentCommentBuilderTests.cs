@@ -13,7 +13,7 @@ public class IncidentCommentBuilderTests
     public void Html_encodes_values_from_the_incident()
     {
         var incident = Fixtures.Incident("identity-high") with { RejectedEntities = ["<script>alert(1)</script>"] };
-        var plan = new ResponsePlan("respond-user", [Step], ["note <b>"]);
+        var plan = new ResponsePlan("respond-user", [Step], ["note \u202E<b>"]);
 
         var html = IncidentCommentBuilder.Build(incident, plan, SoarMode.Enforce, [new(Step, ActionResult.Succeeded("ok <img>"))], "c1");
 

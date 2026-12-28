@@ -9,6 +9,16 @@ namespace Soar.Core.Tests.Cards;
 
 public class CardTextTests
 {
+    /// <summary>An app can be called "Payroll" followed by a character that shows the rest of the line back to front.</summary>
+    [Fact]
+    public void Text_cant_turn_itself_around_in_an_email()
+    {
+        var incident = Fixtures.Incident("identity-high") with { Title = "Payroll\u202Etxt.exe <b>" };
+        var html = SoarCards.NotifyHtml(incident, "for \u2067you", "p\u200Fb");
+        Assert.Contains("Payrolltxt.exe &lt;b&gt;", html, StringComparison.Ordinal);
+        Assert.DoesNotContain(html, c => c is '\u202E' or '\u2067' or '\u200F');
+    }
+
     [Theory]
     [InlineData("[click](https://evil.example) **bold**", "[click](https://evil.example) **bold**")]
     [InlineData("soar-test-victim@x.example: #15 (New)", "soar-test-victim@x.example: #15 (New)")]

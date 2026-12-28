@@ -381,7 +381,7 @@ public static partial class SoarCards
     public static string ReportHtml(WeeklyReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
-        static string E(object? v) => System.Net.WebUtility.HtmlEncode(Convert.ToString(v, CultureInfo.InvariantCulture) ?? "");
+        static string E(object? v) => CardText.Html(Convert.ToString(v, CultureInfo.InvariantCulture));
         var rows = new (string, object?)[]
         {
             ("Incidents", string.Create(CultureInfo.InvariantCulture, $"{report.Incidents} (High {report.High}, Medium {report.Medium}, Low {report.Low}, Informational {report.Informational})")),
@@ -404,7 +404,7 @@ public static partial class SoarCards
     public static string NotifyHtml(IncidentContext incident, string? message, string? playbook, string? heading = null, IReadOnlyList<string>? notes = null)
     {
         ArgumentNullException.ThrowIfNull(incident);
-        static string E(string? v) => System.Net.WebUtility.HtmlEncode(v ?? "");
+        static string E(string? v) => CardText.Html(v);
         return $"<h2>{E(heading ?? $"{incident.Severity} incident")}: {E(incident.Title)}</h2>"
             + (string.IsNullOrWhiteSpace(message) ? "" : $"<p>{E(message)}</p>")
             + (notes is { Count: > 0 } ? "<ul>" + string.Concat(notes.Select(n => $"<li>{E(n)}</li>")) + "</ul>" : "") + "<table>"

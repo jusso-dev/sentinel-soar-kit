@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 
 namespace Soar.Core.Cards;
@@ -56,6 +57,9 @@ public static class CardText
 
         return text;
     }
+
+    /// <summary>For the incident comment and emails. Text can't turn itself around there either, and read as another name.</summary>
+    public static string Html(string? value) => WebUtility.HtmlEncode(string.Concat((value ?? "").Where(c => !IsBidiControl(c))));
 
     /// <summary>A link is only emitted when it's https on a Microsoft portal host, with no userinfo or custom port.</summary>
     public static bool IsSafeLink(string? url) =>
