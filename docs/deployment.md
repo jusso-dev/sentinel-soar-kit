@@ -208,17 +208,4 @@ First rename **Unreleased** in [CHANGELOG.md](../CHANGELOG.md) to the tag, for e
 
 ## To verify in the dev tenant
 
-The first dev deployment (tier `none`, no Defender licences) is described in [dev-testing.md](dev-testing.md), with what it found and fixed.
-
-From the build (details in DESIGN.md 19):
-
-- Teams connector "Post adaptive card and wait for a response": the response shape (`responder.userPrincipalName`, `submitActionId`, `data.*`), whether the timeout accepts an expression, and the post-card path.
-- Whether the Logic App needs the `AzureConnectors` service tag (`allowAzureConnectorsTag`).
-- Flex Consumption: Easy Auth with public access off, Durable on identity-based storage, the publish API over the private endpoint, and `FunctionAppLogs` for the zero-invocations alert.
-- Logic App Standard on private storage (content share settings).
-- Built-in Azure Policy IDs, and the automation rule product-name values.
-- `listCallbackUrl` through `hostruntime` at api-version 2024-04-01.
-- App-only `forceChangePasswordNextSignIn` with `User-PasswordProfile.ReadWrite.All` (Learn names it least-privileged for app-only; the directory-role rule is for delegated calls). Check it against users with admin roles.
-- `GET machines/{id}` with `Machine.Read.All` (Learn lists only `Machine.ReadWrite.All` for that endpoint).
-- The Advanced Hunting column and ActionType names the phishing and sign-in queries use.
-- Custom details shape for the 7.9 rule (the parser reads `alerts[].properties.additionalData["Custom Details"]`).
+The first dev deployment (tier `none`, no Defender licences) is described in [dev-testing.md](dev-testing.md), with what it found and fixed. What's left has a test plan each in [tenant-tests.md](tenant-tests.md). Before the first client, do groups 1 to 3, and group 4 or 5 for the licences that client has.

@@ -9,7 +9,7 @@
 - For `scripts/`: Pester 5.9+, PSScriptAnalyzer, Microsoft.Graph.Authentication 2.41+
 - For `infra/`: Bicep CLI 0.45+ (`az bicep install`)
 
-Core Tools version matters. Older builds (for example 4.0.7030) start the host but every Durable orchestration aborts with `TypeLoadException: Microsoft.Azure.WebJobs.Host.FunctionTimeoutAbortException`. If your installed `func` is older, use `npx azure-functions-core-tools@4 start` instead.
+Core Tools version matters. Older builds (for example 4.0.7030) start the host but every Durable orchestration aborts with `TypeLoadException: Microsoft.Azure.WebJobs.Host.FunctionTimeoutAbortException`. If your installed `func` is older, use `npx azure-functions-core-tools@4 start` instead. If `npx` says it can't find `func`, its installer stopped before it had unpacked everything, which it does on some new versions of Node: use an LTS version, or install the tools another way (`brew tap azure/functions && brew install azure-functions-core-tools@4`).
 
 ## Build and test
 
@@ -25,8 +25,8 @@ Scripts and infra:
 ```sh
 pwsh -c 'Invoke-Pester scripts/tests -Output Detailed'
 pwsh -c 'Invoke-ScriptAnalyzer -Path scripts -Recurse'
-az bicep build --file infra/main.bicep && az bicep lint --file infra/main.bicep
-az bicep build-params --file clients/_template/params.prod.bicepparam
+az bicep build --file infra/main.bicep --stdout > /dev/null && az bicep lint --file infra/main.bicep   # without --stdout it leaves main.json behind
+az bicep build-params --file clients/_template/params.prod.bicepparam --stdout > /dev/null
 actionlint .github/workflows/*.yml
 ```
 
@@ -98,8 +98,9 @@ Anything that crosses a Durable boundary must round-trip through System.Text.Jso
 - **replay**: `tools/replay`, which waits for the responder, posts one fixture and exits.
 
 ```sh
-# Name the Docker context explicitly (plain `docker` uses whatever is active).
-export DOCKER_CONTEXT=orbstack
+# Name the Docker context explicitly (plain `docker` uses whatever is active). `docker context ls` lists yours:
+# desktop-linux for Docker Desktop, orbstack, colima.
+export DOCKER_CONTEXT=<your context>
 
 # Core Tools 4.16+ must be the `func` on PATH (see Prerequisites). If yours is older:
 export PATH="$(dirname "$(npx -y -p azure-functions-core-tools@4 which func)"):$PATH"
@@ -132,7 +133,7 @@ Key Vault isn't modelled: the responder only reads the two workflow URLs from it
 End-to-end check (boots the AppHost, replays `identity-high.json` and waits for Durable to report the orchestration `Completed`):
 
 ```sh
-DOCKER_CONTEXT=orbstack dotnet test --project tests/Soar.AppHost.Tests
+DOCKER_CONTEXT=<your context> dotnet test --project tests/Soar.AppHost.Tests
 ```
 
 It skips when `func` is missing or older than 4.16. CI doesn't run it (no Docker or Core Tools on the CI runner).
@@ -143,6 +144,7 @@ Troubleshooting:
 
 - *AppHost exits with "You must install or update .NET"*: the Aspire CLI found a .NET install without the .NET 10 runtime. Set `DOTNET_ROOT` to the SDK install that `dotnet --info` reports (for example `export DOTNET_ROOT=$HOME/.dotnet`).
 - *Orchestration aborts with `TypeLoadException: ...FunctionTimeoutAbortException`*: `func` is older than 4.16. Fix `PATH` as above.
+- *"The operation didn't complete within the allowed timeout of 00:02:00" while starting*: Aspire gives its own tools two minutes, which a busy machine can miss. Build first (`dotnet build src/Soar.AppHost`), then try again.
 - *"Developer certificates are not trusted"*: the https profile still starts, but the browser warns and `aspire otel` can't read telemetry. Run `dotnet dev-certs https --trust`, or use `--launch-profile http`.
 - *`dotnet run` sits at "Trusting certificates..."*: it's waiting for a keychain prompt. Accept it, or start the AppHost non-interactively with `dotnet dnx aspire.cli@17.0.0 -- run --apphost src/Soar.AppHost --non-interactive`.
 
@@ -152,7 +154,7 @@ This runs the real Function host, Durable Functions and HTTP triggers, with stan
 
 ```sh
 # 1. Storage emulator (Docker shown; name the context explicitly)
-docker --context orbstack run -d --rm --name soar-azurite \
+docker --context <your context> run -d --rm --name soar-azurite \
   -p 10000:10000 -p 10001:10001 -p 10002:10002 \
   mcr.microsoft.com/azure-storage/azurite \
   azurite --blobHost 0.0.0.0 --queueHost 0.0.0.0 --tableHost 0.0.0.0 --skipApiVersionCheck --loose

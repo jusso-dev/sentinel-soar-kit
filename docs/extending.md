@@ -196,7 +196,7 @@ az bicep build-params --file clients/_template/params.prod.bicepparam --stdout >
 Then replay the fixture through the real responder and Durable orchestration with the Aspire harness ([development.md](development.md#run-with-aspire)). No tenant is touched; every client is an offline stub:
 
 ```sh
-DOCKER_CONTEXT=orbstack dotnet run --project src/Soar.AppHost -- \
+DOCKER_CONTEXT=<your context> dotnet run --project src/Soar.AppHost -- \
   --SoarHarness:Fixture=mfa-fatigue.json --SoarHarness:Playbook=respond-mfa-fatigue
 ```
 

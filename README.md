@@ -19,7 +19,7 @@ You don't need to write code for any of these.
 
 Guides: [playbooks](docs/playbooks.md), [going live, updates and setup](docs/gitops.md), [runbook](docs/runbook.md).
 
-**Status:** JSON playbooks, GitOps, automatic updates and undo are new and off by default. They're tested locally, including on a real Functions host, but not yet on GitHub or in a tenant ([what's left to check](docs/gitops.md#to-verify-in-a-real-tenant)). The rest of the kit is built: responder code, Bicep, Logic App workflows, Teams cards, every quick win in [DESIGN.md](DESIGN.md) section 7, the PowerShell onboarding scripts, and the CI, release and deploy pipelines. It's tested locally (unit tests, Pester, Bicep lint, a local Functions host) and end to end in a dev tenant without Defender licences, including the Teams approval round trip ([docs/dev-testing.md](docs/dev-testing.md)). Not yet run against real Defender incidents; what that must confirm is in [docs/deployment.md](docs/deployment.md#to-verify-in-the-dev-tenant) and DESIGN.md section 19. Before you turn GitOps on, check [what it needs from GitHub](docs/gitops.md#what-it-needs-from-github): in a private repository, its review gates need a paid plan.
+**Status:** JSON playbooks, GitOps, automatic updates and undo are new and off by default. They're tested locally, including on a real Functions host, but not yet on GitHub or in a tenant ([what's left to check](docs/gitops.md#to-verify-in-a-real-tenant)). The rest of the kit is built: responder code, Bicep, Logic App workflows, Teams cards, every quick win in [DESIGN.md](DESIGN.md) section 7, the PowerShell onboarding scripts, and the CI, release and deploy pipelines. It's tested locally (unit tests, Pester, Bicep lint, a local Functions host) and end to end in a dev tenant without Defender licences, including the Teams approval round trip ([docs/dev-testing.md](docs/dev-testing.md)). Not yet run against real Defender incidents; what that must confirm has a test plan for each item in [docs/tenant-tests.md](docs/tenant-tests.md). Before you turn GitOps on, check [what it needs from GitHub](docs/gitops.md#what-it-needs-from-github): in a private repository, its review gates need a paid plan.
 
 - Design: [DESIGN.md](DESIGN.md) (section 11.6 lists what's built and the decisions the code made)
 - **JSON playbooks**: how to write and switch them on, with every action and fact: [docs/playbooks.md](docs/playbooks.md)
@@ -32,6 +32,7 @@ Guides: [playbooks](docs/playbooks.md), [going live, updates and setup](docs/git
 - **New here? Start with the phishing starter**: one Function, one Logic App and an approval email that soft deletes a phish, with its own design doc, diagrams, Bicep and tests: [samples/phishing-starter/DESIGN.md](samples/phishing-starter/DESIGN.md)
 - **Adding a new action or enrichment source in C#**, with starter templates: [docs/extending.md](docs/extending.md) and [templates/](templates/README.md)
 - Dev tenant testing without Defender licences: [docs/dev-testing.md](docs/dev-testing.md)
+- What still needs a real tenant, with a test plan for each: [docs/tenant-tests.md](docs/tenant-tests.md)
 - Runbook (kill switch, rollback, protected targets): [docs/runbook.md](docs/runbook.md)
 
 ## Quick start
@@ -44,7 +45,7 @@ dotnet test --solution SentinelSoarKit.slnx
 pwsh -c 'Invoke-Pester scripts/tests'
 pwsh scripts/Test-ClientConfig.ps1           # validates clients/*/soar.config.json and release.json
 dotnet run --project tools/soar -- check     # checks playbooks and runs their tests
-az bicep build --file infra/main.bicep && az bicep lint --file infra/main.bicep
+az bicep build --file infra/main.bicep --stdout > /dev/null && az bicep lint --file infra/main.bicep
 ```
 
 To run the whole Function app locally with no tenant, see [Run with Aspire](docs/development.md#run-with-aspire) (one command, with the Aspire dashboard) or [Run locally without Aspire](docs/development.md#run-locally-without-aspire).
@@ -78,22 +79,22 @@ To run the whole Function app locally with no tenant, see [Run with Aspire](docs
 | Infrastructure | `infra/` | Bicep for both network tiers (standard, strict) plus a demo-only `none`: Flex Consumption Function, Logic App Standard, VNet, NSGs, NAT or Firewall, private endpoints and DNS, AMPLS, Key Vault, storage, runner VM, policy, locks, Defender for Cloud, diagnostics, alerts, the audit table and DCR, automation and analytics rules, RBAC, Lighthouse. |
 | Logic App workflows | `infra/workflows/` | Nine thin trigger workflows, `approval` (Teams card and wait) and `post-card` (Teams and email). |
 | Scripts | `scripts/` | Settings flattening, app registration, protected groups, app-role grant and drift check from one permission map, kill switch, config validation. All with `-WhatIf`. |
-| Pipelines | `.github/workflows/` | `gitops.yml`, `sync-playbooks.yml`, `auto-update.yml`, `review.yml`, `change-request.yml`, `kill-switch.yml` (all in [docs/gitops.md](docs/gitops.md)), `ci.yml`, `release.yml` (signed-sum release assets, optional dev deploy), `deploy-client.yml` (OIDC, client runner, two Bicep passes, callback URLs to Key Vault, drift check, smoke test). |
+| Pipelines | `.github/workflows/` | `gitops.yml`, `sync-playbooks.yml`, `auto-update.yml`, `review.yml`, `change-request.yml`, `kill-switch.yml` (all in [docs/gitops.md](docs/gitops.md)), `ci.yml`, `release.yml` (release assets with SHA-256 sums, optional dev deploy), `deploy-client.yml` (OIDC, client runner, two Bicep passes, callback URLs to Key Vault, drift check, smoke test). |
 | Local replay | `tools/replay` | Posts a fixture to a local responder. |
 | The `soar` tool | `tools/soar` | Checks, explains, tests and packages JSON playbooks. |
 
 ## Tests
 
-| Suite | Count | Covers |
-|---|---|---|
-| `Soar.Core.Tests` | 1,056 | JSON playbooks (reading, conditions, planning, running end to end, undo, runaway limit); every action and rollback; the pipeline; guards; validation; parsing against 15 fixtures; a decision snapshot across every fixture and playbook; every playbook end to end over fakes (approve, deny, time out, self-approval, non-approver, Off mid-run); cards; enrichment; noise reduction; KQL safety; Durable serialisation; config binding. |
-| `Soar.Clients.Tests` | 172 | The playbook bundle (hot reload, keeping the last good copy, refusing another tenant's); exact Graph, Defender, Sentinel and workflow requests; paging and cycle limits; malformed replies fail closed; ETag retries; KQL injection safety; retry policy; DI wiring; SAS URLs never leak. |
-| `Soar.Responder.Tests` | 92 | HTTP intake (auth, workspace scoping, routing, validation, dedupe), the Function triggers, activities, weekly report timer, local offline/folder dev helpers, the Durable glue (instance restart rules, approval timeout, replay-safe clock), and that the Aspire service defaults stay off outside the AppHost. |
-| `Soar.AppHost.Tests` | 1 | Boots the Aspire AppHost (Azurite, Functions host, replay) and checks a replayed incident's orchestration completes. Needs Docker and Core Tools 4.16+; skips without them, so it isn't in CI. |
-| `Soar.Cli.Tests` | 161 | Every shipped playbook and its own tests, KQL mistakes, bundles, pull request reviews, workbook/built-in/Bicep KQL parsing, alert/scope drift checks, the replay tool, generated files and docs in step with the code. |
-| `PhishStarter.Tests` | 22 | The phishing starter sample (`samples/phishing-starter`): request validation, auth, soft-delete flow, and error handling. |
-| `studio/logic.test.js` | 19 | The builder page: opening and saving changes nothing, live KQL/limits validation, and the tests it writes pass in the real engine for every action and fact. |
-| Pester (`scripts/tests`) | 375 | GitOps and update plans, change requests, publishing; every script with Graph and `az` mocked: idempotency, `-WhatIf` writes nothing, only enabled quick wins get roles, drift detection, secret rejection. |
+| Suite | Covers |
+|---|---|
+| `Soar.Core.Tests` | JSON playbooks (reading, conditions, planning, running end to end, undo, runaway limit); every action and rollback; the pipeline; guards; validation; parsing against every fixture; a decision snapshot across every fixture and playbook; every playbook end to end over fakes (approve, deny, time out, self-approval, non-approver, Off mid-run); cards; enrichment; noise reduction; KQL safety; Durable serialisation; config binding. |
+| `Soar.Clients.Tests` | The playbook bundle (hot reload, keeping the last good copy, refusing another tenant's); exact Graph, Defender, Sentinel and workflow requests; paging and cycle limits; malformed replies fail closed; ETag retries; KQL injection safety; retry policy; DI wiring; SAS URLs never leak. |
+| `Soar.Responder.Tests` | The whole responder against a fake Microsoft that throttles, fails, answers late, loses answers and hands out one item to a page, with several runs at once: nothing happens twice or goes unreported. HTTP intake (auth, workspace scoping, routing, validation, dedupe), the Function triggers, activities, weekly report timer, local offline/folder dev helpers, the Durable glue (instance restart rules, approval timeout, replay-safe clock), and that the Aspire service defaults stay off outside the AppHost. |
+| `Soar.AppHost.Tests` | Boots the Aspire AppHost (Azurite, Functions host, replay) and checks a replayed incident's orchestration completes. Needs Docker and Core Tools 4.16+; skips without them, so it isn't in CI. |
+| `Soar.Cli.Tests` | Every shipped playbook and its own tests, KQL mistakes, bundles, pull request reviews, workbook/built-in/Bicep KQL parsing, alert/scope drift checks, the replay tool, generated files and docs in step with the code. |
+| `PhishStarter.Tests` | The phishing starter sample (`samples/phishing-starter`): request validation, auth, soft-delete flow, and error handling. |
+| `studio/logic.test.js` | The builder page: opening and saving changes nothing, live KQL/limits validation, and the tests it writes pass in the real engine for every action and fact. |
+| Pester (`scripts/tests`) | GitOps and update plans, change requests, publishing; every script with Graph and `az` mocked: idempotency, `-WhatIf` writes nothing, only enabled quick wins get roles, drift detection, secret rejection. |
 
 Static checks: the Release build has zero warnings (warnings are errors), PSScriptAnalyzer is clean, Bicep build and lint have zero warnings, and actionlint passes.
 

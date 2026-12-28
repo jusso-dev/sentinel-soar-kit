@@ -1287,81 +1287,35 @@ Two tracks: building the kit once, then onboarding each client.
 
 The provider-side questions from v0.1 are answered (see Decisions). What's left is per client: 17 questions and a checklist, in [`clients/_template/ONBOARDING.md`](clients/_template/ONBOARDING.md). Copying the template for a client brings it along, and the answers stay in that client's folder.
 
-## 19. Items to verify before build
+## 19. Items to verify
 
-Found during the v0.6 build (also in `docs/deployment.md`):
+**What only a real tenant can answer has a test plan in [docs/tenant-tests.md](docs/tenant-tests.md)**, T1 to T43: what you need, what to do, what a pass looks like, and what to change when it isn't one. It covers what the build left open: Sentinel's payloads and automation rules, private networking, Defender's and Graph's answers and permissions, the hunting columns, and features the kit doesn't have yet.
 
-- Teams "Post adaptive card and wait for a response" in Logic App Standard: the response shape (`responder.userPrincipalName`, `submitActionId`, `data.*`), whether the timeout accepts an expression, the post-card path, and how RichTextBlock renders.
-- Flex Consumption: Easy Auth with public access off, Durable on identity-based storage, `config-zip` over the private endpoint, and `FunctionAppLogs` for the zero-invocations alert.
-- Logic App Standard on private storage with a pre-created content share; strict-tier firewall hosts for managed connectors.
-- Built-in Azure Policy IDs (only checked against the azure-policy repo) and Sentinel automation rule `AlertProductNames` values.
-- Whether the Easy Auth v2 issuer setting accepts v1 managed identity tokens.
-- `listCallbackUrl` through `hostruntime` at api-version 2024-04-01.
-- What `GET machines/{id}` sends for a device with no tags or device group. The kit reads a missing or empty `machineTags` or `rbacGroupName` as "none", because Microsoft doesn't document it. Name critical devices in `protectedDevices.devices` as well: that check refuses when the name is missing.
-- `GET machines/{id}` with `Machine.Read.All` (Learn lists only `Machine.ReadWrite.All` for that endpoint).
-- Inbox-rule folder lookup (`GET mailFolders/{id}`) may need `Mail.ReadBasic.All` beyond `MailboxSettings.ReadWrite`. If it fails, those rules aren't assessed and a note says so.
-- The weekly report's `SentinelHealth` query in a workspace without that table: `union isfuzzy` should return no rows. If Log Analytics calls it a partial error instead, the report says the health query failed.
-- Advanced Hunting column and ActionType names: `EntraIdSignInEvents`, `EmailPostDeliveryEvents`, `UrlClickEvents`, `AuthenticationDetails`. Also the SecurityIncident and SecurityAlert entity keys the related-incidents and weekly-report queries use.
-- "Alert added" automation rules: that they fire on merges too, and that the payload then lists every alert.
-- How long Defender alerts take to reach `SecurityAlert`. Runs on part of an incident ask before every action until then.
-- The 7.9 incident's custom details shape (the parser reads `alerts[].properties.additionalData["Custom Details"]`).
-- App-only `forceChangePasswordNextSignIn` with `User-PasswordProfile.ReadWrite.All` (C21), including against users with admin roles.
+One of them is recorded here as well, because guessing at it would do harm:
 
-Network and hardening (section 10):
+- What identifies PIM in `AuditLogs` besides the app name `MS-PIM`, which rule 7.8 leaves out. Whoever can register an app and give it `RoleManagement.ReadWrite.Directory` could call it that and assign a role unseen. The service principal ID or `LoggedByService` may do, but needs real PIM events to check against: a wrong guess would page on-call for every activation. Test T13. Until then the rule stays as it is.
 
-- Teams "wait for a response" callback and managed connector traffic with Logic App Standard access restrictions: whether the `AzureConnectors` service tag is needed, and which outbound endpoints.
-- SCM access restrictions on Flex Consumption with public access disabled.
-- Flex Consumption deployment with fully locked storage, and whether the service endpoint fallback is needed.
+The rest can be looked up. None of it changes the code.
+
+Network and platform:
+
+- Whether any service tag covers `api.security.microsoft.com`.
+- Azure Firewall Basic throughput and feature limits in the client's region, and default outbound access behaviour for new VNets.
+- Whether Flex Consumption runs .NET 10 isolated in the client's region.
 - Whether requiring a function key in addition to Easy Auth adds value on a private endpoint.
-- Any service tag covering `api.security.microsoft.com`, and the regional Defender API host for Australian tenants.
-- Azure Firewall Basic throughput and feature limits in the client's region.
-- Default outbound access behaviour for new VNets and subnets.
-- Side effects of adding the client's Sentinel workspace and DCE to our AMPLS (AMPLS changes DNS VNet-wide).
-- What identifies PIM in `AuditLogs` besides the app name `MS-PIM`, which rule 7.8 leaves out. Whoever can register an app and give it `RoleManagement.ReadWrite.Directory` could call it that and assign a role unseen. The service principal ID or `LoggedByService` may do, but needs real PIM events to check against: a wrong guess would page on-call for every activation.
-- Defender for App Service coverage of Flex Consumption and Logic App Standard, and current Defender for Cloud prices.
-- Built-in Azure Policy definitions that support deny for Flex Consumption and Logic App Standard settings.
 - Whether one storage account can safely serve both the Function app and the Logic App.
+- Defender for App Service coverage of Flex Consumption and Logic App Standard.
 - Container Apps job as a cheaper ephemeral runner.
-- Private endpoint and NAT gateway prices in Australia East.
-
-
-Threat intel and data:
-
-- Current name of the Microsoft Defender Threat Intelligence connector after MDTI convergence, and what each client gets from it.
-- MDTI API licensing (Graph `security/threatIntelligence`) for optional enrichment.
-- Sign-in table names in Advanced Hunting (`AADSignInEventsBeta` vs `EntraIdSignInEvents`).
-- Which `Email*` Advanced Hunting tables are available with Defender for Office 365 Plan 1 only.
-
-Phishing and quick wins:
-
-- Whether AIR pending actions can be read and approved through an API.
-- Least-privilege app permission for forcing a password change at next sign-in, and its limits on admins.
-- Restricting `MailboxSettings.ReadWrite` (and any reporter-notification mail send) with Exchange RBAC for Applications.
-- Whether "merge incidents" is available through the API for Defender-portal incidents.
-- Current Entra detection names for MFA fatigue.
-- Defender for Cloud Apps app governance licensing.
-- Defender for Business API parity with Defender for Endpoint P2.
-
-Platform:
-
+- Microsoft Graph Bicep extension support for app role assignments to managed identities.
+- RBAC Administrator condition syntax to restrict the deploy identity to specific roles.
 - Enhanced automation rules plus generated playbooks calling an external HTTP endpoint, and their GA status.
 - Whether Defender XDR streaming exposes incident-level events usable as a trigger.
 - Timing of the incident to "case" transition and when to switch Logic App triggers to the Defender SOC case trigger.
-- Sentinel incidents ARM API vs Graph `security/incidents` for write-back on Defender-originated incidents.
-- `Connect-ExchangeOnline -ManagedIdentity` on Azure Functions Flex Consumption, and the narrowest Exchange role that can manage the Tenant Allow/Block List (later phase, D2).
-- Graph beta `tenantAllowOrBlockListAction` as an alternative sender block path (later phase).
-- Exact app-only behaviour of `User.EnableDisableAccount.All` against accounts with privileged roles.
-- Device group scoping for app-only WindowsDefenderATP tokens under Unified RBAC.
-- Microsoft Graph Bicep extension support for app role assignments to managed identities.
-- RBAC Administrator condition syntax to restrict the deploy identity to specific roles.
-- Durable Functions (isolated, Azure Storage provider) on Flex Consumption with identity-based storage. The code targets .NET 10 and Durable worker extension 1.22.
-- Least-privilege Graph permission for the approver check's `checkMemberGroups` call (`GroupMember.Read.All` expected).
-- Whether `riskyUsers/confirmCompromised` accepts the responder's app-only token with `IdentityRiskyUser.ReadWrite.All` alone.
-- Logic Apps standard connector price per call.
 
-Testing:
+Licences and prices:
 
-- Replace the sanitised fixtures in `tests/fixtures/incidents` with real captured trigger payloads from the dev tenant (sanitised), and check entity property names (`MdatpDeviceId`, `networkMessageId`, `p2Sender`, `threats`) against them.
-- Whether the MSP qualifies for the Microsoft 365 E5 developer sandbox (partner tier or Visual Studio subscription).
-- Current Microsoft 365 E5 trial length in Australia, and Sentinel free trial terms.
+- Prices in Australia East: private endpoints, the NAT gateway, Defender for Cloud plans, and Logic Apps standard connector calls.
+- The Microsoft Defender Threat Intelligence connector's current name after MDTI convergence, what each client gets from it, and API licensing (Graph `security/threatIntelligence`).
+- Defender for Cloud Apps app governance licensing, and Defender for Business API parity with Defender for Endpoint P2.
+- Whether the MSP qualifies for the Microsoft 365 E5 developer sandbox (partner tier or Visual Studio subscription), the current E5 trial length in Australia, and Sentinel free trial terms.
 - Whether the MDE evaluation lab is really gone, and current Microsoft guidance for generating test MDE alerts.
