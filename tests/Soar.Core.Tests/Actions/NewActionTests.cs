@@ -248,7 +248,7 @@ public class IncidentActionTests
     {
         var action = _kit.Actions.Find(ActionNames.NotifyTeams);
         await action.ExecuteAsync(NotifyRequest(), default);
-        Assert.Equal(ActionStatus.Duplicate, (await action.ExecuteAsync(NotifyRequest(), default)).Status);
+        Assert.Equal(ActionStatus.Duplicate, (await action.ExecuteAsync(NotifyRequest() with { CorrelationId = "later" }, default)).Status);
         Assert.Single(_kit.Notifications.Posted);
     }
 
@@ -282,7 +282,7 @@ public class IncidentActionTests
     {
         var action = _kit.Actions.Find(ActionNames.TagIncident);
         var first = await action.ExecuteAsync(Kit.Request(Kit.IncidentArmId, parameters: new Dictionary<string, string> { [TagIncidentAction.TagsParameter] = "triage, urgent" }), default);
-        var second = await action.ExecuteAsync(Kit.Request(Kit.IncidentArmId, parameters: new Dictionary<string, string> { [TagIncidentAction.TagsParameter] = "URGENT,triage" }), default);
+        var second = await action.ExecuteAsync(Kit.Request(Kit.IncidentArmId, parameters: new Dictionary<string, string> { [TagIncidentAction.TagsParameter] = "URGENT,triage" }) with { CorrelationId = "later" }, default);
 
         Assert.Equal(ActionStatus.Succeeded, first.Status);
         Assert.Equal(ActionStatus.Duplicate, second.Status);

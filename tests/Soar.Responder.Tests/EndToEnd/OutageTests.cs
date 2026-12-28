@@ -31,6 +31,28 @@ public class OutageTests
         return data;
     }
 
+    /// <summary>What the kit calls what <see cref="FakeMicrosoft"/> saw.</summary>
+    private static readonly Dictionary<string, string> Actions = new()
+    {
+        ["disable"] = ActionNames.DisableUser, ["confirm"] = ActionNames.ConfirmCompromised, ["revoke"] = ActionNames.RevokeSessions,
+        ["isolate"] = ActionNames.IsolateDevice, ["runAntiVirusScan"] = ActionNames.RunAvScan, ["collectInvestigationPackage"] = ActionNames.CollectPackage,
+        ["block"] = ActionNames.BlockIndicator, ["softDelete"] = ActionNames.SoftDeleteEmail, ["ungrant"] = ActionNames.RevokeOAuthGrant,
+        ["delete-rule"] = ActionNames.DeleteInboxRule,
+    };
+
+    /// <summary>The last run, or null when it failed: planning, or the comment, couldn't be done after every try.</summary>
+    private static async Task<Run?> EndAsync(World world)
+    {
+        try
+        {
+            return (await world.FinishedAsync())[^1];
+        }
+        catch (Exception ex) when (ex is not (Xunit.Sdk.XunitException or TimeoutException))
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// Nothing happens twice, whatever happened is reported and can be undone once the service is back, and if anything that
     /// should have been done wasn't, somebody hears of it wherever the kit can still reach them.
@@ -55,16 +77,7 @@ public class OutageTests
             var microsoft = world.Microsoft;
             microsoft.Down = (c.host, c.from, status);
             await world.PostAsync(fixture, playbook);
-            Run? run = null;
-            try
-            {
-                run = Assert.Single(await world.FinishedAsync());
-            }
-            catch (Exception ex) when (ex is not Xunit.Sdk.XunitException)
-            {
-                // Planning, or the comment, couldn't be done after every try. The run counts as failed.
-            }
-
+            var run = await EndAsync(world);
             var outcomes = run?.Outcomes ?? [];
             void Check(bool ok, string what)
             {
@@ -82,13 +95,19 @@ public class OutageTests
             var missed = (run is null && microsoft.Comments.IsEmpty) || outcomes.Any(o => !ActionNames.NotAResponse.Contains(o.Step.ActionName) && (o.Result.Status == ActionStatus.Failed || o.Result.ErrorCode is GuardCodes.GuardError or GuardCodes.TimedOut));
             Check(c.host == Cards || !missed || !microsoft.Cards.IsEmpty, "Nobody told");
 
-            // Back up again. Undo finishes the job.
+            // Without a comment, the card has to say everything that was done.
+            var actions = microsoft.Changes.Select(ch => Actions[ch.Split(' ')[0]]).ToList();
+            var cards = string.Concat(microsoft.Cards.Select(card => card.ToJsonString()));
+            Check(c.host == Cards || !microsoft.Comments.IsEmpty || actions.All(a => cards.Contains(a, StringComparison.Ordinal)), "Done and not said");
+
+            // Back up again. Undo finishes the job, for a run that failed too.
             microsoft.Down = null;
             var done = microsoft.Changes.ToList();
-            var undo = run is null ? null : await world.UndoAsync(fixture);
+            await world.PostAsync(fixture, PlaybookTypes.RespondUndo);
+            await EndAsync(world);
             var back = microsoft.Changes.Count - done.Count;
-            Check(run is null || back == done.Count(d => World.IsUndoable(d) && !d.Contains("preston", StringComparison.Ordinal)),
-                $"Undo did {string.Join("; ", microsoft.Changes.Skip(done.Count))} ({string.Join("; ", undo?.Outcomes.Select(o => $"{o.Step.ActionName}={o.Result.Status} {o.Result.Message}") ?? [])})");
+            Check(back == done.Count(d => World.IsUndoable(d) && !d.Contains("preston", StringComparison.Ordinal)),
+                $"Undo did {string.Join("; ", microsoft.Changes.Skip(done.Count))}");
         });
         Assert.True(wrong.IsEmpty, $"{wrong.Count} wrong:\n{string.Join('\n', wrong.Take(12))}");
     }

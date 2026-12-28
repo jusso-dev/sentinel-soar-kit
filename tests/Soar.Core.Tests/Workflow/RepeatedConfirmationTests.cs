@@ -36,6 +36,26 @@ public class RepeatedConfirmationTests
         Assert.NotNull(NotDoneCard.For(_run, [submitted with { Result = again }], TimeSpan.FromMinutes(30)));
     }
 
+    /// <summary>
+    /// The app stopped after writing down that it's done, before Durable heard. The repeat is still this run's own work: called
+    /// "already done", nobody would look whether it took effect. Another run's is that run's to follow up.
+    /// </summary>
+    [Fact]
+    public async Task A_step_that_runs_again_after_it_was_done_is_still_this_runs_own()
+    {
+        var (first, again) = (await Submit(), await Submit());
+        Assert.Equal(ActionStatus.Succeeded, first.Result.Status);
+        Assert.Equal(first.Result, again.Result);
+        Assert.Single(_kit.Defender.Calls, c => c.StartsWith("isolate:", StringComparison.Ordinal));
+
+        // Another step of the same run that wants something else: that wasn't sent, so it isn't called done.
+        var selective = Isolate with { Parameters = new Dictionary<string, string> { ["isolationType"] = "Selective" } };
+        Assert.Equal(ActionStatus.Duplicate, (await _kit.Workflow.RunStepAsync(new(_run, selective, Kit.ApproverUpn), default)).Status);
+
+        var other = await _kit.Workflow.RunStepAsync(new(_run with { CorrelationId = "other" }, Isolate, Kit.ApproverUpn), default);
+        Assert.Equal(ActionStatus.Duplicate, other.Status);
+    }
+
     /// <summary>Undo calls off an isolation the device hasn't started on, so it ends as Cancelled. That's no failure.</summary>
     [Fact]
     public async Task What_was_undone_is_no_failure()

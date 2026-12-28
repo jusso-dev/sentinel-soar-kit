@@ -82,7 +82,8 @@ public class LateApprovalTests
     {
         Assert.Equal(ActionStatus.Succeeded, (await Run()).Status);
         _kit.Incidents.State = FalsePositive;
-        Assert.Equal(ActionStatus.Duplicate, (await Run()).Status);
+        Assert.Equal(ActionStatus.Succeeded, (await Run()).Status);
+        Assert.Single(_kit.Identity.Calls);
     }
 
     /// <summary>Somebody reversed it by hand, and a day later a new alert asked again. That it was done once doesn't matter now.</summary>

@@ -149,7 +149,7 @@ public static class NotDoneCard
         var lines = missed.Take(Listed).Select(m => Line(m.Outcome, m.Why)).ToList();
         if (missed.Count > Listed)
         {
-            lines.Add($"And {missed.Count - Listed} more, listed in the incident's comment.");
+            lines.Add($"And {missed.Count - Listed} more, listed in the audit table and the incident's comment.");
         }
 
         return new(ActionNames.NotifyTeams, TargetKind.Incident, input.Incident.IncidentArmId, ActionMode.Notify, "Something wasn't done",

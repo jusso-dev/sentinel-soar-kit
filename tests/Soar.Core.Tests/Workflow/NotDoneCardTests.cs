@@ -104,7 +104,7 @@ public class NotDoneCardTests
         var lines = System.Text.Json.JsonSerializer.Deserialize<string[]>(For(outcomes)![NotifyTeamsAction.NotesParameter])!;
 
         Assert.Equal(10, lines.Length);
-        Assert.Equal("And 21 more, listed in the incident's comment.", lines[^1]);
+        Assert.Equal("And 21 more, listed in the audit table and the incident's comment.", lines[^1]);
         Assert.Contains("user1@contoso.com", lines[0], StringComparison.Ordinal);
         Assert.True(lines[0].Length < 300, lines[0]);
     }

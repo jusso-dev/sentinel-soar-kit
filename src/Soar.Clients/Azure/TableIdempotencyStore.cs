@@ -29,7 +29,7 @@ public sealed class TableIdempotencyStore(TableClient table) : IIdempotencyStore
             e.GetString("Message") ?? "",
             e.GetString("ExternalId"),
             e.GetString("ErrorCode"));
-        return new DoneAction(result, e.GetDateTimeOffset("At") ?? e.Timestamp ?? DateTimeOffset.MinValue);
+        return new DoneAction(result, e.GetDateTimeOffset("At") ?? e.Timestamp ?? DateTimeOffset.MinValue) { By = e.GetString("By") };
     }
 
     public async Task SetAsync(string key, DoneAction done, CancellationToken ct)
@@ -43,6 +43,7 @@ public sealed class TableIdempotencyStore(TableClient table) : IIdempotencyStore
             ["ExternalId"] = result.ExternalId,
             ["ErrorCode"] = result.ErrorCode,
             ["At"] = done.At,
+            ["By"] = done.By,
         };
         await table.UpsertEntityAsync(entity, TableUpdateMode.Replace, ct).ConfigureAwait(false);
     }

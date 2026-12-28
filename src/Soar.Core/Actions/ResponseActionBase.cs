@@ -163,9 +163,9 @@ public abstract class ResponseActionBase : IResponseAction
 
         try
         {
-            if (await PreviousAsync(key, ct).ConfigureAwait(false) is { } previous)
+            if (await PreviousAsync(key, request, ct).ConfigureAwait(false) is { } previous)
             {
-                return ("duplicate", previous);
+                return (previous.Status == ActionStatus.Duplicate ? "duplicate" : "execute", previous);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -211,9 +211,9 @@ public abstract class ResponseActionBase : IResponseAction
             try
             {
                 // The run that had it may have finished between the first look and the claim.
-                if (await PreviousAsync(key, ct).ConfigureAwait(false) is { } previous)
+                if (await PreviousAsync(key, request, ct).ConfigureAwait(false) is { } previous)
                 {
-                    return ("duplicate", previous);
+                    return (previous.Status == ActionStatus.Duplicate ? "duplicate" : "execute", previous);
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -233,7 +233,7 @@ public abstract class ResponseActionBase : IResponseAction
     public async Task<bool> HasBegunAsync(ActionRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return await PreviousAsync(KeyFor(request), ct).ConfigureAwait(false) is not null
+        return await PreviousAsync(KeyFor(request), request, ct).ConfigureAwait(false) is not null
             || await WasCutShortAsync(TryingKey(request), request, ct).ConfigureAwait(false);
     }
 
@@ -241,10 +241,22 @@ public abstract class ResponseActionBase : IResponseAction
     private string? TryingKey(ActionRequest request) =>
         CanFindOwnWork ? IdempotencyKey.Compute(request.IncidentArmId, Name + ":trying", IdempotencyTarget(request)) : null;
 
-    /// <summary>What an earlier run did, while that still counts.</summary>
-    private async Task<ActionResult?> PreviousAsync(string key, CancellationToken ct) =>
+    /// <summary>
+    /// The run, and what this step of it asks for. One run can have two steps with the same key that want different things, such
+    /// as a selective and a full isolation. Only the first is sent, so the other isn't done.
+    /// </summary>
+    private static string StepOf(ActionRequest request) =>
+        IdempotencyKey.Compute(request.CorrelationId, "step", string.Join('\n', (request.Parameters ?? new Dictionary<string, string>())
+            .OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value}")));
+
+    /// <summary>
+    /// What was done before, while that still counts. When the app stops right after an action, Durable runs the step again. That
+    /// it's done is then this run's own result, with the audit row and the follow-up that go with it.
+    /// </summary>
+    private async Task<ActionResult?> PreviousAsync(string key, ActionRequest request, CancellationToken ct) =>
         await _services.Idempotency.GetAsync(key, ct).ConfigureAwait(false) is { } done && this.StillDone(done, Time.GetUtcNow())
-            ? done.Result with { Status = ActionStatus.Duplicate, Message = $"Already done: {done.Result.Message}" }
+            ? done.By == StepOf(request) ? done.Result
+            : done.Result with { Status = ActionStatus.Duplicate, Message = $"Already done: {done.Result.Message}" }
             : null;
 
     private (string Decision, ActionResult Result) CantCheck(Exception ex, ActionRequest request)
@@ -316,7 +328,7 @@ public abstract class ResponseActionBase : IResponseAction
 
             try
             {
-                await _services.Idempotency.SetAsync(key, new DoneAction(result, Time.GetUtcNow()), ct).ConfigureAwait(false);
+                await _services.Idempotency.SetAsync(key, new DoneAction(result, Time.GetUtcNow()) { By = StepOf(request) }, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

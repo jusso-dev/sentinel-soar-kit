@@ -38,6 +38,7 @@ The second and third go to the priority channel for a High incident and the SOC 
 
 ### Fixed
 
+- If the kit restarted just after isolating a device, it called that "already done" and never checked whether it took effect. It does now.
 - When one approved action failed at once and Defender reported minutes later that another, such as an isolation, had failed too, only the first got a card. Both do now.
 - If the kit restarted while it was checking whether an isolation, app restriction or quarantine took effect, a failure could go unreported, so nobody knew the device wasn't contained. It's reported now.
 - An incident could get the same comment twice when Sentinel's answer to the first got lost.

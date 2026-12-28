@@ -86,7 +86,7 @@ public class ResponseActionPipelineTests
     public async Task Repeat_call_is_a_no_op()
     {
         var first = await Revoke.ExecuteAsync(Kit.Request(Kit.AliceId), default);
-        var second = await Revoke.ExecuteAsync(Kit.Request(Kit.AliceId), default);
+        var second = await Revoke.ExecuteAsync(Kit.Request(Kit.AliceId) with { CorrelationId = "later" }, default);
 
         Assert.Equal(ActionStatus.Succeeded, first.Status);
         Assert.Equal(ActionStatus.Duplicate, second.Status);

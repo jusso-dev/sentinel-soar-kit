@@ -23,7 +23,7 @@ public partial class AzureAdapterTests
             .Returns(Substitute.For<Response>());
         var store = new TableIdempotencyStore(table);
 
-        var done = new DoneAction(new ActionResult(ActionStatus.Succeeded, "Account disabled.", "ext-1", null), new DateTimeOffset(2026, 11, 17, 1, 0, 0, TimeSpan.Zero));
+        var done = new DoneAction(new ActionResult(ActionStatus.Succeeded, "Account disabled.", "ext-1", null), new DateTimeOffset(2026, 11, 17, 1, 0, 0, TimeSpan.Zero)) { By = "corr-1" };
         await store.SetAsync(Key, done, default);
 
         Assert.NotNull(stored);

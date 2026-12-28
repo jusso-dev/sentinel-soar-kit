@@ -315,9 +315,9 @@ public class SafetyRegressionTests
         var request = Kit.Request(target, Kit.ApproverUpn);
         Assert.Equal(ActionStatus.Succeeded, (await action.ExecuteAsync(request, default)).Status);
         _kit.Time.Advance(TimeSpan.FromHours(stillDone));
-        Assert.Equal(ActionStatus.Duplicate, (await action.ExecuteAsync(request, default)).Status);
+        Assert.Equal(ActionStatus.Duplicate, (await action.ExecuteAsync(request with { CorrelationId = "later" }, default)).Status);
         _kit.Time.Advance(TimeSpan.FromHours(again - stillDone));
-        Assert.Equal(ActionStatus.Succeeded, (await action.ExecuteAsync(request, default)).Status);
+        Assert.Equal(ActionStatus.Succeeded, (await action.ExecuteAsync(request with { CorrelationId = "last" }, default)).Status);
     }
 
     [Fact]
@@ -326,8 +326,8 @@ public class SafetyRegressionTests
         var action = _kit.Actions.Find(ActionNames.SoftDeleteEmail);
         ActionRequest To(string recipients) => Kit.Request("73ca4154-58d8-43d0-a890-08dc18c52e6d", parameters: new Dictionary<string, string> { [SoftDeleteEmailAction.RecipientsParameter] = recipients });
         await action.ExecuteAsync(To("a@contoso.com"), default);
-        Assert.Equal(ActionStatus.Succeeded, (await action.ExecuteAsync(To("b@contoso.com,a@contoso.com"), default)).Status);
-        Assert.Equal(ActionStatus.Duplicate, (await action.ExecuteAsync(To("A@contoso.com,b@contoso.com"), default)).Status);
+        Assert.Equal(ActionStatus.Succeeded, (await action.ExecuteAsync(To("b@contoso.com,a@contoso.com") with { CorrelationId = "second" }, default)).Status);
+        Assert.Equal(ActionStatus.Duplicate, (await action.ExecuteAsync(To("A@contoso.com,b@contoso.com") with { CorrelationId = "later" }, default)).Status);
     }
 
     [Fact]

@@ -71,10 +71,10 @@ public class IncidentWorkflowTests
     }
 
     private async Task<(IReadOnlyList<StepOutcome> Outcomes, InProcessOperations Ops)> Run(
-        string fixture, string playbook, ApprovalDecision? decision = null)
+        string fixture, string playbook, ApprovalDecision? decision = null, string correlation = "corr-wf")
     {
         var ops = new InProcessOperations(_kit, decision);
-        var input = new WorkflowInput(Fixtures.Incident(fixture), playbook, "corr-wf");
+        var input = new WorkflowInput(Fixtures.Incident(fixture), playbook, correlation);
         var outcomes = await IncidentWorkflow.RunAsync(input, "inst-1", ops);
         return (outcomes, ops);
     }
@@ -799,7 +799,7 @@ public class IncidentWorkflowTests
     public async Task Rerunning_the_same_incident_does_not_repeat_actions()
     {
         await Run("device-malware", PlaybookTypes.RespondDevice, Approved);
-        var (second, _) = await Run("device-malware", PlaybookTypes.RespondDevice, Approved);
+        var (second, _) = await Run("device-malware", PlaybookTypes.RespondDevice, Approved, "later");
 
         Assert.Equal(3, _kit.Defender.Calls.Count);
         Assert.All(second, o => Assert.Equal(ActionStatus.Duplicate, o.Result.Status));

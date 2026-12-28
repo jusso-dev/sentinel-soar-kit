@@ -6,7 +6,11 @@ using Soar.Core.Model;
 namespace Soar.Core.State;
 
 /// <summary>An action that succeeded, and when. Some only count as done for a while (<see cref="Actions.IResponseAction.DoneFor"/>).</summary>
-public sealed record DoneAction(ActionResult Result, DateTimeOffset At);
+public sealed record DoneAction(ActionResult Result, DateTimeOffset At)
+{
+    /// <summary>Identifies the step of the run that did it. Null in records from before this was kept.</summary>
+    public string? By { get; init; }
+}
 
 /// <summary>Stores the result of each action that succeeded so repeats do nothing (DESIGN.md 9.4).</summary>
 public interface IIdempotencyStore
