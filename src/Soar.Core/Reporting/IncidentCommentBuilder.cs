@@ -249,7 +249,7 @@ public static class IncidentCommentBuilder
 
             lines.AddRange(email.Opened.Take(10).Select(o => $"{o.UserPrincipalName ?? "Somebody"} opened, saved or ran a flagged attachment on {o.DeviceName}"
                 + (o.Timestamp is { } at ? string.Create(CultureInfo.InvariantCulture, $" ({at:yyyy-MM-dd HH:mm} UTC)") : "")));
-            lines.AddRange(email.Clicks.Where(c => c.Reached).Take(10).Select(c => string.Create(CultureInfo.InvariantCulture, $"{c.UserPrincipalName} reached {c.Url} ({c.ActionType}, {c.Timestamp:yyyy-MM-dd HH:mm} UTC)")));
+            lines.AddRange(email.Clicks.Where(c => c.Reached).Take(10).Select(c => string.Create(CultureInfo.InvariantCulture, $"{c.UserPrincipalName} reached {c.Url} ({c.Describe()}, {c.Timestamp:yyyy-MM-dd HH:mm} UTC)")));
         }
 
         lines.AddRange(e.InboxRules.Select(r =>

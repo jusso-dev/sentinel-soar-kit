@@ -166,7 +166,7 @@ public static class PlaybookFacts
             // None that we can name isn't zero while a click doesn't say who it was.
             c => c.Enrichment?.Email is { ClicksChecked: true } e
                 && e.Clicks.Where(x => x.Reached && !string.IsNullOrWhiteSpace(x.UserPrincipalName)).Select(x => x.UserPrincipalName).Distinct(StringComparer.OrdinalIgnoreCase).Count() is var people
-                && (people > 0 || e.UnattributedClicks == 0)
+                && (people > 0 || e.ClicksComplete)
                 ? FactValue.Number(people)
                 : FactValue.Unknown),
         Number("incident.usersWhoOpenedCount", FactScope.Incident, SourceNames.Email, "How many people opened, saved or ran an attachment that Defender or threat intelligence flagged. Needs Defender for Endpoint Plan 2.", "1",

@@ -20,6 +20,9 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
     /// </summary>
     private const int MaxNearCopyKeys = 20;
 
+    /// <summary>Messages in one click query, which keeps it to a sensible length. More are looked up in further queries.</summary>
+    private const int ClickBatch = 200;
+
     public string Name => "email";
     public int Order => 50;
 
@@ -113,6 +116,10 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
                 opened = [.. opens.Select(r => new AttachmentOpen(
                     EntityValidator.IsUpn(r.Str("Upn")) ? r.Str("Upn") : null, r.Str("DeviceName") ?? "an unnamed device", r.Date("Timestamp")))];
                 opensChecked = flagged.Count == allFlagged.Count;
+                if (opens.Count > HuntingQueries.MaxPeople)
+                {
+                    notes.Add($"More than {HuntingQueries.MaxPeople} people or devices had the flagged attachment, so not all of them are here. Look for the file in Advanced Hunting.");
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -129,16 +136,32 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
         var clicks = new List<UrlClick>();
         var clicksChecked = false;
         var unattributed = 0;
+        var clicksTruncated = false;
         if (config.Licences.DefenderForOffice365Plan >= 2)
         {
             // Not the loose matches: a click on a link in somebody's ordinary mail isn't a click on this phish.
-            var clickIds = ids.Concat(copies.Where(c => c.SharesVerdict).Select(c => c.NetworkMessageId)).Distinct(StringComparer.OrdinalIgnoreCase).Take(200).ToList();
-            var clickRows = await hunting.QueryAsync(HuntingQueries.UrlClicks(clickIds, window), window, ct).ConfigureAwait(false);
+            var clickIds = ids.Concat(copies.Where(c => c.SharesVerdict).Select(c => c.NetworkMessageId)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var clickRows = new List<System.Text.Json.Nodes.JsonObject>();
+            foreach (var batch in clickIds.Chunk(ClickBatch))
+            {
+                var rowsRead = await hunting.QueryAsync(HuntingQueries.UrlClicks(batch, window), window, ct).ConfigureAwait(false);
+                clicksTruncated |= rowsRead.Count > HuntingQueries.MaxPeople;
+                clickRows.AddRange(rowsRead);
+            }
+
             clicks = [.. clickRows.Select(r => new UrlClick(
                     r.Str("AccountUpn") ?? "", r.Str("Url") ?? "", r.Str("ActionType") ?? "",
-                    SplitThreats(r.Str("ThreatTypes")), r.Date("Timestamp") ?? DateTimeOffset.MinValue, r.Str("NetworkMessageId")))
+                    SplitThreats(r.Str("ThreatTypes")), r.Date("Timestamp") ?? DateTimeOffset.MinValue, r.Str("NetworkMessageId"))
+                {
+                    ClickedThrough = r.Str("ClickedThrough") == "yes",
+                })
                 .Where(c => EntityValidator.IsUpn(c.UserPrincipalName))];
             clicksChecked = true;
+            if (clicksTruncated)
+            {
+                notes.Add($"There were more than {HuntingQueries.MaxPeople} clicks, so somebody who clicked may be missing here. Check UrlClickEvents.");
+            }
+
             unattributed = clickRows.Count - clicks.Count;
             if (unattributed > 0)
             {
@@ -152,7 +175,7 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
 
         return incident.With(e => e with
         {
-            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked, UnattributedClicks = unattributed, CopiesTruncated = truncated, ArtefactsTruncated = artefactsTruncated, FlaggedAttachments = allFlagged.Count, OpensChecked = opensChecked, Opened = opened },
+            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked, UnattributedClicks = unattributed, ClicksTruncated = clicksTruncated, CopiesTruncated = truncated, ArtefactsTruncated = artefactsTruncated, FlaggedAttachments = allFlagged.Count, OpensChecked = opensChecked, Opened = opened },
             ThreatIntelMatches = [.. e.ThreatIntelMatches.Concat(toCheck.Where(tiHits.Contains)).Distinct(StringComparer.OrdinalIgnoreCase)],
             Notes = [.. e.Notes, .. notes],
         });

@@ -487,6 +487,7 @@ public class PhishingDecisionTests
     [InlineData("sender-ti")]
     [InlineData("clicks-unknown")]
     [InlineData("clicker-unknown")]
+    [InlineData("too-many-clicks")]
     [InlineData("too-many-links")]
     [InlineData("flagged-attachment")]
     [InlineData("no-copy-data")]
@@ -497,6 +498,7 @@ public class PhishingDecisionTests
             "auth-fail" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Fail)], ClicksChecked = true },
             "clicks-unknown" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = false },
             "clicker-unknown" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true, UnattributedClicks = 1 },
+            "too-many-clicks" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true, ClicksTruncated = true },
             "flagged-attachment" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true, FlaggedAttachments = 1 },
             "too-many-links" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true, ArtefactsTruncated = true },
             "no-copy-data" => new EmailEnrichment { ClicksChecked = true },
@@ -506,7 +508,7 @@ public class PhishingDecisionTests
 
         Assert.DoesNotContain(plan.Steps, s => s.ActionName == ActionNames.CloseIncident);
         Assert.Contains(plan.Steps, s => s.ActionName == ActionNames.SoftDeleteEmail && s.Mode == ActionMode.RequiresApproval);
-        if (variant is "clicks-unknown" or "clicker-unknown")
+        if (variant is "clicks-unknown" or "clicker-unknown" or "too-many-clicks")
         {
             Assert.DoesNotContain(plan.Notes, n => n.StartsWith("Nobody reached", StringComparison.Ordinal));
         }

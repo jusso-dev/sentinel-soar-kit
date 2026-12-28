@@ -129,6 +129,13 @@ public sealed record EmailEnrichment
     /// <summary>Clicks that didn't say who clicked, so they aren't in <see cref="Clicks"/>. While there are any, "nobody clicked" isn't known.</summary>
     public int UnattributedClicks { get; init; }
 
+    /// <summary>True when there were too many clicks to read them all, so somebody may be missing from <see cref="Clicks"/>.</summary>
+    public bool ClicksTruncated { get; init; }
+
+    /// <summary>Every click was read and says who it was. Only then does "nobody clicked" mean that.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ClicksComplete => ClicksChecked && UnattributedClicks == 0 && !ClicksTruncated;
+
     /// <summary>True when the search found more copies than the cap, so <see cref="Copies"/> is incomplete.</summary>
     public bool CopiesTruncated { get; init; }
 
@@ -203,10 +210,20 @@ public sealed record UrlClick(
     DateTimeOffset Timestamp,
     string? NetworkMessageId)
 {
+    /// <summary>The <c>ActionType</c> values that let the user reach the URL.</summary>
+    public static IReadOnlyList<string> ReachedActions { get; } = ["ClickAllowed", "ClickedThrough", "UrlScanInProgress"];
+
+    /// <summary>
+    /// The user chose "Continue anyway" on the Safe Links warning. Defender says so in <c>IsClickedThrough</c>, and the
+    /// <c>ActionType</c> of such a click can still be a blocked one.
+    /// </summary>
+    public bool ClickedThrough { get; init; }
+
     /// <summary>The user reached the URL (allowed, or clicked through a warning).</summary>
-    public bool Reached => string.Equals(ActionType, "ClickAllowed", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(ActionType, "ClickedThrough", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(ActionType, "UrlScanInProgress", StringComparison.OrdinalIgnoreCase);
+    public bool Reached => ClickedThrough || ReachedActions.Contains(ActionType, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>For comments: how the user got there.</summary>
+    public string Describe() => ClickedThrough ? "went past the warning" : ActionType;
 }
 
 public sealed record InboxRuleFinding(

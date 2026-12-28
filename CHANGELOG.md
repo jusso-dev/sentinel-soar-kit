@@ -34,6 +34,8 @@ The last two go to the priority channel for a High incident and the SOC channel 
 
 ### Fixed
 
+- Somebody who chose "Continue anyway" on the Safe Links warning was counted as blocked, so nobody followed them up. They're now treated like anyone else who reached the page, and the comment says they went past the warning.
+- In a large phishing campaign, people who clicked could be left out without a word: only the first 200 messages and 500 clicks were looked at. Every copy is now looked at, whoever reached the page comes first, and it says so if there are too many to list.
 - A mailbox Graph can't see, such as an on-premises one, was reported as having no suspicious inbox rules. It's now named as not checked. One mailbox that can't be read also no longer hides what was found in the others.
 - An inbox rule that hides mail from chosen senders in the RSS or Conversation History folder is now called suspicious. Before, it was only noticed when it also had a fraud keyword or hid every message. The card also says whose mail a rule is about.
 - When a plan needs several approval cards, an answer that arrived twice could also approve the next card. Each answer now counts only for its own card. Deploy the workflows with the Function app for this to take effect.

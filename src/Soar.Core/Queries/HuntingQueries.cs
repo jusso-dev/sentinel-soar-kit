@@ -123,18 +123,28 @@ public static class HuntingQueries
             (DeviceFileEvents | where Timestamp > since | where SHA256 in~ (hashes) | project Timestamp, DeviceId, DeviceName, Upn = tolower(InitiatingProcessAccountUpn)),
             (DeviceProcessEvents | where Timestamp > since | where SHA256 in~ (hashes) | project Timestamp, DeviceId, DeviceName, Upn = tolower(AccountUpn))
         | summarize Timestamp = min(Timestamp), DeviceName = take_any(DeviceName) by DeviceId, Upn
-        | take 500
+        | take {(MaxPeople + 1).ToString(CultureInfo.InvariantCulture)}
         """;
 
-    /// <summary>Who clicked URLs from these messages since delivery (DESIGN.md 7.1 step 5).</summary>
+    /// <summary>Rows read of who clicked, or who opened. The query returns one more when there are more, so the caller can tell.</summary>
+    public const int MaxPeople = 1000;
+
+    /// <summary>
+    /// Who clicked URLs from these messages since delivery (DESIGN.md 7.1 step 5). One row for the same click repeated, and
+    /// whoever reached the URL first: those are the people to follow up, so they mustn't be the ones cut off.
+    /// <c>IsClickedThrough</c> is documented as a bool and compared with "0" in the same place, so it's read as text.
+    /// </summary>
     public static string UrlClicks(IReadOnlyCollection<string> networkMessageIds, TimeSpan window) =>
         $"""
         {Kql.Let("ids", networkMessageIds.Select(i => i.ToLowerInvariant()).ToArray())}
         UrlClickEvents
         | where Timestamp > ago({Kql.Minutes(window)})
         | where tolower(NetworkMessageId) in (ids)
-        | project Timestamp, AccountUpn, Url, ActionType, ThreatTypes, NetworkMessageId
-        | take 500
+        | extend ClickedThrough = iff(tostring(IsClickedThrough) in~ ("1", "true"), "yes", "no")
+        | summarize Timestamp = min(Timestamp) by AccountUpn, Url, ActionType, ClickedThrough, ThreatTypes, NetworkMessageId
+        | extend Blocked = iff(ClickedThrough == "yes" or ActionType in~ ({string.Join(", ", UrlClick.ReachedActions.Select(a => $"\"{a}\""))}), 0, 1)
+        | order by Blocked asc, Timestamp asc
+        | take {(MaxPeople + 1).ToString(CultureInfo.InvariantCulture)}
         """;
 }
 

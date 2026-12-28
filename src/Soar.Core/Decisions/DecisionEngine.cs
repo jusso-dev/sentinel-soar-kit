@@ -236,7 +236,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
             && reportedIds.All(id => reportedCopies.Any(c => c.NetworkMessageId.Equals(id, StringComparison.OrdinalIgnoreCase)))
             && reportedCopies.All(c => c.Authentication?.Passed == true);
         var flaggedClicks = email?.Clicks.Where(c => c.Threats.Count > 0 || malicious).ToList() ?? [];
-        var clicksKnownClean = email is { ClicksChecked: true, UnattributedClicks: 0 } && flaggedClicks.Count == 0;
+        var clicksKnownClean = email is { ClicksComplete: true } && flaggedClicks.Count == 0;
         // "Clean" must be evidence, not missing data (C19): no TI match only counts if the lookup ran.
         var tiChecked = incident.Enrichment?.Sources.Contains("threat intel") == true;
         if (!tiChecked)
@@ -336,7 +336,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         {
             ctx.Notes.Add(string.Create(CultureInfo.InvariantCulture, $"{invalidClickers} URL click(s) had an invalid user UPN and were skipped."));
         }
-        else if (clickers.Count == 0 && email is { ClicksChecked: true, UnattributedClicks: 0 })
+        else if (clickers.Count == 0 && email is { ClicksComplete: true })
         {
             ctx.Notes.Add("Nobody reached a URL from these messages.");
         }

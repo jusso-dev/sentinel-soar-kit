@@ -489,6 +489,52 @@ public class EmailEnrichmentTests
         Assert.Contains(incident.Enrichment.Notes, n => n.Contains("didn't say who clicked", StringComparison.Ordinal));
     }
 
+    /// <summary>"Continue anyway" on the Safe Links warning: the click was blocked, and then it wasn't.</summary>
+    [Fact]
+    public async Task Someone_who_went_past_the_warning_is_followed_up()
+    {
+        Script();
+        var rows = _kit.Hunting.Respond;
+        _kit.Hunting.Respond = q => q.Contains("UrlClickEvents", StringComparison.Ordinal) ? [Click("dan@contoso.com", "no"), Click("carol@contoso.com", "yes")] : rows(q);
+
+        var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
+
+        Assert.Equal(["carol@contoso.com"], incident.Enrichment!.Email!.Clicks.Where(c => c.Reached).Select(c => c.UserPrincipalName));
+        var plan = _kit.Decisions.Plan(incident, PlaybookTypes.RespondEmail);
+        Assert.Equal(["carol@contoso.com"], plan.Steps.Where(s => s.ActionName == ActionNames.RevokeSessions).Select(s => s.TargetId));
+        Assert.Contains("carol@contoso.com reached https://evil-invoices.example/pay (went past the warning,",
+            System.Net.WebUtility.HtmlDecode(Soar.Core.Reporting.IncidentCommentBuilder.Build(incident, plan, SoarMode.Enforce, [], "c")), StringComparison.Ordinal);
+    }
+
+    private static JsonObject Click(string upn, string clickedThrough) => new()
+    {
+        ["AccountUpn"] = upn, ["Url"] = "https://evil-invoices.example/pay", ["ActionType"] = "ClickBlocked", ["ClickedThrough"] = clickedThrough,
+        ["ThreatTypes"] = "Phish", ["Timestamp"] = "2026-11-17T00:10:00Z", ["NetworkMessageId"] = Reported,
+    };
+
+    [Fact]
+    public async Task Clicks_are_looked_up_for_every_copy_and_too_many_are_said_to_be()
+    {
+        _kit.Config.Phishing.MaxCopies = 1000;
+        Script();
+        var rows = _kit.Hunting.Respond;
+        var copies = Enumerable.Range(0, 450).Select(i => Copy($"11112222-58d8-43d0-a890-{i:D12}", $"user{i}@contoso.com", false, true)).ToList();
+        var perQuery = 1;
+        _kit.Hunting.Respond = q => q.Contains("UrlClickEvents", StringComparison.Ordinal) ? [.. Enumerable.Range(0, perQuery).Select(i => Click($"user{i}@contoso.com", "no"))]
+            : q.Contains("EmailPostDeliveryEvents", StringComparison.Ordinal) ? copies : rows(q);
+
+        var some = (await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default)).Enrichment!;
+        var queries = _kit.Hunting.Queries.Where(q => q.Query.Contains("UrlClickEvents", StringComparison.Ordinal)).Select(q => q.Query).ToList();
+        // 451 messages, 200 to a query. The IDs are encoded in it, so different text means different messages.
+        Assert.Equal((3, 3), (queries.Count, queries.Distinct(StringComparer.Ordinal).Count()));
+        Assert.True(some.Email!.ClicksComplete);
+
+        perQuery = Soar.Core.Queries.HuntingQueries.MaxPeople + 1;
+        var many = (await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default)).Enrichment!;
+        Assert.False(many.Email!.ClicksComplete);
+        Assert.Contains(many.Notes, n => n.StartsWith("There were more than 1000 clicks", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Malformed_url_indicator_does_not_crash_email_enrichment()
     {
