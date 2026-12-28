@@ -76,6 +76,22 @@ public class JsonPlaybookRunTests
         Assert.All(_kit.Audit.Records, r => Assert.Equal("travel", r.Playbook));
     }
 
+    /// <summary>The first card says what went wrong at once. What Defender reports minutes later is news.</summary>
+    [Fact]
+    public async Task What_fails_later_in_a_run_gets_a_card_even_if_something_failed_before()
+    {
+        _kit.Use(Playbook("""{ "do": "isolate-device" }, { "do": "restrict-app-execution" }""", trigger: """{ "everyIncident": true }"""));
+        _kit.Defender.ThrowOnIsolate = new HttpRequestException("Defender said no.");
+        _kit.Defender.StatusOnLook = _ => "Failed";
+        await Run("device-malware", "travel", Approved);
+
+        var cards = _kit.Notifications.Posted.Select(p => p.Card.ToJsonString()).ToList();
+        Assert.Equal(2, cards.Count);
+        Assert.Contains("isolate-device", cards[0], StringComparison.Ordinal);
+        Assert.Contains("restrict-app-execution", cards[1], StringComparison.Ordinal);
+        Assert.Contains("ended as Failed", cards[1], StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Without_an_approval_nothing_disruptive_happens()
     {

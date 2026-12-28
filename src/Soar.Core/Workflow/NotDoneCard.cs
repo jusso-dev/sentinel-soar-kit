@@ -127,11 +127,11 @@ public static class NotDoneCard
                 [NotifyTeamsAction.NotesParameter] = NotifyTeamsAction.EncodeNotes(lines),
                 // An incident can gain an alert every few minutes, and each run meets the same protected account again. One
                 // card says it. When a person was asked, or approved something that then went wrong, they're owed an answer each
-                // time: once per run. Approving an action on a protected target changes nothing, so that isn't news.
-                [NotifyTeamsAction.OnceParameter] = missed.Exists(m => m.Why == Why.Undecided
-                        || (m.Why != Why.Protected && !string.IsNullOrWhiteSpace(m.Outcome.ApprovedBy)))
-                    ? input.CorrelationId
-                    : string.Join(',', missed.Select(m => Identity(m.Outcome, m.Why)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)),
+                // time: once per run. Approving an action on a protected target changes nothing, so that isn't news. What isn't
+                // done is part of it either way: Defender can report a failure minutes after the run's first card.
+                [NotifyTeamsAction.OnceParameter] = string.Join(',', missed.Select(m => Identity(m.Outcome, m.Why)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+                    .Prepend(missed.Exists(m => m.Why == Why.Undecided || (m.Why != Why.Protected && !string.IsNullOrWhiteSpace(m.Outcome.ApprovedBy))) ? input.CorrelationId : "")
+                    .Where(p => p.Length > 0)),
             });
     }
 
