@@ -52,7 +52,8 @@ public static class HuntingQueries
     /// Copies of the reported messages and near copies (DESIGN.md 7.1 step 3): the same NetworkMessageId,
     /// or the same sender and subject, or a shared URL domain or attachment hash, within the window.
     /// Anything already removed (EmailPostDeliveryEvents) is excluded, going by the last thing that happened to it: mail that
-    /// was put back in the inbox, by an undo or by an administrator, is there again.
+    /// was put back in the inbox, by an undo or by an administrator, is there again. Junk is in the mailbox too: people open it
+    /// and click there.
     /// </summary>
     public static string EmailCopies(
         IReadOnlyCollection<string> networkMessageIds,
@@ -71,15 +72,15 @@ public static class HuntingQueries
         let byFile = EmailAttachmentInfo | where Timestamp > since | where tolower(SHA256) in (hashes) | project _msgId = tolower(NetworkMessageId) | distinct _msgId;
         let removed = EmailPostDeliveryEvents | where Timestamp > since
             | where ActionResult =~ "Success" and ActionType in~ ("Phish ZAP", "Malware ZAP", "Manual remediation", "Moved to deleted items", "Soft delete", "Hard delete")
-            | summarize arg_max(Timestamp, Action, ActionType) by _msgId = tolower(NetworkMessageId), _rcpt = tolower(RecipientEmailAddress)
-            | where not(Action has "inbox" or ActionType has "inbox")
+            | summarize arg_max(Timestamp, Action) by _msgId = tolower(NetworkMessageId), _rcpt = tolower(RecipientEmailAddress)
+            | where not(Action has_any ("inbox", "junk"))
             | project _msgId, _rcpt;
         EmailEvents
         | where Timestamp > since
         | extend _msgId = tolower(NetworkMessageId), _rcpt = tolower(RecipientEmailAddress), pair = strcat(tolower(SenderFromAddress), "\n", Subject)
         | where _msgId in (ids) or pair in (pairs)
             or _msgId in (byUrl) or _msgId in (byFile)
-        | where DeliveryAction == "Delivered"
+        | where DeliveryAction in~ ("Delivered", "Junked")
         | join kind=leftanti removed on _msgId, _rcpt
         | extend auth = parse_json(AuthenticationDetails)
         | project Timestamp, NetworkMessageId, RecipientEmailAddress, SenderFromAddress, Subject, ThreatTypes,

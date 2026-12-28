@@ -109,12 +109,13 @@ public partial class KqlTests
 
     /// <summary>Undo is a "Manual remediation" too, and after it the mail is in the inbox again.</summary>
     [Fact]
-    public void Mail_put_back_in_the_inbox_isnt_removed()
+    public void Mail_in_the_junk_folder_or_put_back_in_the_inbox_isnt_removed()
     {
         var query = HuntingQueries.EmailCopies(["73CA4154-58D8-43D0-A890-08DC18C52E6D"], [], [], [], TimeSpan.FromHours(24), 5);
         var removed = query[query.IndexOf("let removed", StringComparison.Ordinal)..query.IndexOf("EmailEvents\n", StringComparison.Ordinal)];
         Assert.Contains("ActionType in~ (", removed, StringComparison.Ordinal);
-        Assert.Matches(@"summarize arg_max\(Timestamp, Action, ActionType\)[^|]*\| where not\(Action has ""inbox""", removed);
+        Assert.Matches(@"summarize arg_max\(Timestamp, Action\)[^|]*\| where not\(Action has_any \(""inbox"", ""junk""\)\)", removed);
+        Assert.Contains("""DeliveryAction in~ ("Delivered", "Junked")""", query, StringComparison.Ordinal);
     }
 
     [Fact]
