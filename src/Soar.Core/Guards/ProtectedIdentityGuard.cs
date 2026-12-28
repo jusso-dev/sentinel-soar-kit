@@ -61,7 +61,8 @@ public sealed class ProtectedIdentityGuard(
             }
 
             var roles = await directory.GetDirectoryRoleTemplateIdsAsync(user.Id, ct).ConfigureAwait(false);
-            if (roles.Any(r => string.Equals(r?.Trim(), DefaultProtectedRoles.DirectorySynchronizationAccounts, StringComparison.OrdinalIgnoreCase)))
+            string[] sync = [DefaultProtectedRoles.DirectorySynchronizationAccounts, DefaultProtectedRoles.OnPremisesDirectorySyncAccount];
+            if (roles.Any(r => sync.Contains(r?.Trim(), StringComparer.OrdinalIgnoreCase)))
             {
                 return GuardResult.Deny(GuardCodes.Protected, "This account syncs the directory (Entra Connect). Containing it stops sync for everybody.");
             }

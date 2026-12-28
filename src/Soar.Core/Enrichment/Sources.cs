@@ -90,6 +90,7 @@ internal static class RoleNames
         [DefaultProtectedRoles.AuthenticationAdministrator] = "Authentication Administrator",
         [DefaultProtectedRoles.IntuneAdministrator] = "Intune Administrator",
         [DefaultProtectedRoles.DirectorySynchronizationAccounts] = "Directory Synchronization Accounts",
+        [DefaultProtectedRoles.OnPremisesDirectorySyncAccount] = "On Premises Directory Sync Account",
     };
 
     public static string For(string id) => Names.GetValueOrDefault(id, id);

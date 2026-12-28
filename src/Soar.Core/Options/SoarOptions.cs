@@ -311,6 +311,9 @@ public static class DefaultProtectedRoles
     /// asking it for a new password, stops sync for everybody.
     /// </summary>
     public const string DirectorySynchronizationAccounts = "d29b2b05-8046-44ba-8758-1e26182fcf32";
+
+    /// <summary>A newer role for the same account, which Microsoft hasn't documented. Seen in tenants since 2025.</summary>
+    public const string OnPremisesDirectorySyncAccount = "a92aed5d-d78a-4d16-b381-09adb37eb3b0";
 }
 
 public sealed class ProtectedDeviceOptions

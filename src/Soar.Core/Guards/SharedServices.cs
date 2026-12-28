@@ -9,34 +9,49 @@ namespace Soar.Core.Guards;
 /// </summary>
 internal static class SharedServices
 {
-    /// <summary>No address here is blocked, whatever the path: Defender may leave out the query, and then every sign-in matches.</summary>
-    private static readonly string[] SignIn =
+    /// <summary>
+    /// No address on these, or on a name below them, is blocked. What tells one address from another is in the query, and if
+    /// Defender leaves that out, one malicious app's sign-in link is everybody's, and one Safe Links click is every click.
+    /// </summary>
+    private static readonly string[] AnyAddress =
     [
-        "login.microsoftonline.com", "login.microsoft.com", "login.windows.net", "login.live.com", "sts.windows.net",
-        "device.login.microsoftonline.com", "aadcdn.msauth.net", "aadcdn.msftauth.net", "logincdn.msftauth.net",
+        "login.microsoftonline.com", "login.microsoft.com", "login.windows.net", "login.live.com", "sts.windows.net", "microsoftazuread-sso.com",
+        "msauth.net", "msftauth.net", "accounts.google.com", "safelinks.protection.outlook.com",
     ];
 
-    /// <summary>Not blocked as a whole. A page on one can be.</summary>
-    private static readonly string[] Hosts =
+    /// <summary>
+    /// Every name below these is the company's own, so none is blocked as a whole. A page on one can be: a form, a shared file, a
+    /// repository. Nobody but Microsoft can have a name under cloud.microsoft
+    /// (https://learn.microsoft.com/microsoft-365/networking/cloud-microsoft-domain).
+    /// </summary>
+    private static readonly string[] Owned =
     [
-        .. SignIn,
-        "www.microsoft.com", "office.com", "www.office.com", "outlook.office.com", "outlook.office365.com", "outlook.live.com", "teams.microsoft.com",
-        "sharepoint.com", "onedrive.live.com", "forms.office.com", "graph.microsoft.com", "management.azure.com", "portal.azure.com",
-        "security.microsoft.com", "admin.microsoft.com", "entra.microsoft.com", "intune.microsoft.com", "windowsupdate.com", "update.microsoft.com",
-        "blob.core.windows.net", "azurewebsites.net", "github.com", "google.com", "www.google.com",
+        "microsoft.com", "cloud.microsoft", "microsoftonline.com", "office.com", "office365.com", "office.net", "microsoft365.com", "outlook.com",
+        "live.com", "windowsupdate.com", "github.com", "githubusercontent.com", "google.com",
+    ];
+
+    /// <summary>Not blocked themselves. Below them, each customer has a name of its own, and those can be blocked.</summary>
+    private static readonly string[] Exact =
+    [
+        "sharepoint.com", "blob.core.windows.net", "azurewebsites.net", "portal.azure.com", "management.azure.com", "aka.ms",
+        "storage.googleapis.com", "fonts.googleapis.com", "ajax.googleapis.com",
     ];
 
     /// <summary>Whether blocking this whole domain would block one of them. That includes the domains above them.</summary>
     public static bool Covers(string domain)
     {
         var d = Normal(domain);
-        return d.Length > 0 && Hosts.Any(h => h.Equals(d, StringComparison.OrdinalIgnoreCase) || h.EndsWith("." + d, StringComparison.OrdinalIgnoreCase));
+        return d.Length > 0
+            && (IsOrIsBelow(d, AnyAddress) || IsOrIsBelow(d, Owned)
+                || AnyAddress.Concat(Owned).Concat(Exact).Any(h => h.Equals(d, StringComparison.OrdinalIgnoreCase) || h.EndsWith("." + d, StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>The same for a URL: one without a path is the whole host.</summary>
     public static bool Covers(Uri url) =>
-        SignIn.Contains(Normal(url.Host), StringComparer.OrdinalIgnoreCase)
-        || (url.AbsolutePath.Trim('/').Length == 0 && Covers(url.Host));
+        IsOrIsBelow(Normal(url.IdnHost), AnyAddress) || (url.AbsolutePath.Trim('/').Length == 0 && Covers(url.IdnHost));
+
+    private static bool IsOrIsBelow(string host, string[] names) =>
+        names.Any(n => host.Equals(n, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + n, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The hash of a file with nothing in it. It gets into threat feeds because malware leaves empty files behind, and a block

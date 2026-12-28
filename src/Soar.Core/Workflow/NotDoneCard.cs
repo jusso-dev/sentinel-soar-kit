@@ -25,6 +25,7 @@ public static class NotDoneCard
         Failed,
         NotConfirmed,
         NotChecked,
+        SharedService,
         Undecided,
     }
 
@@ -84,6 +85,12 @@ public static class NotDoneCard
             message.Add("Some targets couldn't be checked against the protected list, so the kit refused to act on them.");
         }
 
+        if (Any(Why.SharedService))
+        {
+            message.Add("An address on this incident is one that everybody needs, such as a sign-in page, so the kit won't block it. Don't block it by hand either. "
+                + "Look at what the link does: a real sign-in link can ask people to give a malicious app access.");
+        }
+
         if (Any(Why.Undecided))
         {
             message.Add(missed.Where(m => m.Why == Why.Undecided).All(m => m.Outcome.Result.ErrorCode == ApprovalRequestFailed)
@@ -91,7 +98,7 @@ public static class NotDoneCard
                 : $"Nobody who can approve decided within {SoarCards.FormatDuration(timeout)}.");
         }
 
-        if (!missed.TrueForAll(m => m.Why == Why.NotConfirmed))
+        if (!missed.TrueForAll(m => m.Why is Why.NotConfirmed or Why.SharedService))
         {
             message.Add(undo
                 ? "What's below wasn't undone. If it still needs to be, run the undo playbook again."
@@ -150,6 +157,7 @@ public static class NotDoneCard
             (ActionStatus.Skipped, GuardCodes.Protected) => Why.Protected,
             (ActionStatus.Skipped, GuardCodes.GuardError or GuardCodes.Misconfigured) => Why.NotChecked,
             (ActionStatus.Skipped, GuardCodes.NotConfirmed) => Why.NotConfirmed,
+            (ActionStatus.Skipped, GuardCodes.SharedService) => Why.SharedService,
             _ => null,
         };
     }
@@ -163,6 +171,7 @@ public static class NotDoneCard
             Why.Protected => "Protected",
             Why.Failed => "Failed",
             Why.NotChecked => "Not checked",
+            Why.SharedService => "Not blocked",
             _ => null,
         };
         return why == Why.NotConfirmed ? $"Not confirmed: {step}"

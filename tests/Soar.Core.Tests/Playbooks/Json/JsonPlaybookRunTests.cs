@@ -355,6 +355,21 @@ public class JsonPlaybookRunTests
         Assert.Equal(["undo confirm-compromised", "undo disable-user"], Assert.Single(ops.Asked).Steps.Select(s => s.Describe()).Order());
     }
 
+    /// <summary>The first file being fine says nothing about the second.</summary>
+    [Fact]
+    public async Task Approvers_are_only_asked_about_the_files_the_kit_would_quarantine()
+    {
+        const string Real = "87662bc3d60e4200ceaf7aae249d1c343f4b83c9", Empty = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
+        _kit.Use(Playbook("""{ "do": "quarantine-file" }""", trigger: """{ "everyIncident": true }"""));
+        var ops = new Operations(_kit, null);
+        var incident = Fixtures.Incident("device-malware") with { Indicators = [new(IndicatorType.FileSha1, Real), new(IndicatorType.FileSha1, Empty)] };
+
+        var outcomes = await IncidentWorkflow.RunAsync(new WorkflowInput(incident, "travel", "corr"), "inst", ops);
+
+        Assert.Equal(Real, Assert.Single(Assert.Single(ops.Asked).Steps).Parameters!["sha1"]);
+        Assert.Contains(outcomes, o => o.Result.ErrorCode == GuardCodes.Allowlisted && o.Step.Parameters!["sha1"] == Empty);
+    }
+
     [Fact]
     public async Task Undo_names_the_other_incidents_that_rely_on_it()
     {

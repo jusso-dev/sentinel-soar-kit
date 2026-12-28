@@ -52,6 +52,9 @@ public static class GuardCodes
     public const string InvalidTarget = "invalid-target";
     public const string NotFound = "not-found";
     public const string Allowlisted = "allowlisted";
+
+    /// <summary>Blocking it would take a service from the whole organisation, such as Microsoft's sign-in page.</summary>
+    public const string SharedService = "shared-service";
     public const string GuardError = "guard-error";
     public const string ApprovalRequired = "approval-required";
     public const string AlreadyPending = "already-pending";

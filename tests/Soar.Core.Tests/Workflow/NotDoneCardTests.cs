@@ -46,6 +46,16 @@ public class NotDoneCardTests
     public void Housekeeping_that_fails_posts_no_card(string action) =>
         Assert.Null(For([new(Step(action), ActionResult.Failed("boom", "x")), Skipped(GuardCodes.TimedOut, action, notRun: true)]));
 
+    /// <summary>The usual advice, to do it in the portal, would take the sign-in page from everybody.</summary>
+    [Fact]
+    public void An_address_everybody_needs_is_reported_without_asking_anyone_to_block_it()
+    {
+        var card = For([Skipped(GuardCodes.SharedService, ActionNames.BlockIndicator)])!;
+        Assert.Contains("Don't block it by hand", card[NotifyTeamsAction.MessageParameter], StringComparison.Ordinal);
+        Assert.DoesNotContain("do it in the Defender", card[NotifyTeamsAction.MessageParameter], StringComparison.Ordinal);
+        Assert.Contains("Not blocked: why", card[NotifyTeamsAction.NotesParameter], StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(GuardCodes.GuardError)]
     [InlineData(GuardCodes.Misconfigured)]

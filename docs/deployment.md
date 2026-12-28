@@ -68,7 +68,7 @@ CI and the deploy job run the same check, so a config with a leftover placeholde
 | `tenantId` | The client's Entra tenant ID |
 | `mode` | Leave as `DryRun` |
 | `protectedIdentities.groupId`, `approvals.approverGroupId` | `New-ProtectedGroups.ps1` output (section 1a) |
-| `protectedIdentities.upnPatterns`, `protectedDevices`, `allowlist` | The answers in `clients/<client>/ONBOARDING.md`. In `allowlist.domains`, also put the client's own SharePoint host, such as `acme.sharepoint.com`: a phishing mail can link to a file there |
+| `protectedIdentities.upnPatterns`, `protectedDevices`, `allowlist` | The answers in `clients/<client>/ONBOARDING.md`. A domain in `allowlist.domains` is never blocked, nor any page on it. Think about the client's own SharePoint and OneDrive (`acme.sharepoint.com`, `acme-my.sharepoint.com`): listed, one entry in threat intelligence can't take them from everybody, but a malicious file there has to be removed by hand |
 | `deployment.location` | The Sentinel workspace's region |
 | `deployment.sentinelWorkspaceResourceId` | Workspace > Properties > Resource ID |
 | `deployment.responderAppClientId`, `deployment.responderAppIdUri` | `New-ResponderAppRegistration.ps1` output (section 1b). Leave the URI empty for `api://soar-responder-<client>` |

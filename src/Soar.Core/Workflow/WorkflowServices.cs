@@ -117,7 +117,8 @@ public sealed class WorkflowServices(
             return null;
         }
 
-        var target = $"{step.TargetKind}|{step.TargetId}";
+        // The file as well: one device can have an ordinary file to quarantine and one that's refused.
+        var target = $"{step.TargetKind}|{step.TargetId}|{step.Parameters?.GetValueOrDefault(Actions.Devices.QuarantineFileAction.Sha1Parameter)}";
         if (!known.TryGetValue(target, out var guard))
         {
             if (known.Count >= MaxRefusalChecks)

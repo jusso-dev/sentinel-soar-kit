@@ -26,19 +26,19 @@ public sealed class AllowlistGuard(IOptionsMonitor<SoarOptions> options)
         {
             IndicatorType.IpAddress => IsAllowedIp(IPAddress.Parse(value), allow.IpRanges),
             IndicatorType.DomainName => IsAllowedDomain(value, allow.Domains),
-            IndicatorType.Url => IsAllowedHost(new Uri(value).Host, allow),
+            IndicatorType.Url => IsAllowedHost(new Uri(value).IdnHost, allow),
             IndicatorType.FileSha1 or IndicatorType.FileSha256 or IndicatorType.FileMd5 =>
                 (allow.FileHashes ?? []).Any(h => !string.IsNullOrWhiteSpace(h) && string.Equals(h.Trim(), value, StringComparison.OrdinalIgnoreCase)),
             _ => false,
         };
 
-        if (type switch { IndicatorType.DomainName => SharedServices.Covers(value), IndicatorType.Url => SharedServices.Covers(new Uri(value)), _ => false })
+        if (listed)
         {
-            return GuardResult.Deny(GuardCodes.Allowlisted, "Everybody needs this address: blocking it would stop sign-in or a shared service for the whole organisation.");
+            return GuardResult.Deny(GuardCodes.Allowlisted, "Indicator is on the client allowlist.");
         }
 
-        return listed
-            ? GuardResult.Deny(GuardCodes.Allowlisted, "Indicator is on the client allowlist.")
+        return type switch { IndicatorType.DomainName => SharedServices.Covers(value), IndicatorType.Url => SharedServices.Covers(new Uri(value)), _ => false }
+            ? GuardResult.Deny(GuardCodes.SharedService, "Everybody needs this address: blocking it would stop sign-in or a shared service for the whole organisation.")
             : GuardResult.Allow();
     }
 
