@@ -85,6 +85,51 @@ public static partial class SoarCards
     private const int MaxStepText = 400;
 
     /// <summary>
+    /// Teams refuses a card over about 28 KB. Lengths elsewhere are in characters, but an attacker picks some of the text, such
+    /// as the name of an inbox rule, and a character can take three bytes.
+    /// </summary>
+    public const int MaxCardBytes = 27_000;
+
+    /// <summary>Of <see cref="MaxCardBytes"/>, what the actions on an approval card may take. They're never shortened to fit.</summary>
+    private const int MaxStepBytes = 14_000;
+
+    /// <summary>The JSON around one line of text on a card.</summary>
+    private const int LineOverhead = 170;
+
+    private static readonly System.Text.Json.JsonSerializerOptions AsSent = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>How much of the background to put on a card. The actions, and what went wrong, aren't background.</summary>
+    private sealed record Detail(int EnrichmentLines, int EnrichmentLength, int Notes, int NoteLength);
+
+    private static readonly Detail[] Details = [new(15, 300, 10, MaxStepText), new(6, 150, 6, 250), new(0, 0, 4, 200)];
+
+    /// <summary>The card with as much detail as Teams takes.</summary>
+    private static JsonObject Fit(Func<Detail, JsonObject> build)
+    {
+        foreach (var detail in Details[..^1])
+        {
+            var card = build(detail);
+            if (System.Text.Encoding.UTF8.GetByteCount(card.ToJsonString(AsSent)) <= MaxCardBytes)
+            {
+                return card;
+            }
+        }
+
+        return build(Details[^1]);
+    }
+
+    private static void SayIfShortened(AdaptiveCardBuilder card, Detail detail)
+    {
+        if (detail != Details[0])
+        {
+            card.Text("Teams doesn't take a card with all the details, so some are left out. Open the incident for the rest.", subtle: true);
+        }
+    }
+
+    private static int BytesOnCard(PlannedStep step) =>
+        System.Text.Encoding.UTF8.GetByteCount(CardText.Safe("• " + DescribeStep(step), MaxStepText)) + LineOverhead;
+
+    /// <summary>
     /// The steps for each card, in order. A plan can have hundreds: going over the fan-out cap is what sends a long one to
     /// approvers. Actions on the same target stay together where they fit.
     /// </summary>
@@ -97,16 +142,31 @@ public static partial class SoarCards
         }
 
         var cards = new List<List<PlannedStep>> { new() };
+        var bytes = 0;
+        bool Fits(int count, int size) => cards[^1].Count == 0 || (cards[^1].Count + count <= MaxStepsPerCard && bytes + size <= MaxStepBytes);
+        void NewCard()
+        {
+            cards.Add([]);
+            bytes = 0;
+        }
+
         foreach (var target in steps.GroupBy(s => $"{s.TargetKind}|{s.TargetId}", StringComparer.OrdinalIgnoreCase))
         {
-            foreach (var part in target.Chunk(MaxStepsPerCard))
+            var sized = target.Select(s => (Step: s, Bytes: BytesOnCard(s))).ToList();
+            if (!Fits(sized.Count, sized.Sum(s => s.Bytes)))
             {
-                if (cards[^1].Count > 0 && cards[^1].Count + part.Length > MaxStepsPerCard)
+                NewCard();
+            }
+
+            foreach (var (step, size) in sized)
+            {
+                if (!Fits(1, size))
                 {
-                    cards.Add([]);
+                    NewCard();
                 }
 
-                cards[^1].AddRange(part);
+                cards[^1].Add(step);
+                bytes += size;
             }
         }
 
@@ -135,6 +195,11 @@ public static partial class SoarCards
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Steps);
         ArgumentNullException.ThrowIfNull(request.Notes);
+        return Fit(detail => Approval(request, detail));
+    }
+
+    private static JsonObject Approval(ApprovalRequest request, Detail detail)
+    {
         var incident = request.Incident;
         var card = new AdaptiveCardBuilder()
             .Heading($"SOAR approval needed: {request.Severity} incident", request.Severity == IncidentSeverity.High ? "Attention" : "Warning")
@@ -149,16 +214,19 @@ public static partial class SoarCards
             .List(request.Steps.Select(DescribeStep), int.MaxValue, MaxStepText);
 
         var toIsolate = request.Steps.Where(s => s.ActionName == ActionNames.IsolateDevice && s.Undo is null).Select(s => s.TargetId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var device in (incident?.Enrichment?.Devices ?? []).Where(d => d.VpnAddress is not null && toIsolate.Contains(d.MachineId)))
+        var onVpn = (incident?.Enrichment?.Devices ?? []).Where(d => d.VpnAddress is not null && toIsolate.Contains(d.MachineId)).ToList();
+        foreach (var device in onVpn)
         {
-            card.Text($"{device.ComputerDnsName ?? device.MachineId} is on the VPN ({device.VpnAddress}). Isolating it cuts the VPN, so it loses contact with Defender and can't be released from here until it's on another network.", color: "Attention");
+            card.Text(device != onVpn[0] ? $"{device.ComputerDnsName ?? device.MachineId} is on the VPN too ({device.VpnAddress})."
+                : $"{device.ComputerDnsName ?? device.MachineId} is on the VPN ({device.VpnAddress}). Isolating it cuts the VPN, so it loses contact with Defender and can't be released from here until it's on another network.", color: "Attention");
         }
 
         if (incident?.Enrichment is { } enrichment)
         {
-            AddEnrichment(card, enrichment);
+            AddEnrichment(card, enrichment, detail);
         }
 
+        SayIfShortened(card, detail);
         var senders = incident?.MailMessages.Select(m => m.Sender).Where(Validation.EntityValidator.IsEmailAddress).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? [];
         if (senders.Count > 0)
         {
@@ -170,7 +238,7 @@ public static partial class SoarCards
 
         if (request.Notes.Count > 0)
         {
-            card.Heading("Notes", size: "Default").List(request.Notes, 8, 400);
+            card.Heading("Notes", size: "Default").List(request.Notes, Math.Min(8, detail.Notes), Math.Min(400, detail.NoteLength));
         }
 
         card.Text("Only members of SOAR-Approvers can approve, and not for their own account. The responder checks this before acting.", subtle: true)
@@ -191,6 +259,12 @@ public static partial class SoarCards
     {
         ArgumentNullException.ThrowIfNull(incident);
         ArgumentNullException.ThrowIfNull(notes);
+        return Fit(detail => Notify(incident, kind, notes, message, playbook, priority, detail));
+    }
+
+    private static JsonObject Notify(IncidentContext incident, NotifyKind kind, IReadOnlyList<string> notes,
+        string? message, string? playbook, bool priority, Detail detail)
+    {
         var heading = NotifyHeading(incident, kind, priority);
         var color = kind is NotifyKind.BreakGlass or NotifyKind.PrivilegedRole or NotifyKind.ProtectedTarget || priority
             || (kind is NotifyKind.Severity or NotifyKind.Playbook && incident.Severity == IncidentSeverity.High) ? "Attention" : "Warning";
@@ -207,8 +281,8 @@ public static partial class SoarCards
         card.Fact("Playbook", playbook)
             .Fact("Incident", incident.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? Tail(incident.IncidentArmId))
             .Fact("Products", string.Join(", ", incident.ProductNames))
-            .Fact("Accounts", string.Join(", ", incident.Accounts.Select(a => a.Upn ?? a.ObjectId).Take(5)))
-            .Fact("Devices", string.Join(", ", incident.Hosts.Select(h => h.HostName ?? h.MachineId).Take(5)));
+            .Fact("Accounts", Some(incident.Accounts.Select(a => a.Upn ?? a.ObjectId)))
+            .Fact("Devices", Some(incident.Hosts.Select(h => h.HostName ?? h.MachineId)));
 
         if (pagesSomeone)
         {
@@ -217,13 +291,14 @@ public static partial class SoarCards
 
         if (incident.Enrichment is { } enrichment)
         {
-            AddEnrichment(card, enrichment);
+            AddEnrichment(card, enrichment, detail);
         }
 
+        SayIfShortened(card, detail);
         if (notes.Count > 0)
         {
             var actions = kind is NotifyKind.Undecided or NotifyKind.ProtectedTarget or NotifyKind.NotDone;
-            card.Heading(actions ? "Not done" : "Notes", size: "Default").List(notes, actions ? 10 : 6, actions ? MaxStepText : 300);
+            card.Heading(actions ? "Not done" : "Notes", size: "Default").List(notes, Math.Min(actions ? 10 : 6, detail.Notes), Math.Min(actions ? MaxStepText : 300, detail.NoteLength));
             if (actions)
             {
                 card.OpenUrl("Defender action centre", ActionCentreUrl);
@@ -335,9 +410,17 @@ public static partial class SoarCards
             + (notes is { Count: > 0 } ? "<ul>" + string.Concat(notes.Select(n => $"<li>{E(n)}</li>")) + "</ul>" : "") + "<table>"
             + $"<tr><th align=\"left\">Incident</th><td>{E(incident.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? Tail(incident.IncidentArmId))}</td></tr>"
             + $"<tr><th align=\"left\">Playbook</th><td>{E(playbook)}</td></tr>"
-            + $"<tr><th align=\"left\">Accounts</th><td>{E(string.Join(", ", incident.Accounts.Select(a => a.Upn ?? a.ObjectId).Take(5)))}</td></tr>"
-            + $"<tr><th align=\"left\">Devices</th><td>{E(string.Join(", ", incident.Hosts.Select(h => h.HostName ?? h.MachineId).Take(5)))}</td></tr></table>"
+            + $"<tr><th align=\"left\">Accounts</th><td>{E(Some(incident.Accounts.Select(a => a.Upn ?? a.ObjectId)))}</td></tr>"
+            + $"<tr><th align=\"left\">Devices</th><td>{E(Some(incident.Hosts.Select(h => h.HostName ?? h.MachineId)))}</td></tr></table>"
             + (CardText.IsSafeLink(incident.IncidentUrl) ? $"<p><a href=\"{E(incident.IncidentUrl)}\">Open incident</a></p>" : "");
+    }
+
+    /// <summary>The first few names, and how many more there are.</summary>
+    private static string Some(IEnumerable<string?> names)
+    {
+        const int Shown = 5;
+        var all = names.OfType<string>().ToList();
+        return string.Join(", ", all.Take(Shown)) + (all.Count > Shown ? string.Create(CultureInfo.InvariantCulture, $" and {all.Count - Shown} more") : "");
     }
 
     /// <summary>A message can have hundreds of recipients. The number is what matters, and has to survive the length limit.</summary>
@@ -364,7 +447,7 @@ public static partial class SoarCards
         return $"{step.Describe()} on {target}{detail}. {step.Reason}" + (summary is null ? "" : $". {summary}");
     }
 
-    private static void AddEnrichment(AdaptiveCardBuilder card, IncidentEnrichment e)
+    private static void AddEnrichment(AdaptiveCardBuilder card, IncidentEnrichment e, Detail detail)
     {
         var lines = new List<string>();
         lines.AddRange(e.Users.SelectMany(u => new[]
@@ -389,9 +472,9 @@ public static partial class SoarCards
         lines.AddRange(e.OAuthGrants.Select(g => $"{g.AppName ?? g.AppId} consented by {g.PrincipalUpn ?? g.ConsentType}: {string.Join(" ", g.HighRiskScopes)}"));
         lines.AddRange(e.RelatedIncidents.Take(5).Select(r => string.Create(CultureInfo.InvariantCulture, $"Related: #{r.IncidentNumber} {r.Title} ({r.Status})")));
 
-        if (lines.Count > 0)
+        if (lines.Count > 0 && detail.EnrichmentLines > 0)
         {
-            card.Heading("Enrichment", size: "Default").List(lines, 15, 300);
+            card.Heading("Enrichment", size: "Default").List(lines, detail.EnrichmentLines, detail.EnrichmentLength);
         }
     }
 

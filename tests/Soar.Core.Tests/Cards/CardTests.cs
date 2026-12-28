@@ -178,6 +178,53 @@ public class SoarCardsTests
         Assert.Equal("'a  b c de'", SoarCards.PowerShellQuote("a\r\nb\u2028c\u2029d\u202E\u200B\uFEFFe"));
     }
 
+    private static int Bytes(JsonObject card) => System.Text.Encoding.UTF8.GetByteCount(
+        card.ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+
+    /// <summary>Whoever took over a mailbox names its inbox rules. Long names in Chinese mustn't make a card Teams refuses.</summary>
+    [Fact]
+    public void Cards_stay_small_enough_for_teams_whatever_an_attacker_names_things()
+    {
+        var name = new string('\u8b66', 256);
+        var steps = Enumerable.Range(0, 40).Select(i => new PlannedStep(ActionNames.DeleteInboxRule, TargetKind.User, Kit.AliceId, ActionMode.RequiresApproval,
+            $"Suspicious inbox rule \"{name}\"", new Dictionary<string, string> { ["ruleId"] = $"rule{i}", ["summary"] = name })).ToList();
+        var incident = Fixtures.Incident("identity-high") with
+        {
+            Title = name,
+            Enrichment = new IncidentEnrichment { InboxRules = [.. Enumerable.Range(0, 40).Select(i => new InboxRuleFinding(Kit.AliceId, $"rule{i}", name, true, true, [name], name))] },
+        };
+        var notes = Enumerable.Repeat(name + name, 10).ToList();
+
+        var cards = SoarCards.SplitForApproval(steps);
+        Assert.Equal(steps, cards.SelectMany(c => c));
+        Assert.All(cards, c =>
+        {
+            var card = SoarCards.Approval(new("i", Kit.IncidentArmId, name, IncidentSeverity.High, c, notes, TimeSpan.FromMinutes(30), "c") { Incident = incident });
+            Assert.InRange(Bytes(card), 1, 28_000);
+            Assert.All(c, s => Assert.Contains($"ruleId: {s.Parameters!["ruleId"]}", AllText(card), StringComparison.Ordinal));
+        });
+        Assert.All(Enum.GetValues<NotifyKind>(), k => Assert.InRange(Bytes(SoarCards.Notify(incident, k, notes, name, "p", true)), 1, 28_000));
+    }
+
+    [Fact]
+    public void Details_are_only_left_out_when_they_have_to_be_and_the_card_says_so()
+    {
+        var short1 = Fixtures.Incident("identity-high") with { Enrichment = new IncidentEnrichment { InboxRules = [new(Kit.AliceId, "r", "x", true, true, ["y"], "z")] } };
+        Assert.DoesNotContain("left out", AllText(SoarCards.Notify(short1, NotifyKind.Severity, ["n"])), StringComparison.Ordinal);
+
+        var name = new string('\u8b66', 300);
+        var long1 = short1 with { Enrichment = new IncidentEnrichment { InboxRules = [.. Enumerable.Repeat(new InboxRuleFinding(Kit.AliceId, "r", name, true, true, ["y"], name), 40)] } };
+        Assert.Contains("some are left out", AllText(SoarCards.Notify(long1, NotifyKind.NotDone, [.. Enumerable.Repeat(name + name, 10)])), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Notify_says_when_there_are_more_accounts_than_it_names()
+    {
+        var crowd = Fixtures.Incident("identity-high") with { Accounts = [.. Enumerable.Range(0, 30).Select(i => new AccountEntity($"user{i}@contoso.com", null))] };
+        Assert.Contains("user4@contoso.com and 25 more", AllText(SoarCards.Notify(crowd, NotifyKind.Severity, [])), StringComparison.Ordinal);
+        Assert.Contains("user4@contoso.com and 25 more", SoarCards.NotifyHtml(crowd, null, null), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Split_for_approval_returns_empty_for_no_steps() =>
         Assert.Empty(SoarCards.SplitForApproval([]));
