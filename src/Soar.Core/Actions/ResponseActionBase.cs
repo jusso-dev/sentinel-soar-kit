@@ -434,12 +434,29 @@ public abstract class ResponseActionBase : IResponseAction
         var started = Stopwatch.GetTimestamp();
         var key = KeyFor(request);
         var result = ActionResult.Failed(message, GuardCodes.NotApplied);
-        // Before the rest is cleared: whoever looks again couldn't tell this from an undo, and nobody would hear of it.
-        await Idempotency.SetAsync(NotAppliedKey(request, submitted), new DoneAction(result, Time.GetUtcNow()), ct).ConfigureAwait(false);
-        await ForgetAsync(new ActionRecord(request.IncidentArmId, Name, request.TargetId, null, request.CorrelationId, request.Parameters, key), ct).ConfigureAwait(false);
+        var record = new ActionRecord(request.IncidentArmId, Name, request.TargetId, null, request.CorrelationId, request.Parameters, key);
+
+        // The record that it's done goes last. While it's there, a look that was cut short is simply done again. Without it, only
+        // the note tells whoever looks again that this wasn't an undo.
+        await TryClearAsync(() => Idempotency.SetAsync(NotAppliedKey(request, submitted), new DoneAction(result, Time.GetUtcNow()), ct)).ConfigureAwait(false);
         await WriteAuditAsync(request.IncidentArmId, request.Playbook, Name, request.TargetId, ModePolicy.Cap(Options.Mode, request.ModeCap), "confirm",
             request.ApprovedBy, result, request.CorrelationId, key, started, ct).ConfigureAwait(false);
+        await TryClearAsync(() => _services.History.RemoveAsync(record, ct)).ConfigureAwait(false);
+        await TryClearAsync(() => Idempotency.RemoveAsync(key, ct)).ConfigureAwait(false);
         return result;
+
+        // It failed, whether or not that can be stored.
+        async Task TryClearAsync(Func<Task> write)
+        {
+            try
+            {
+                await write().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Logger.LogError(ex, "Clearing the record of {Action} on {Target}, which didn't happen, failed", Name, request.TargetId);
+            }
+        }
     }
 
     /// <summary>For an undo the API accepted that then didn't happen: the action still stands, so it goes back on the list to undo.</summary>

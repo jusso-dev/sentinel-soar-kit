@@ -1,6 +1,8 @@
+using Soar.Core.Actions.Devices;
 using Soar.Core.Decisions;
 using Soar.Core.Model;
 using Soar.Core.Reporting;
+using Soar.Core.State;
 using Soar.Core.Workflow;
 using Soar.Testing;
 
@@ -58,5 +60,47 @@ public class RepeatedConfirmationTests
         Assert.NotEqual(first.Result.ExternalId, second.Result.ExternalId);
         Assert.Equal(ActionStatus.Succeeded, (await Confirm(second)).Status);
         Assert.Equal(GuardCodes.Superseded, (await Confirm(first)).ErrorCode);
+    }
+
+    /// <summary>The app stops while the records are being cleared. Whoever looks next has to finish that, and write it down.</summary>
+    [Fact]
+    public async Task Clearing_the_records_is_finished_when_the_app_stops_halfway()
+    {
+        _kit.Defender.StatusOnLook = _ => "Failed";
+        var submitted = await Submit();
+        var request = Request();
+        var dying = new IsolateDeviceAction(_kit.Services with { History = new StopsOnRemove(_kit.History) }, _kit.DeviceGuard, _kit.Defender);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => dying.ConfirmAsync(request, submitted.Result, default));
+
+        Assert.Equal(GuardCodes.NotApplied, (await Confirm(submitted)).ErrorCode);
+        Assert.Empty(await _kit.History.ListAsync(_run.Incident.IncidentArmId, default));
+        Assert.Contains(_kit.Audit.Records, r => r is { Action: ActionNames.IsolateDevice, Decision: "confirm", ErrorCode: GuardCodes.NotApplied });
+    }
+
+    [Fact]
+    public async Task A_failure_is_reported_even_when_it_cant_be_noted()
+    {
+        _kit.Defender.StatusOnLook = _ => "Failed";
+        var submitted = await Submit();
+        var readOnly = new IsolateDeviceAction(_kit.Services with { Idempotency = new TakesNoWrites(_kit.Idempotency) }, _kit.DeviceGuard, _kit.Defender);
+        Assert.Equal(GuardCodes.NotApplied, (await readOnly.ConfirmAsync(Request(), submitted.Result, default))?.ErrorCode);
+    }
+
+    private ActionRequest Request() => new(_run.Incident.IncidentArmId, Isolate.TargetId, Isolate.Reason, Kit.ApproverUpn, _run.CorrelationId, _run.Playbook, Isolate.Parameters, _run.Incident);
+
+    private sealed class StopsOnRemove(IActionHistory real) : IActionHistory
+    {
+        public Task AddAsync(ActionRecord record, CancellationToken ct) => real.AddAsync(record, ct);
+        public Task<IReadOnlyList<ActionRecord>> ListAsync(string incidentArmId, CancellationToken ct) => real.ListAsync(incidentArmId, ct);
+        public Task RemoveAsync(ActionRecord record, CancellationToken ct) => throw new OperationCanceledException("The app is stopping.");
+    }
+
+    private sealed class TakesNoWrites(IIdempotencyStore real) : IIdempotencyStore
+    {
+        public Task<DoneAction?> GetAsync(string key, CancellationToken ct) => real.GetAsync(key, ct);
+        public Task SetAsync(string key, DoneAction done, CancellationToken ct) => throw new HttpRequestException("Storage is throttling.");
+        public Task RemoveAsync(string key, CancellationToken ct) => throw new HttpRequestException("Storage is throttling.");
+        public Task<bool> TryClaimAsync(string key, string owner, DateTimeOffset now, DateTimeOffset until, CancellationToken ct) => real.TryClaimAsync(key, owner, now, until, ct);
+        public Task ReleaseAsync(string key, string owner, CancellationToken ct) => real.ReleaseAsync(key, owner, ct);
     }
 }
