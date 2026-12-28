@@ -15,6 +15,9 @@ public sealed record IncidentEnrichment
     public IReadOnlyList<RelatedIncident> RelatedIncidents { get; init; } = [];
     public EmailEnrichment? Email { get; init; }
     public IReadOnlyList<InboxRuleFinding> InboxRules { get; init; } = [];
+
+    /// <summary>Accounts whose inbox rules couldn't all be read. While there are any, "nothing suspicious" isn't known.</summary>
+    public IReadOnlyList<string> InboxRulesNotRead { get; init; } = [];
     public IReadOnlyList<OAuthGrantFinding> OAuthGrants { get; init; } = [];
     public IReadOnlyList<FileEnrichment> Files { get; init; } = [];
 

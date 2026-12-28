@@ -392,6 +392,35 @@ public class SafetyRegressionTests
     }
 
     [Fact]
+    public async Task One_unreadable_mailbox_doesnt_hide_a_bad_rule_in_another()
+    {
+        _kit.MailboxRules.Unreadable.Add("user0@contoso.com");
+        _kit.MailboxRules.Rules["user2@contoso.com"] = [FakeMailboxRules.Rule("r", "x", forwardTo: ["thief@evil.example"])];
+        var found = await _kit.Workflow.PlanAsync(Input(PlaybookTypes.RespondInboxRule, Crowd(3), "found"), default);
+        Assert.Equal("user2@contoso.com", Assert.Single(found.Plan.Steps).TargetId);
+        Assert.Contains(found.Plan.Notes, n => n.StartsWith("The inbox rules of user0@contoso.com couldn't all be read", StringComparison.Ordinal));
+
+        _kit.MailboxRules.Rules.Clear();
+        var clean = await _kit.Workflow.PlanAsync(Input(PlaybookTypes.RespondInboxRule, Crowd(3), "clean"), default);
+        Assert.Contains("No suspicious inbox rules found in the mailboxes that were checked.", clean.Plan.Notes);
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(2, 2)]
+    [InlineData(7, 3)]
+    public async Task When_no_mailbox_can_be_read_nothing_is_called_clean(int people, int tried)
+    {
+        _kit.MailboxRules.Unreadable.UnionWith(Enumerable.Range(0, people).Select(i => $"user{i}@contoso.com"));
+        var plan = (await _kit.Workflow.PlanAsync(Input(PlaybookTypes.RespondInboxRule, Crowd(people), "none"), default)).Plan;
+
+        Assert.Equal(tried, _kit.MailboxRules.Listed.Count);
+        Assert.Empty(plan.Steps);
+        Assert.Contains(plan.Notes, n => n.StartsWith("Inbox rules couldn't be listed, so nothing was checked.", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan.Notes, n => n.StartsWith("No suspicious", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_comment_that_has_to_be_retried_doesnt_write_the_audit_rows_again()
     {
         var input = Input(PlaybookTypes.RespondUser, Fixtures.Incident("identity-high"));

@@ -377,8 +377,8 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         if (steps.Count == 0)
         {
             ctx.Notes.Add(incident.Enrichment?.Sources.Contains("inbox rules") == true
-                ? incident.Accounts.Count > Enrichment.AccountLimit.Max ? "No suspicious inbox rules found in the mailboxes that were checked." : "No suspicious inbox rules found."
-                : "Inbox rules couldn't be listed, so nothing was checked.");
+                ? incident.Accounts.Count > Enrichment.AccountLimit.Max || incident.Enrichment.InboxRulesNotRead.Count > 0 ? "No suspicious inbox rules found in the mailboxes that were checked." : "No suspicious inbox rules found."
+                : "Inbox rules couldn't be listed, so nothing was checked. If the mailbox is on-premises, check it there.");
         }
 
         foreach (var account in incident.Accounts)

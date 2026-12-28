@@ -297,7 +297,18 @@ public sealed class FakeMailboxRules : IMailboxRuleClient
     public Dictionary<string, string> Folders { get; } = new(StringComparer.OrdinalIgnoreCase);
     public List<(string User, string RuleId)> Deleted { get; } = [];
 
-    public Task<IReadOnlyList<InboxRule>> ListInboxRulesAsync(string userId, CancellationToken ct) =>
+    /// <summary>Users whose mailbox Graph can't read.</summary>
+    public HashSet<string> Unreadable { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public List<string> Listed { get; } = [];
+
+    public Task<IReadOnlyList<InboxRule>> ListInboxRulesAsync(string userId, CancellationToken ct)
+    {
+        Listed.Add(userId);
+        return Unreadable.Contains(userId) ? throw new HttpRequestException("404") : List(userId);
+    }
+
+    private Task<IReadOnlyList<InboxRule>> List(string userId) =>
         Task.FromResult<IReadOnlyList<InboxRule>>(Rules.TryGetValue(userId, out var r) ? [.. r] : []);
 
     public Task<string?> GetFolderNameAsync(string userId, string folderId, CancellationToken ct) => Task.FromResult(Folders.GetValueOrDefault(folderId));

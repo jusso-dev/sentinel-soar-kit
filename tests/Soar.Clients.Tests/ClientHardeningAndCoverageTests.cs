@@ -270,7 +270,8 @@ public class GraphAndDefenderCoverageTests
 
         Assert.Equal("Archive", await client.GetFolderNameAsync("u1", "f1", default));
         Assert.Null(await client.GetFolderNameAsync("u1", "missing", default));
-        Assert.Empty(await client.ListInboxRulesAsync("u1", default));
+        // No mailbox isn't the same as no rules.
+        await Assert.ThrowsAsync<ApiException>(() => client.ListInboxRulesAsync("u1", default));
         await Assert.ThrowsAsync<ApiException>(() => client.ListInboxRulesAsync("u1", default));
         await Assert.ThrowsAsync<ApiException>(() => client.ListInboxRulesAsync("u1", default));
 

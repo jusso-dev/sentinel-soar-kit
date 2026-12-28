@@ -194,6 +194,9 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
         "phishing", "spam", "fraud", "security", "password", "mfa", "helpdesk", "it support", "account", "ceo", "gift card",
     ];
 
+    /// <summary>Mailboxes that fail before one has been read, after which the rest aren't tried. Each can take minutes to time out.</summary>
+    private const int MaxFailures = 3;
+
     private static readonly string[] HidingFolders = ["archive", "junk email", "deleted items"];
 
     /// <summary>
@@ -217,7 +220,33 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
     {
         var config = options.CurrentValue;
         var findings = new List<InboxRuleFinding>();
+        var notRead = new List<string>();
+        var read = 0;
         foreach (var account in incident.Accounts.Take(AccountLimit.Max))
+        {
+            try
+            {
+                await ReadAsync(account).ConfigureAwait(false);
+                read++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && (read > 0 || notRead.Count + 1 < Math.Min(MaxFailures, incident.Accounts.Count)))
+            {
+                // One mailbox Graph can't read mustn't hide what's in the others. When none can be, it's not about the
+                // mailbox: this throws, and the source counts as not having run.
+                notRead.Add(account.Upn ?? account.TargetId);
+            }
+        }
+
+        var notes = AccountLimit.Note(incident.Accounts, "inbox rules").ToList();
+        if (notRead.Count > 0)
+        {
+            notes.Add($"The inbox rules of {string.Join(", ", notRead.Take(10))}{(notRead.Count > 10 ? $" and {notRead.Count - 10} more" : "")} couldn't all be read, so look at them by hand. "
+                + "Graph can't see a mailbox that's on-premises or has no Exchange Online licence.");
+        }
+
+        return incident.With(e => e with { InboxRules = findings, InboxRulesNotRead = notRead, Notes = [.. e.Notes, .. notes] });
+
+        async Task ReadAsync(AccountEntity account)
         {
             var folders = new Dictionary<string, string?>(StringComparer.Ordinal);
             foreach (var rule in await rules.ListInboxRulesAsync(account.TargetId, ct).ConfigureAwait(false))
@@ -232,8 +261,6 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
                 findings.Add(Assess(account.TargetId, rule, folder, OwnDomain(account, incident), config.Allowlist.Domains));
             }
         }
-
-        return incident.With(e => e with { InboxRules = findings, Notes = [.. e.Notes, .. AccountLimit.Note(incident.Accounts, "inbox rules")] });
     }
 
     /// <summary>Pure and testable: is this rule suspicious, and why.</summary>
