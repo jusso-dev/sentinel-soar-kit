@@ -494,7 +494,7 @@ The kit is watched the same way it watches the tenant: from Sentinel.
 |---|---|---|---|
 | `alert-<prefix>-logic-run-failures` | Logic App metric `WorkflowRunsCompleted`, status Failed | Any, every 5 minutes, severity 1 | Action group `ag-<prefix>-oncall` (email) |
 | `alert-<prefix>-function-exceptions` | App Insights `exceptions/count` | Above 5 in an hour (configurable), every 15 minutes, severity 2 | Same |
-| `alert-<prefix>-zero-invocations` | Log search on the Sentinel workspace | Incidents in the last day but no `IncidentHttpTrigger` invocation, hourly, severity 1, no auto-mitigate | Same |
+| `alert-<prefix>-zero-invocations` | Log search on the Sentinel workspace | Incidents in the last 4 hours but no `IncidentHttpTrigger` invocation, hourly, severity 1, no auto-mitigate | Same |
 | `alert-<prefix>-playbook-rejected` | Log search on the Sentinel workspace | Function app logged a rejected JSON playbook or unreadable bundle, hourly, severity 2, no auto-mitigate | Same |
 | `alert-<prefix>-lock-removed` | Activity log on the SOAR resource group | Any succeeded `Microsoft.Authorization/locks/delete` operation | Same |
 | SOAR: automation attempted an action on a protected target | `SoarAudit_CL`, `ErrorCode == "protected"` | 15 minutes, High | Sentinel incident |

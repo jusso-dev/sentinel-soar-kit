@@ -1,7 +1,7 @@
 // Azure Monitor alerts (DESIGN.md 15) to the MSP on-call action group:
 //   1. Logic App run failures (any).
 //   2. Function exceptions above a threshold.
-//   3. Zero responder invocations in 24 hours while incidents exist (broken wiring).
+//   3. Zero responder invocations in 4 hours while incidents exist (broken wiring).
 //   4. A JSON playbook the responder can't run, or a bundle it can't read.
 // Approval timeouts aren't alerted here: the orchestration comments on the incident and pages on-call itself.
 //
@@ -117,7 +117,9 @@ resource functionExceptions 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   }
 }
 
-// Fires when incidents were created in the last 24 hours but the responder's incident trigger never ran.
+// Fires when incidents were created in the last 4 hours but the responder's incident trigger never ran. It used to take a
+// whole day without a call, so a break at noon was found at noon the next day. The last half hour doesn't count: those
+// incidents, or the log of their calls, may still be on the way.
 // Every new incident runs the notify playbook (automation rule order 2), so this means broken wiring.
 // To verify: Flex Consumption emits FunctionAppLogs with AppName and FunctionName.
 resource zeroInvocations 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = {
@@ -125,22 +127,22 @@ resource zeroInvocations 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = {
   location: location
   tags: tags
   properties: {
-    displayName: 'SOAR responder: no invocations in 24h while incidents exist'
+    displayName: 'SOAR responder: no invocations in 4h while incidents exist'
     description: 'Incidents were created but the responder received none (DESIGN.md 15). Check automation rules, Logic App runs, the Sentinel connection and the Function app.'
     severity: 1
     enabled: handlesIncidents
     scopes: [ sentinelWorkspaceResourceId ]
     evaluationFrequency: 'PT1H'
-    windowSize: 'P1D'
+    windowSize: 'PT4H'
     autoMitigate: false
     criteria: {
       allOf: [
         {
           query: replace('''
-let incidents = toscalar(SecurityIncident | where CreatedTime > ago(24h) | summarize dcount(IncidentName));
+let incidents = toscalar(SecurityIncident | where CreatedTime between (ago(4h) .. ago(30m)) | summarize dcount(IncidentName));
 // The empty datatable keeps the query valid before FunctionAppLogs exists (first deployment).
 let invocations = toscalar(union isfuzzy=true (datatable(TimeGenerated: datetime, AppName: string, FunctionName: string)[]), FunctionAppLogs
-    | where TimeGenerated > ago(24h)
+    | where TimeGenerated > ago(4h)
     | where AppName =~ "__APP_NAME__"
     | where FunctionName == "IncidentHttpTrigger"
     | count);

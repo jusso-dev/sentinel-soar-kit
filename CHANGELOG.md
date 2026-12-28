@@ -34,6 +34,7 @@ The last two go to the priority channel for a High incident and the SOC channel 
 
 ### Fixed
 
+- If incidents stop reaching the kit, on-call hears within about five hours. The alert used to wait for a whole day without a single call.
 - A quick win that a client's config doesn't mention is on, but `Grant-AppRoles.ps1` and the deployment's role check took it for off. Its actions then failed for lack of permission, and nothing said why. Run `Grant-AppRoles.ps1` again if a config leaves any out, or set those to `false`.
 - The deployment smoke test sent the SOC a Teams card about a High incident that didn't exist, the first time a client was deployed. It sends none now.
 - A deployment stops if a release's tag was moved to another commit after the release was built. It used to mix the two.

@@ -1200,7 +1200,7 @@ We believe the old Defender for Endpoint "evaluation lab" is no longer offered, 
 ### Monitoring and alerts
 
 - Application Insights (workspace-based, into the client's workspace) for traces, dependencies and failures.
-- Azure Monitor alerts to the MSP on-call channel for: Logic App run failures (any), Function exceptions above a threshold, and zero responder invocations in 24 hours when incidents exist (broken wiring). An approval nobody answered is a Teams card instead (section 5.5), because it needs the SOC, not the platform team.
+- Azure Monitor alerts to the MSP on-call channel for: Logic App run failures (any), Function exceptions above a threshold, and zero responder invocations in 4 hours when incidents exist (broken wiring). An approval nobody answered is a Teams card instead (section 5.5), because it needs the SOC, not the platform team.
 - Sentinel analytics rules on `SoarAudit_CL` (section 9.5).
 - A small Sentinel workbook: actions per day, approvals vs denials, mean time to contain, skipped-protected count.
 

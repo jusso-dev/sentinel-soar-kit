@@ -461,7 +461,7 @@ with diagram("13-observability", "Observability: logs, audit, alerts and detecti
     with Cluster("Azure Monitor alerts  ->  ag-soar-oncall (email)", graph_attr=RG):
         a1 = Alerts("logic-run-failures\nany failed run, 5 min, sev 1")
         a2 = Alerts("function-exceptions\n> 5 per hour, sev 2")
-        a3 = Alerts("zero-invocations\nincidents but no\nIncidentHttpTrigger, 1 d, sev 1")
+        a3 = Alerts("zero-invocations\nincidents but no\nIncidentHttpTrigger, 4 h, sev 1")
     soc = Teams("SOC: new SOAR\nincident")
 
     [func, logic, others] >> diag >> ws
