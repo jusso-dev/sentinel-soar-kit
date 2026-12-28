@@ -28,6 +28,7 @@ public class OpenRunTests
         ["user-approved"] = ("identity-high", PlaybookTypes.RespondUser, [Yes]),
         ["user-nobody-answered"] = ("identity-high", PlaybookTypes.RespondUser, [null]),
         ["user-outsider-first"] = ("identity-high", PlaybookTypes.RespondUser, [Outsider, Yes]),
+        ["user-card-not-posted"] = ("identity-high", PlaybookTypes.RespondUser, [new(false, "") { NotPosted = true }]),
         ["device-approved"] = ("device-malware", PlaybookTypes.RespondDevice, [Yes]),
         ["email-approved"] = ("phish-user-reported", PlaybookTypes.RespondEmail, [Yes]),
         ["notify"] = ("identity-high", PlaybookTypes.Notify, []),

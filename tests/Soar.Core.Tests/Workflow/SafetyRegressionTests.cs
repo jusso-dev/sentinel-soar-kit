@@ -95,6 +95,25 @@ public class SafetyRegressionTests
         Assert.Empty(_kit.Identity.Calls);
     }
 
+    [Fact]
+    public async Task A_card_teams_did_not_take_is_reported_at_once_and_can_be_asked_again()
+    {
+        var input = Input(PlaybookTypes.RespondUser, Fixtures.Incident("identity-high"));
+        // Even if it claims to be an approval as well.
+        var ops = new Ops(_kit, Yes with { NotPosted = true });
+        var outcomes = await IncidentWorkflow.RunAsync(input, "inst", ops);
+
+        var step = Assert.Single(outcomes, o => o.Step.ActionName == ActionNames.DisableUser);
+        Assert.Equal((ActionStatus.Failed, NotDoneCard.ApprovalRequestFailed), (step.Result.Status, step.Result.ErrorCode));
+        Assert.DoesNotContain(_kit.Identity.Calls, c => c.StartsWith("enabled", StringComparison.Ordinal));
+        Assert.Contains("nobody was asked", Assert.Single(_kit.Notifications.Posted).Card.ToJsonString(), StringComparison.Ordinal);
+
+        var again = new Ops(_kit, Yes);
+        await IncidentWorkflow.RunAsync(Input(PlaybookTypes.RespondUser, Fixtures.Incident("identity-high"), "second"), "second", again);
+        Assert.Single(again.Asked);
+        Assert.Contains($"enabled=False:{Kit.AliceId}", _kit.Identity.Calls);
+    }
+
     // ----- Approval cards -----
 
     /// <summary>Going over the cap is what sends a long plan to approvers, so a long plan is exactly when the list matters.</summary>

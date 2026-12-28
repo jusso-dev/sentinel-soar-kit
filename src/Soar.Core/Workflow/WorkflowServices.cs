@@ -374,6 +374,24 @@ public sealed class WorkflowServices(
             {
                 logger.LogError(ex, "Audit write failed for {Action} on {Target} ({CorrelationId})", o.Step.ActionName, o.Step.TargetId, input.Workflow.CorrelationId);
             }
+
+            if (o.Result.ErrorCode == NotDoneCard.ApprovalRequestFailed && o.Step.Undo is null)
+            {
+                await ForgetAskedAsync(input.Workflow, o.Step, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>Nobody saw the card, so another run may ask.</summary>
+    private async Task ForgetAskedAsync(WorkflowInput run, PlannedStep step, CancellationToken ct)
+    {
+        try
+        {
+            await ledger.ClearAskedAsync(KeyOf(run, step), run.InstanceId ?? run.CorrelationId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Couldn't record that approvers weren't asked about {Action} on {Target}", step.ActionName, step.TargetId);
         }
     }
 }

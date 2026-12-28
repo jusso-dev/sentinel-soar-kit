@@ -253,7 +253,7 @@ Body: the Sentinel incident trigger payload, unchanged. `playbookType` is one of
 
 ### `POST /api/approvals/{instanceId}`
 
-Body: `{"approved": true, "responderUpn": "user@tenant", "comment": "optional", "cardId": "1.1"}` (max 64 KiB UTF-8 bytes, including chunked streams; returns 413 if larger). Returns 202, or 404 when no orchestration with that ID is waiting. The responder re-checks the approver before acting. An answer whose `cardId` isn't the open card's is ignored; one without a `cardId` counts for the open card.
+Body: `{"approved": true, "responderUpn": "user@tenant", "comment": "optional", "cardId": "1.1"}` (max 64 KiB UTF-8 bytes, including chunked streams; returns 413 if larger). Returns 202, or 404 when no orchestration with that ID is waiting. The responder re-checks the approver before acting. An answer whose `cardId` isn't the open card's is ignored; one without a `cardId` counts for the open card. `{"notPosted": true, "cardId": "1.1"}` says that Teams didn't take the card: the run stops waiting, and nothing is approved whatever else the body says.
 
 ### Approval workflow request
 

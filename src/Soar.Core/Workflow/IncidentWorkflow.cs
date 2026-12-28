@@ -286,6 +286,12 @@ public static class IncidentWorkflow
                 return Skip(steps, GuardCodes.TimedOut, $"No approval within {timeout}. No action taken.");
             }
 
+            if (decision.NotPosted)
+            {
+                // The usual cause is an expired Teams connection. Waiting the rest of the time would only delay telling somebody.
+                return Fail(steps, NotDoneCard.ApprovalRequestFailed, "Teams didn't take the approval card, so nobody was asked. No action taken.");
+            }
+
             var check = await ops.ValidateApprovalAsync(new(decision, steps)).ConfigureAwait(true);
             if (check.Valid)
             {

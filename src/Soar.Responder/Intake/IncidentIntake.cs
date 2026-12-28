@@ -212,7 +212,12 @@ public sealed class IncidentIntake(
             return caller;
         }
 
-        if (decision is null || string.IsNullOrWhiteSpace(decision.ResponderUpn))
+        if (decision is { NotPosted: true })
+        {
+            // Whatever else it says, this approves nothing.
+            decision = new(false, "") { NotPosted = true, CardId = decision.CardId };
+        }
+        else if (decision is null || string.IsNullOrWhiteSpace(decision.ResponderUpn))
         {
             return new(400, "Body must have approved and responderUpn.");
         }

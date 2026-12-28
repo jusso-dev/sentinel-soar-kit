@@ -13,6 +13,9 @@ public sealed record ApprovalDecision(bool Approved, string ResponderUpn, string
 {
     /// <summary>The <see cref="ApprovalRequest.CardId"/> this answers. Null from an approval workflow deployed before cards had one.</summary>
     public string? CardId { get; init; }
+
+    /// <summary>Teams didn't take the card, so nobody was asked. Not a decision by anyone.</summary>
+    public bool NotPosted { get; init; }
 }
 
 /// <summary>What the orchestration sends to <c>la-approval</c> to post a Teams card.</summary>

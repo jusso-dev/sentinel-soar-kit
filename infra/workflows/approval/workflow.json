@@ -196,6 +196,65 @@
         "inputs": {
           "runStatus": "Succeeded"
         }
+      },
+      "Tell_responder_not_posted": {
+        "type": "Http",
+        "runAfter": {
+          "Post_adaptive_card_and_wait_for_a_response": [
+            "Failed"
+          ]
+        },
+        "inputs": {
+          "method": "POST",
+          "uri": "@{parameters('responderBaseUrl')}/api/approvals/@{encodeUriComponent(triggerBody()?['instanceId'])}",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "notPosted": true,
+            "cardId": "@triggerBody()?['cardId']"
+          },
+          "authentication": {
+            "type": "ManagedServiceIdentity",
+            "audience": "@parameters('responderAudience')"
+          },
+          "retryPolicy": {
+            "type": "exponential",
+            "count": 4,
+            "interval": "PT10S",
+            "minimumInterval": "PT5S",
+            "maximumInterval": "PT2M"
+          }
+        },
+        "limit": {
+          "timeout": "PT5M"
+        },
+        "runtimeConfiguration": {
+          "secureData": {
+            "properties": [
+              "inputs",
+              "outputs"
+            ]
+          }
+        },
+        "operationOptions": "DisableAsyncPattern"
+      },
+      "Terminate_not_posted": {
+        "type": "Terminate",
+        "runAfter": {
+          "Tell_responder_not_posted": [
+            "Succeeded",
+            "Failed",
+            "TimedOut"
+          ]
+        },
+        "inputs": {
+          "runStatus": "Failed",
+          "runError": {
+            "code": "TeamsPostFailed",
+            "message": "The approval card was not posted, so nobody was asked. The usual cause is the teams connection."
+          }
+        }
       }
     },
     "outputs": {}

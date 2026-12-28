@@ -871,6 +871,14 @@ public sealed partial class InfraContractTests
                 Assert.Equal("ManagedServiceIdentity", (string?)callback["inputs"]?["authentication"]?["type"]);
                 Assert.Equal("@parameters('responderAudience')", (string?)callback["inputs"]?["authentication"]?["audience"]);
 
+                // The responder would wait for hours for an answer to a card nobody saw.
+                var notPosted = actions["Tell_responder_not_posted"]?.AsObject();
+                Assert.NotNull(notPosted);
+                Assert.Equal("Failed", (string?)notPosted["runAfter"]?["Post_adaptive_card_and_wait_for_a_response"]?.AsArray().Single());
+                Assert.Equal(callback["inputs"]?["uri"]?.ToString(), notPosted["inputs"]?["uri"]?.ToString());
+                Assert.Equal(callback["inputs"]?["authentication"]?.ToJsonString(), notPosted["inputs"]?["authentication"]?.ToJsonString());
+                Assert.Equal(["notPosted", "cardId"], notPosted["inputs"]!["body"]!.AsObject().Select(p => p.Key));
+
                 var waitAction = actions["Post_adaptive_card_and_wait_for_a_response"]?.AsObject();
                 Assert.NotNull(waitAction);
                 var waitTimeout = (string?)waitAction["limit"]?["timeout"] ?? "";

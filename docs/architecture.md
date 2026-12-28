@@ -393,7 +393,7 @@ There is one orchestration per incident, playbook and set of alerts. The instanc
 
 4. **Approval rounds** (up to 3) for the collected steps, against one deadline (30 minutes for High, 4 hours otherwise, `Soar:Approvals`):
    - `RequestApprovalActivity` posts the card through the `approval` workflow with the time left (at most 20 steps per card, posted one card at a time against the shared deadline). If posting fails, its `asked-` lease is released so another run or retry can ask, and every gated step on that card is recorded as Failed `approval-request-failed`.
-   - The orchestration waits on `WaitForExternalEvent("ApprovalDecision")`. A timeout skips every gated step with `timed-out`; no action is taken.
+   - The orchestration waits on `WaitForExternalEvent("ApprovalDecision")`. A timeout skips every gated step with `timed-out`; no action is taken. When Teams didn't take the card, the `approval` workflow says so and the steps end as `approval-request-failed` at once.
    - `ValidateApprovalActivity` re-checks the approver in Entra (section 6, step 8). A response from a non-approver, from a target of the card, or a failed approver lookup (`guard-error`) re-posts the card for the remaining time (up to 3 rounds); any other refusal skips every gated step with its code (default `denied`).
    - Approved steps run in order with `ApprovedBy` set to the approver's UPN.
 5. **`AuditNotRunActivity`** writes one audit row for every step that never ran (`skip:<code>` or `fail:<code>`), separated so a retried comment never duplicates audit rows; **`WriteBackActivity`** then writes the incident comment and the labels. A label failure is logged, not fatal.

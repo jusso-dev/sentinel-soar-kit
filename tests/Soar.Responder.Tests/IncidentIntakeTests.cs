@@ -151,6 +151,18 @@ public class IncidentIntakeTests
         Assert.Equal(202, (await Intake.AcceptIncidentAsync(null, PlaybookTypes.Notify, Fixtures.Json("identity-high"), default)).StatusCode);
     }
 
+    /// <summary>It needs nobody's name, and it approves nothing whatever else it says.</summary>
+    [Fact]
+    public async Task A_card_that_was_not_posted_is_passed_on_and_approves_nothing()
+    {
+        var started = await Intake.AcceptIncidentAsync(Valid, PlaybookTypes.RespondUser, Fixtures.Json("identity-high"), default);
+
+        var result = await Intake.AcceptApprovalAsync(Valid, started.InstanceId!, new(true, Kit.ApproverUpn) { NotPosted = true, CardId = "1.1" }, default);
+
+        Assert.Equal(202, result.StatusCode);
+        Assert.Equal(new ApprovalDecision(false, "") { NotPosted = true, CardId = "1.1" }, Assert.Single(_gateway.Raised).Item2);
+    }
+
     [Fact]
     public async Task Approval_is_forwarded_to_a_running_orchestration()
     {
