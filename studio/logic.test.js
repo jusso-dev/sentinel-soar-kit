@@ -367,12 +367,16 @@ test('the page and the real engine refuse the same mistakes', { skip: noEngine }
     'trigger-list': { trigger: { severity: 'High' } },
     'trigger-blank': { trigger: { severity: ['High'], tagged: ['x', ' '] } },
     'trigger-blank-not': { trigger: { severity: ['High'], notTagged: [' '] } },
+    // Somebody had the page write a test, and then removed what it was about.
+    'test-of-removed-step': { tests: [{ name: 't', incident: { alertName: 'a' }, expect: { approval: ['disable-user'] } }] },
+    'test-of-removed-lookup': { tests: [{ name: 't', incident: { alertName: 'a' }, given: { 'lookup.gone.rows': 3 }, expect: { automatic: ['revoke-sessions'] } }] },
   };
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'studio-'));
   try {
     fs.mkdirSync(path.join(dir, 'playbooks'));
     const make = (id, change) => ({ id, name: 'A', description: 'd', owner: 'o', trigger: { everyIncident: true }, steps: [step], ...change });
-    const all = { ...wrong, fine: { lookups: [{ ...q, query: "SigninLogs\n| where bag['resource'] in ('a', 'b') and note == @'it''s'" }] } };
+    const all = { ...wrong, fine: { lookups: [{ ...q, query: "SigninLogs\n\n| where bag['resource'] in ('a', 'b') and note == @'it''s'" }],
+      tests: [{ name: 't', incident: { alertName: 'a', accounts: ['alice@contoso.com'] }, given: { 'lookup.q.rows': 3, 'user.riskLevel': 'high' }, expect: { automatic: ['revoke-sessions'] } }] } };
     for (const [id, change] of Object.entries(all)) fs.writeFileSync(path.join(dir, 'playbooks', `${id}.json`), logic.toJson(make(id, change)));
     const { playbooks } = JSON.parse(spawnSync(dotnet, [soarDll, 'check', '--root', dir, '--json'], { encoding: 'utf8' }).stdout);
     assert.equal(playbooks.length, Object.keys(all).length);

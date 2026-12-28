@@ -249,6 +249,7 @@
       : 'A test is an example incident and what should happen. It needs one before it can run in Enforce.';
     $('write-test').disabled = problems.length > 0;
     $('write-test').textContent = tests ? 'Add another' : 'Write a test for me';
+    $('remove-tests').hidden = !tests;
     for (const id of ['github', 'copy', 'download']) $(id).disabled = problems.length > 0;
     $('json').textContent = L.toJson(playbook);
     try { localStorage.setItem(SAVE, JSON.stringify({ playbook, idTouched, repo: $('repo').value })); } catch { /* Private window: nothing is kept. */ }
@@ -284,6 +285,13 @@
     for (let n = 2, name = test.name; names.has(test.name); n++) test.name = `${name} ${n}`;
     playbook.tests = [...(playbook.tests || []), test];
     drawSummary();
+  });
+  $('remove-tests').addEventListener('click', () => {
+    if (!confirm('Remove every test from this playbook? You can write new ones here.')) return;
+    delete playbook.tests;
+    drawSummary();
+    // The button that was pressed is gone, and the other one is off while something needs fixing.
+    ($('write-test').disabled ? $('add-step') : $('write-test')).focus();
   });
   $('repo').addEventListener('input', () => {
     if (/^[\w.-]+\/[\w.-]+$/.test($('repo').value.trim()) || !$('repo').value.trim()) $('repo').removeAttribute('aria-invalid');

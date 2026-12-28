@@ -553,6 +553,16 @@
       if (typeof s.because === 'string' && s.because.trim().length > 500) add(where, `Reason is ${s.because.trim().length} characters. The most is 500.`);
       checkText(where, s.because);
     });
+    // Tests written before the steps were changed. The pull request check refuses these.
+    for (const t of (Array.isArray(p.tests) ? p.tests : []).filter(isPlainObject)) {
+      const expected = isPlainObject(t.expect) ? ['automatic', 'approval'].flatMap(k => (Array.isArray(t.expect[k]) ? t.expect[k] : [])) : [];
+      const gone = [
+        ...[...new Set(expected)].filter(a => !p.steps.some(s => isPlainObject(s) && s.do === a)).map(a => `expects ${quote(a)}, and no step does that now`),
+        ...Object.keys(isPlainObject(t.given) ? t.given : {}).filter(f => /^lookup\./.test(f) && !(Array.isArray(p.lookups) ? p.lookups : []).some(l => isPlainObject(l) && f.startsWith(`lookup.${l.name}.`)))
+          .map(f => `uses ${quote(f)}, and that lookup is gone`),
+      ];
+      for (const why of gone) add('tests', `The test ${quote(t.name)} ${why}. Remove the tests, then write a new one.`);
+    }
     return found;
   }
 
