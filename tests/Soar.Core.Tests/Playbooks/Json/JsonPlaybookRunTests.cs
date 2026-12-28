@@ -356,6 +356,37 @@ public class JsonPlaybookRunTests
     }
 
     [Fact]
+    public async Task Undo_names_the_other_incidents_that_rely_on_it()
+    {
+        _kit.Use(Playbook("""{ "do": "force-password-change" }, { "do": "disable-user" }"""));
+        await Run("identity-high", "travel", Approved);
+        // The other incident knew the account by its sign-in name.
+        _kit.SentinelLogs.Respond = q => q.Contains("let undoing", StringComparison.Ordinal)
+            ? [new() { ["ActionName"] = "disable-user", ["Target"] = Kit.AliceUpn, ["IncidentName"] = "b", ["IncidentNumber"] = 12, ["Status"] = "Active" }]
+            : [];
+
+        var (_, ops) = await Run("identity-high", PlaybookTypes.RespondUndo, decision: null);
+
+        var steps = Assert.Single(ops.Asked).Steps;
+        Assert.Contains("incident 12 (Active) also relies on this", Assert.Single(steps, s => s.ActionName == ActionNames.DisableUser).Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("relies", Assert.Single(steps, s => s.ActionName == ActionNames.ForcePasswordChange).Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Undo_says_when_nobody_could_look_for_other_incidents()
+    {
+        _kit.Use(Playbook("""{ "do": "disable-user" }"""));
+        await Run("identity-high", "travel", Approved);
+        _kit.SentinelLogs.Throw = new HttpRequestException("down");
+
+        var (_, ops) = await Run("identity-high", PlaybookTypes.RespondUndo, decision: null);
+
+        var asked = Assert.Single(ops.Asked);
+        Assert.Single(asked.Steps);
+        Assert.Contains(asked.Notes, n => n.StartsWith("Couldn't check whether other incidents rely on this", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_step_with_a_cap_and_an_undo_survives_durable_serialisation()
     {
         _kit.Use(Playbook("""{ "do": "disable-user" }"""), SoarMode.ApprovalOnly);

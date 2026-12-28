@@ -874,7 +874,7 @@ public class WorkflowAndReportsHardeningTests
     public async Task Undo_planner_skips_ledger_when_no_alerts_and_deduplicates_merged_records()
     {
         var ledger = Substitute.For<IAlertLedger>();
-        var planner = new UndoPlanner(_kit.History, _kit.Actions, ledger);
+        var planner = new UndoPlanner(_kit.History, _kit.Actions, ledger, _kit.SentinelLogs, _kit.Directory, NullLogger<UndoPlanner>.Instance);
 
         var noAlerts = Fixtures.Incident("identity-high") with { Alerts = [] };
         var emptyPlan = await planner.PlanAsync(noAlerts, default);
@@ -893,7 +893,7 @@ public class WorkflowAndReportsHardeningTests
             .Returns([new HandledAlert("a1", PlaybookTypes.RespondUser, otherArmId, "inst", "corr-1")]);
 
         var withAlert = Fixtures.Incident("identity-high") with { Alerts = [new("a1", "Alert")] };
-        var plan = await new UndoPlanner(dupHistory, _kit.Actions, ledger).PlanAsync(withAlert, default);
+        var plan = await new UndoPlanner(dupHistory, _kit.Actions, ledger, _kit.SentinelLogs, _kit.Directory, NullLogger<UndoPlanner>.Instance).PlanAsync(withAlert, default);
         var step = Assert.Single(plan.Steps);
         Assert.Contains("Done earlier", step.Reason, StringComparison.Ordinal);
     }
@@ -951,7 +951,7 @@ public class WorkflowAndReportsHardeningTests
         var badIncidents = new FakeIncidentWriter { ThrowOnLabels = new InvalidOperationException("label fail") };
 
         var wf = new WorkflowServices(_kit.Decisions, _kit.Actions, _kit.Enrichment, badIncidents, badApprovals, _kit.Options,
-            badAudit, _kit.Time, _kit.Services.Build, _kit.JsonPlaybooks, new UndoPlanner(_kit.History, _kit.Actions, badLedger),
+            badAudit, _kit.Time, _kit.Services.Build, _kit.JsonPlaybooks, new UndoPlanner(_kit.History, _kit.Actions, badLedger, _kit.SentinelLogs, _kit.Directory, NullLogger<UndoPlanner>.Instance),
             new AlertEntityScope(_kit.SentinelLogs, NullLogger<AlertEntityScope>.Instance),
             new PilotScope(_kit.Directory, _kit.Defender, _kit.Options, NullLogger<PilotScope>.Instance),
             _kit.Idempotency, badLedger, NullLogger<WorkflowServices>.Instance);

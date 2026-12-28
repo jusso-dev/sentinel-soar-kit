@@ -224,6 +224,36 @@ public static class SentinelQueries
     private static string NotApplied(TimeSpan window) =>
         $"""let notApplied = SoarAudit_CL | where TimeGenerated > ago({Kql.Minutes(window)}) and ErrorCode == "{GuardCodes.NotApplied}" | project CorrelationId, IdempotencyKey, Result = "Succeeded" | distinct CorrelationId, IdempotencyKey, Result;""";
 
+    /// <summary>
+    /// Other incidents that count on what an undo would lift: the kit did the same to the same target for them, or found it done
+    /// already. Not when it was undone since, nor when they were closed as a false alarm.
+    /// </summary>
+    public static string AlsoRelyingOn(IReadOnlyCollection<string> incidentArmIds, IReadOnlyCollection<string> actions, IReadOnlyCollection<string> targets, TimeSpan window) =>
+        $"""
+        {Kql.Let("mine", incidentArmIds.Select(i => i.ToLowerInvariant()).ToArray())}
+        {Kql.Let("undoing", actions.ToArray())}
+        {Kql.Let("targets", targets.Select(t => t.ToLowerInvariant()).ToArray())}
+        {NotApplied(window)}
+        let rows = materialize(SoarAudit_CL
+            | where TimeGenerated > ago({Kql.Minutes(window)})
+            | extend _target = tolower(Target), _action = tostring(split(Action, ":")[0])
+            | where _target in (targets) and _action in (undoing)
+            | join kind=leftanti notApplied on CorrelationId, IdempotencyKey, Result);
+        let lifted = rows | where Action endswith ":rollback" and Result == "Succeeded" | summarize LiftedAt = max(TimeGenerated) by _action, _target;
+        rows
+        | where Action == _action and tolower(IncidentId) !in (mine)
+        | where Result == "Succeeded" or ErrorCode in ("{GuardCodes.AlreadySet}", "{GuardCodes.AlreadyPending}")
+        | join kind=leftouter lifted on _action, _target
+        | where isnull(LiftedAt) or TimeGenerated > LiftedAt
+        | extend IncidentName = tolower(tostring(split(IncidentId, "/")[-1]))
+        | distinct IncidentName, _action, _target
+        | join kind=leftouter (SecurityIncident | summarize arg_max(TimeGenerated, IncidentNumber, Status, Classification) by IncidentName = tolower(IncidentName)) on IncidentName
+        | where not(Status =~ "Closed" and Classification in~ ("FalsePositive", "BenignPositive"))
+        | project ActionName = _action, Target = _target, IncidentName, IncidentNumber, Status
+        | order by IncidentNumber desc
+        | take 500
+        """;
+
     /// <summary>Audit rows for the weekly report (DESIGN.md 7.11). Columns as in DESIGN.md 9.5.</summary>
     public static string AuditSummary(TimeSpan window) =>
         $"""

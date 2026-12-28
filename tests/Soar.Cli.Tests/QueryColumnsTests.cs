@@ -58,6 +58,7 @@ public sealed partial class QueryColumnsTests
             { "alert entities", SentinelQueries.AlertEntities(["id"], week) },
             { "audit summary", SentinelQueries.AuditSummary(week) },
             { "health", SentinelQueries.Health(week) },
+            { "also relying", SentinelQueries.AlsoRelyingOn(["/i"], ["disable-user"], ["a@contoso.com"], week) },
             { "blocks ending", SentinelQueries.BlocksEnding(30) },
             { "incident summary", SentinelQueries.IncidentSummary(week) },
         };

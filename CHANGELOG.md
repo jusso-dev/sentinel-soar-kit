@@ -101,3 +101,4 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - Copies of a phish in the Junk folder were left out: the comment didn't count them, they weren't removed, and people who clicked in one weren't followed up. They're treated like the ones in the inbox now, so `phishing.maxCopies` can be reached sooner.
 - If the answer to deleting an inbox rule got lost, the kit called it failed, and the rule's definition, which an administrator needs to recreate it, was gone. The definition is in the comment now.
 - The same for blocking an indicator and removing an app's consent: they were called failed, and undo didn't know about them. Undo also said "failed" when the user had the same consent again already.
+- Undo lifted a containment that another incident relied on without saying so. The approval card now names those incidents.

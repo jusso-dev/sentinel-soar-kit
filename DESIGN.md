@@ -290,6 +290,8 @@ Sentinel's API has a condition on an alert's name (`IncidentAlertTitle`), but on
 
 **Known gap.** If an incident is merged while its approval card is open, the outcome comment goes on the old, closed one. The audit table and undo are unaffected.
 
+**One target, two incidents.** An account or device is contained or it isn't, whichever incident asked. Undo therefore lifts it for every incident. It isn't refused, because it can be urgent and a person approves it, but the card names the other incidents that rely on it (default chosen Dec 2026).
+
 ## 6. Initial playbook catalogue
 
 "Auto" means runs without a human. "Approval" means a Teams approval is required first. All actions pass the safety guards in section 9 before running.
