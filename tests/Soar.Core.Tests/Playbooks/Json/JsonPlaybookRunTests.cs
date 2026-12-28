@@ -176,7 +176,7 @@ public class JsonPlaybookRunTests
         // Nor is it promised when nobody knows whether it was done.
         _kit.Identity.ThrowOnCall = new HttpRequestException("The connection was closed.");
         var unsure = await new Soar.Core.Actions.Users.ForcePasswordChangeAction(services, _kit.IdentityGuard, _kit.Identity).ExecuteAsync(Kit.Request(Kit.AliceId, Kit.ApproverUpn), default);
-        Assert.EndsWith("It may have been done anyway.", unsure.Message, StringComparison.Ordinal);
+        Assert.StartsWith("It may have been done anyway. ", unsure.Message, StringComparison.Ordinal);
         _kit.Identity.ThrowOnCall = null;
 
         Assert.Equal(ActionStatus.Succeeded, (await action.RollbackAsync(new ActionRecord(Kit.IncidentArmId, ActionNames.DisableUser, Kit.AliceId, null, "c", Key: "k"), default)).Status);

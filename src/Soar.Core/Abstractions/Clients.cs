@@ -141,6 +141,7 @@ public enum EmailRemediationAction
     SoftDelete,
     MoveToInbox,
     MoveToJunk,
+    MoveToDeletedItems,
 }
 
 /// <summary>An API error that says whether anything can have happened.</summary>

@@ -102,7 +102,7 @@ public static class NotDoneCard
         {
             message.Add(undo
                 ? "What's below wasn't undone. If it still needs to be, run the undo playbook again."
-                : "What's below wasn't done, and this playbook won't try again. If it's still needed, do it in the Defender or Entra portal.");
+                : $"What's below wasn't done{(Any(Why.Failed) ? ", or the kit couldn't tell" : "")}, and this playbook won't try again. If it's still needed, do it in the Defender or Entra portal.");
         }
 
         // The incident's comment lists every action. This is enough to see what's at stake.

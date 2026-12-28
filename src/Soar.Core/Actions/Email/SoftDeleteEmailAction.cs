@@ -14,28 +14,39 @@ public sealed class SoftDeleteEmailAction(ActionServices services, IEmailRemedia
 {
     public const string RecipientsParameter = "recipients";
     public const string FromParameter = "from";
+    private const string Inbox = "Inbox";
     private const string Junk = "Junk";
+    private const string Deleted = "Deleted items";
 
     /// <summary>
-    /// The parameters of the steps that remove one message: one step for the copies in Junk, if any, and one for the rest. Undo
-    /// then puts each back with a call of its own. A phish mustn't go from Junk to the inbox because somebody undid something.
+    /// The search for copies didn't say. It leaves out mail that Defender has removed already, so that's often the reason, and
+    /// putting such a mail in the inbox would undo Defender's work and not the kit's.
+    /// </summary>
+    public const string Unknown = "Unknown";
+
+    /// <summary>
+    /// The parameters of the steps that remove one message: one step for each folder its copies were in. Undo then puts each
+    /// back with a call of its own. A phish mustn't get to the inbox because somebody undid something.
     /// </summary>
     public static IEnumerable<Dictionary<string, string>> ByFolder(string messageId, IEnumerable<string> recipients, IEnumerable<EmailCopy> copies)
     {
-        var junk = copies.Where(c => string.Equals(c.NetworkMessageId, messageId, StringComparison.OrdinalIgnoreCase)
-                && c.DeliveryLocation?.Contains(Junk, StringComparison.OrdinalIgnoreCase) == true)
-            .Select(c => c.Recipient).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var folder in recipients.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).GroupBy(junk.Contains).OrderBy(g => g.Key))
-        {
-            var parameters = new Dictionary<string, string> { [RecipientsParameter] = string.Join(',', folder) };
-            if (folder.Key)
-            {
-                parameters[FromParameter] = Junk;
-            }
-
-            yield return parameters;
-        }
+        var folders = copies.Where(c => string.Equals(c.NetworkMessageId, messageId, StringComparison.OrdinalIgnoreCase))
+            .GroupBy(c => c.Recipient, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => FolderOf(g.First().DeliveryLocation), StringComparer.OrdinalIgnoreCase);
+        return recipients.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)
+            .GroupBy(r => folders.GetValueOrDefault(r, Unknown)).OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => g.Key == Inbox
+                ? new Dictionary<string, string> { [RecipientsParameter] = string.Join(',', g) }
+                : new() { [RecipientsParameter] = string.Join(',', g), [FromParameter] = g.Key });
     }
+
+    // LatestDeliveryLocation: "Inbox/folder", "Junk folder", "Deleted items", "Quarantine", "On-premises/external" and so on.
+    private static string FolderOf(string? location) =>
+        location is null ? Unknown
+        : location.Contains("junk", StringComparison.OrdinalIgnoreCase) ? Junk
+        : location.Contains("deleted", StringComparison.OrdinalIgnoreCase) ? Deleted
+        : location.Contains("inbox", StringComparison.OrdinalIgnoreCase) ? Inbox
+        : Unknown;
 
     public override string Name => ActionNames.SoftDeleteEmail;
     public override bool CanUndo => true;
@@ -87,12 +98,35 @@ public sealed class SoftDeleteEmailAction(ActionServices services, IEmailRemedia
             return ActionResult.Skipped("No valid recipients recorded, so there's nothing to restore.", GuardCodes.InvalidTarget);
         }
 
-        var junk = record.Parameters?.GetValueOrDefault(FromParameter) == Junk;
+        var from = record.Parameters?.GetValueOrDefault(FromParameter) ?? Inbox;
+        if (from == Unknown)
+        {
+            return ActionResult.Skipped("The kit doesn't know which folder this mail was in, so it isn't moved.", GuardCodes.NotFound);
+        }
+
         var tracking = await email.RemediateAsync(
-            record.TargetId, recipients, junk ? EmailRemediationAction.MoveToJunk : EmailRemediationAction.MoveToInbox,
+            record.TargetId, recipients, from switch { Junk => EmailRemediationAction.MoveToJunk, Deleted => EmailRemediationAction.MoveToDeletedItems, _ => EmailRemediationAction.MoveToInbox },
             $"SOAR restore {record.TargetId}", "Rollback of SOAR soft delete", ct).ConfigureAwait(false);
-        return ActionResult.Succeeded($"Move to {(junk ? "Junk" : "inbox")} submitted for {recipients.Count} recipient(s).", tracking);
+        return ActionResult.Succeeded($"Move to {(from == Inbox ? "inbox" : from)} submitted for {recipients.Count} recipient(s).", tracking);
     }
+
+    /// <summary>
+    /// A later run can remove the same mail again with other recipients beside them. The first record is the one that knows where
+    /// each was, so only the others are added. Two records for one mailbox could send it to two places.
+    /// </summary>
+    protected override ActionRecord? ToRecord(ActionRecord record, IReadOnlyList<ActionRecord> onRecord)
+    {
+        var known = onRecord.Where(r => !r.Unsure && r.ActionName == Name && r.Key != record.Key
+                && string.Equals(r.TargetId, record.TargetId, StringComparison.OrdinalIgnoreCase)
+                && (FromOf(r) != Unknown || FromOf(record) == Unknown))
+            .SelectMany(r => ParseRecipients(r.Parameters?.GetValueOrDefault(RecipientsParameter))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var added = ParseRecipients(record.Parameters?.GetValueOrDefault(RecipientsParameter)).Where(r => !known.Contains(r)).ToList();
+        return known.Count == 0 ? record
+            : added.Count == 0 ? null
+            : record with { Parameters = new Dictionary<string, string>(record.Parameters!) { [RecipientsParameter] = string.Join(',', added) } };
+    }
+
+    private static string? FromOf(ActionRecord record) => record.Parameters?.GetValueOrDefault(FromParameter);
 
     public static IReadOnlyList<string> ParseRecipients(string? value) =>
         string.IsNullOrWhiteSpace(value)

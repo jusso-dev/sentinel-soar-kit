@@ -291,7 +291,8 @@ public abstract class ResponseActionBase : IResponseAction
         if (unsure && result.Status == ActionStatus.Failed)
         {
             var listed = await RecordForUndoAsync(request, result, key, ct, unsure: true).ConfigureAwait(false);
-            result = result with { Message = $"{result.Message} It may have been done anyway{(listed ? ", so undo lists it" : "")}." };
+            // First, because a card cuts a long message short.
+            result = result with { Message = $"It may have been done anyway{(listed ? ", so undo lists it" : "")}. {result.Message}" };
         }
 
         if (result.Status == ActionStatus.Succeeded)
@@ -362,12 +363,22 @@ public abstract class ResponseActionBase : IResponseAction
         }
     }
 
+    /// <summary>What to add to the undo list, given what this incident has there. Null when it's all there already.</summary>
+    protected virtual ActionRecord? ToRecord(ActionRecord record, IReadOnlyList<ActionRecord> onRecord) => record;
+
     private async Task<bool> RecordForUndoAsync(ActionRequest request, ActionResult result, string key, CancellationToken ct, bool unsure = false)
     {
         try
         {
-            await _services.History.AddAsync(new ActionRecord(request.IncidentArmId, Name, request.TargetId, result.ExternalId,
-                request.CorrelationId, request.Parameters, key, Time.GetUtcNow()) { Unsure = unsure }, ct).ConfigureAwait(false);
+            var record = new ActionRecord(request.IncidentArmId, Name, request.TargetId, result.ExternalId,
+                request.CorrelationId, request.Parameters, key, Time.GetUtcNow()) { Unsure = unsure };
+            var onRecord = await _services.History.ListAsync(request.IncidentArmId, ct).ConfigureAwait(false);
+            // What certainly happened before mustn't become doubtful because a repeat went wrong.
+            if (!(unsure && onRecord.Any(r => r.Key == key && !r.Unsure)) && ToRecord(record, onRecord) is { } add)
+            {
+                await _services.History.AddAsync(add, ct).ConfigureAwait(false);
+            }
+
             return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

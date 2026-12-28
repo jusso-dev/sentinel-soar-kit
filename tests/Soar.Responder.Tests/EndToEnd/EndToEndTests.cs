@@ -36,7 +36,7 @@ public class EndToEndTests
             data.Add("phish-malicious", PlaybookTypes.RespondEmail, trouble,
             [
                 "block https://evil-invoices.example/pay", "confirm carol@contoso.com", "revoke carol@contoso.com",
-                "softDelete carol@contoso.com,preston.morales@contoso.com", "softDelete hannah.jarvis@contoso.com", "task look",
+                "softDelete carol@contoso.com", "softDelete hannah.jarvis@contoso.com", "softDelete preston.morales@contoso.com", "task look",
             ]);
         }
 

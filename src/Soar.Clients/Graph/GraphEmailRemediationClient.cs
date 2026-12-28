@@ -26,6 +26,7 @@ public sealed class GraphEmailRemediationClient(HttpClient http) : JsonApiClient
                 EmailRemediationAction.SoftDelete => "softDelete",
                 EmailRemediationAction.MoveToInbox => "moveToInbox",
                 EmailRemediationAction.MoveToJunk => "moveToJunk",
+                EmailRemediationAction.MoveToDeletedItems => "moveToDeletedItems",
                 _ => throw new ArgumentOutOfRangeException(nameof(action)),
             },
             remediateSendersCopy = false,

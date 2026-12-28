@@ -550,10 +550,17 @@ public class PhishingDecisionTests
         });
 
         var deletes = plan.Steps.Where(s => s.ActionName == ActionNames.SoftDeleteEmail).ToList();
-        Assert.Equal(2, deletes.Count);
         Assert.All(deletes, d => Assert.Equal(ActionMode.Auto, d.Mode));
-        Assert.Equal("hannah.jarvis@contoso.com,preston.morales@contoso.com,zed@contoso.com", deletes[0].Parameters!["recipients"]);
-        Assert.EndsWith("(near copy)", deletes[1].Reason, StringComparison.Ordinal);
+
+        // Preston reported it, but the search didn't list that copy. It's still deleted, in a step that says the folder isn't known.
+        Assert.Equal(
+            [
+                "carol@contoso.com from ",
+                "hannah.jarvis@contoso.com,zed@contoso.com from ",
+                "preston.morales@contoso.com from Unknown",
+            ],
+            deletes.Select(d => $"{d.Parameters!["recipients"]} from {d.Parameters!.GetValueOrDefault("from")}").Order(StringComparer.Ordinal));
+        Assert.EndsWith("(near copy)", Assert.Single(deletes, d => d.Parameters!["recipients"] == "carol@contoso.com").Reason, StringComparison.Ordinal);
     }
 
     /// <summary>

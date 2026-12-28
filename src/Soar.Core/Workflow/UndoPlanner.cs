@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Soar.Core.Abstractions;
 using Soar.Core.Actions;
+using Soar.Core.Actions.Email;
 using Soar.Core.Decisions;
 using Soar.Core.Enrichment;
 using Soar.Core.Model;
@@ -50,31 +51,36 @@ public sealed class UndoPlanner(
     public async Task<ResponsePlan> PlanAsync(IncidentContext incident, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(incident);
-        var steps = new List<PlannedStep>();
+        var (steps, notes) = (new List<PlannedStep>(), new List<string>());
         foreach (var record in await RecordsAsync(incident, ct).ConfigureAwait(false))
         {
-            if (actions.TryGet(record.ActionName, out var action) && action.CanUndo)
+            if (record.Parameters?.GetValueOrDefault(SoftDeleteEmailAction.FromParameter) == SoftDeleteEmailAction.Unknown)
+            {
+                notes.Add($"Email {record.TargetId} isn't put back for {record.Parameters.GetValueOrDefault(SoftDeleteEmailAction.RecipientsParameter)}: the kit doesn't know where it was, "
+                    + "and Defender may have removed it before the kit did. If they should have it, find it in Explorer.");
+            }
+            else if (actions.TryGet(record.ActionName, out var action) && action.CanUndo)
             {
                 steps.Add(new PlannedStep(record.ActionName, action.TargetKind, record.TargetId, ActionMode.RequiresApproval,
-                    $"{(record.Unsure ? "Its answer got lost, so it may not have been done. Tried" : "Done")} {(record.At is { } at ? at.UtcDateTime.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " UTC" : "earlier")}",
+                    $"{(record.Unsure ? "Its answer got lost, so it may not have been done, and undoing it also undoes the same change if a person made it since. Tried" : "Done")} {(record.At is { } at ? at.UtcDateTime.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " UTC" : "earlier")}",
                     record.Parameters, Undo: record));
             }
         }
 
         if (steps.Count == 0)
         {
-            return new ResponsePlan(PlaybookTypes.RespondUndo, steps, ["Nothing on this incident can be undone: the kit took no reversible action, or it was already undone."]);
+            return new ResponsePlan(PlaybookTypes.RespondUndo, steps, notes.Count > 0 ? notes : ["Nothing on this incident can be undone: the kit took no reversible action, or it was already undone."]);
         }
 
         try
         {
-            return new ResponsePlan(PlaybookTypes.RespondUndo, await WithOthersAsync(incident, steps, ct).ConfigureAwait(false), []);
+            return new ResponsePlan(PlaybookTypes.RespondUndo, await WithOthersAsync(incident, steps, ct).ConfigureAwait(false), notes);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Undo may be urgent, so it isn't held up. The approver has to know that nobody looked.
             logger.LogWarning(ex, "Couldn't look for other incidents that rely on what {Incident} would undo", incident.IncidentArmId);
-            return new ResponsePlan(PlaybookTypes.RespondUndo, steps, [$"Couldn't check whether other incidents rely on this containment ({ex.GetType().Name}). Look for the same accounts and devices before approving."]);
+            return new ResponsePlan(PlaybookTypes.RespondUndo, steps, [.. notes, $"Couldn't check whether other incidents rely on this containment ({ex.GetType().Name}). Look for the same accounts and devices before approving."]);
         }
     }
 

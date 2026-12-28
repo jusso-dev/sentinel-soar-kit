@@ -113,6 +113,7 @@ public class UndoTests
         world.Microsoft.LoseAnswerTo = "softDelete";
         var done = await world.RunAsync("phish-malicious", PlaybookTypes.RespondEmail);
         Assert.Contains(world.Microsoft.Comments, c => c.Contains("It may have been done anyway, so undo lists it", StringComparison.Ordinal));
+        Assert.Contains(world.Microsoft.Cards, c => c.ToJsonString().Contains("It may have been done anyway", StringComparison.Ordinal));
 
         var undo = await world.UndoAsync("phish-malicious");
         Assert.Single(undo.Outcomes, o => o.Step.Reason.StartsWith("Its answer got lost", StringComparison.Ordinal));
@@ -172,7 +173,8 @@ public class UndoTests
 
     private static void AssertUndone(World world, IReadOnlyList<string> done, string why, bool mayRepeat = false)
     {
-        var expected = done.Where(World.IsUndoable).Select(c => c.Split(' ') switch
+        // The search for copies didn't list Preston's, so nobody knows where it was. Defender may have removed it.
+        var expected = done.Where(World.IsUndoable).Where(c => c != "softDelete preston.morales@contoso.com").Select(c => c.Split(' ') switch
         {
             ["disable", var who] => $"enable {who}",
             ["confirm", var who] => $"dismiss {who}",
@@ -185,6 +187,6 @@ public class UndoTests
         }).Order(StringComparer.Ordinal);
         var undone = world.Microsoft.Changes.Skip(done.Count);
         Assert.Equal(string.Join("; ", expected), string.Join("; ", (mayRepeat ? undone.Distinct() : undone).Order(StringComparer.Ordinal)));
-        Assert.True(world.Get<IActionHistory>().ListAsync(world.Incident!, default).Result.Count == 0, "Still on the list: " + why);
+        Assert.True(world.Get<IActionHistory>().ListAsync(world.Incident!, default).Result.All(r => r.Parameters?.GetValueOrDefault("from") == "Unknown"), "Still on the list: " + why);
     }
 }
