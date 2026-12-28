@@ -35,7 +35,13 @@ public class SafetyRegressionTests
             return kit.Workflow.RequestApprovalAsync(request, default);
         }
 
-        public Task<ApprovalDecision?> WaitForApprovalAsync(TimeSpan timeout) => Task.FromResult(_answers.Count > 1 ? _answers.Dequeue() : _answers.Peek());
+        public TimeSpan AnswerTakes { get; set; }
+        public Task<ApprovalDecision?> WaitForApprovalAsync(TimeSpan timeout)
+        {
+            kit.Time.Advance(AnswerTakes);
+            return Task.FromResult(_answers.Count > 1 ? _answers.Dequeue() : _answers.Peek());
+        }
+
         public Task<ApprovalCheck> ValidateApprovalAsync(ValidateApprovalInput input) => kit.Approvals.ValidateAsync(input.Decision, input.Steps, default);
         public Task AuditNotRunAsync(WriteBackInput input) => kit.Workflow.AuditNotRunAsync(input, default);
         public Task WriteBackAsync(WriteBackInput input) => kit.Workflow.WriteBackAsync(input, default);
@@ -95,6 +101,19 @@ public class SafetyRegressionTests
         Assert.Equal(2, ops.Asked.Count);
         Assert.Equal(ops.Asked[0].Steps, outcomes.Where(o => o.NotRun).Select(o => o.Step));
         Assert.Equal(ops.Asked[1].Steps, outcomes.Where(o => !o.NotRun).Select(o => o.Step));
+    }
+
+    /// <summary>The cards share one time limit. A card nobody has time to answer is only noise, and an answer to it would come too late.</summary>
+    [Fact]
+    public async Task The_next_card_isnt_posted_when_the_time_is_up()
+    {
+        var ops = new Ops(_kit, Yes) { AnswerTakes = _kit.Config.Approvals.HighSeverityTimeout };
+        var outcomes = await IncidentWorkflow.RunAsync(Input(PlaybookTypes.RespondUser, Crowd(10)), "inst", ops);
+
+        var asked = Assert.Single(ops.Asked).Steps;
+        Assert.Equal(asked, outcomes.Where(o => !o.NotRun).Select(o => o.Step));
+        Assert.All(outcomes.Where(o => o.NotRun), o => Assert.Equal(GuardCodes.TimedOut, o.Result.ErrorCode));
+        Assert.True(outcomes.Count > asked.Count);
     }
 
     [Fact]
