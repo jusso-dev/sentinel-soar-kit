@@ -180,6 +180,7 @@ jobs:
       - name: Verify SHA256 sums
         env:
           VERSION: ${{ steps.v.outputs.version }}
+          TAG: ${{ steps.v.outputs.tag }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/dist"
@@ -189,6 +190,11 @@ jobs:
           if command -v sha256sum >/dev/null; then sha256sum --check --strict SHA256SUMS; else shasum -a 256 --check --strict SHA256SUMS; fi
           commit=$(pwsh -NoProfile -Command '(Get-Content release-manifest.json -Raw | ConvertFrom-Json).commit')
           if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::release-manifest.json has no commit SHA."; exit 1; fi
+          # infra/ and scripts/ came from the tag and the packages from the release. If somebody moved the tag, they don't match.
+          tagged=$(git -C "$GITHUB_WORKSPACE" rev-parse "refs/tags/$TAG^{commit}")
+          if [ "$tagged" != "$commit" ]; then
+            echo "::error::Tag $TAG is commit $tagged, but its release was built from $commit. Somebody moved the tag. Make a new release."; exit 1
+          fi
           echo "RELEASE_SHA=$commit" >> "$GITHUB_ENV"
 
       - name: Azure login (OIDC)
@@ -562,8 +568,9 @@ jobs:
           }
 
       # Posts a sanitised fixture from inside the VNet with an Entra token for the responder's app ID URI. Checks the
-      # private path, Easy Auth, the caller check and intake (202). Only runs while the client is in DryRun or Off,
-      # so a fixture can never trigger a real action or a Teams card. Needs Responder.Invoke for the deploy identity
+      # private path, Easy Auth, the caller check and intake (202). Only runs while the client is in DryRun or Off, so a
+      # fixture can never trigger a real action. Teams cards do go out in DryRun, so the fixture is sent as Informational,
+      # which gets none: otherwise the SOC would be told about a High incident that doesn't exist. Needs Responder.Invoke for the deploy identity
       # (Grant-AppRoles.ps1 -DeploySmokeTest) and deployment.deployPrincipalObjectId in soar.config.json; smokeTestClientId
       # above does the rest. Set the variable SMOKE_TEST to 'false' to skip it and keep that identity out of Easy Auth.
       - name: Smoke test
@@ -586,6 +593,7 @@ jobs:
           ws = os.environ["WORKSPACE"].rstrip("/")
           inc = doc["object"]["id"].rsplit("/providers/Microsoft.SecurityInsights/Incidents/", 1)[1]
           doc["object"]["id"] = f"{ws}/providers/Microsoft.SecurityInsights/Incidents/{inc}"
+          doc["object"]["properties"].update(severity="Informational", title="SOAR deployment smoke test")
           json.dump(doc, open(sys.argv[2], "w"))
           ' tests/fixtures/incidents/identity-high.json "$smoke_body"
           token=$(az account get-access-token --scope "$RESPONDER_APP_ID_URI/.default" --query accessToken -o tsv)

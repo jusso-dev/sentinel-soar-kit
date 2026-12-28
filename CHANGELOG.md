@@ -34,6 +34,8 @@ The last two go to the priority channel for a High incident and the SOC channel 
 
 ### Fixed
 
+- The deployment smoke test sent the SOC a Teams card about a High incident that didn't exist, the first time a client was deployed. It sends none now.
+- A deployment stops if a release's tag was moved to another commit after the release was built. It used to mix the two.
 - In JSON playbooks, a lookup's row count stopped at 50, so "at most 100 rows" was true however many there were. Rows are counted up to 1,000 now, and a playbook that compares with more is refused.
 - The runaway automation alarm looked at separate one-hour blocks, and counted disables and isolations apart. It could miss a burst, or raise it up to an hour late. It now looks at the last hour every 15 minutes, and counts both together. Deploy the analytics rules for this to take effect.
 - In JSON playbooks, `email.isMalicious` and `email.threats` read only the alert, which has no verdict when a person reported the email. They now use Defender's mail tables too, and are unknown rather than "no" when neither has a verdict. A playbook that uses them looks up the email first.

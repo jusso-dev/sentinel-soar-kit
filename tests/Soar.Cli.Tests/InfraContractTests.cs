@@ -327,6 +327,16 @@ public sealed partial class InfraContractTests
         }
     }
 
+    /// <summary>Cards go out in DryRun too, and the smoke test's fixture is a High incident.</summary>
+    [Fact]
+    public void The_deployment_smoke_test_cant_send_the_soc_a_card()
+    {
+        var steps = ReadRepoFile(".github", "workflows", "deploy-client.yml");
+        var smoke = steps[steps.IndexOf("- name: Smoke test", StringComparison.Ordinal)..];
+        Assert.Contains("severity=\"Informational\"", smoke, StringComparison.Ordinal);
+        Assert.Contains("/api/incidents/notify\"", smoke, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Sentinel_analytics_rules_and_dev_test_incidents_match_code()
     {

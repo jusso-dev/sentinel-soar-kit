@@ -147,7 +147,7 @@ Started by `gitops.yml` when something changes, or by hand with `client`, `envir
 7. Reads the `approval` and `post-card` workflow callback URLs and writes them to Key Vault (`approval-workflow-url`, `post-card-workflow-url`), masked. Then it refreshes the Function app's Key Vault references (`config/configreferences/appsettings/refresh`), restarts the app and fails unless both references report `Resolved`. A restart alone left the reference on the old value in the dev tenant.
 8. Publishes the client's JSON playbooks (`Publish-Playbooks.ps1`), built by the `soar` tool from the release. On a first deployment this waits up to 5 minutes for the deploy identity's new role on the container.
 9. Runs `Test-AppRoles.ps1` and fails on drift.
-10. Smoke test: rewrites a sanitised fixture's incident ARM ID to this client's Sentinel workspace (so `AllowedWorkspaceResourceId` accepts it) and posts it to `/api/incidents/notify` from inside the VNet. It only runs while the client is in `DryRun` or `Off`.
+10. Smoke test: rewrites a sanitised fixture's incident ARM ID to this client's Sentinel workspace (so `AllowedWorkspaceResourceId` accepts it), makes it Informational so that no Teams card goes out, and posts it to `/api/incidents/notify` from inside the VNet. It only runs while the client is in `DryRun` or `Off`.
 
 `az deployment group create` can't take a `.bicepparam` together with `main.json`, so the job compiles the bicepparam to JSON first (`az bicep build-params`) and adds the overrides after it.
 
