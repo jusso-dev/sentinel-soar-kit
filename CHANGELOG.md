@@ -76,3 +76,4 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - A client whose `soar.config.json` leaves out `quickWins`, which means all of them are on, couldn't be deployed. For a client you already have, copy the `quickWins` line from `clients/_template/params.prod.bicepparam`.
 - The Graph sign-in in the deployment guide left out reading users, so `New-ProtectedGroups.ps1` couldn't look up the members it was given.
 - The runbook and the design pointed at an `ONBOARDING.md` for each client that didn't exist. The client template has one now, with the questions to ask and the checklist.
+- In a tenant without Entra ID P2, an administrator could look like an ordinary user if the kit's permission to read roles was missing: Graph then lists the role with its ID left blank, and the blank was skipped. User actions are refused now until it can tell.

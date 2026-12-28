@@ -36,7 +36,7 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
     {
         var node = await PostQueryAsync($"users/{Segment(userId)}/checkMemberGroups",
             new { groupIds = new[] { groupId } }, ct).ConfigureAwait(false);
-        return RequiredItems(node, "value").Any(v => string.Equals(Str(v), groupId, StringComparison.OrdinalIgnoreCase));
+        return Ids(node).Contains(groupId, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -58,10 +58,10 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
             var page = await GetAsync(next, ct).ConfigureAwait(false);
             foreach (var role in RequiredItems(page, "value"))
             {
-                if (Str(role, "roleTemplateId") is { Length: > 0 } id)
-                {
-                    roles.Add(id);
-                }
+                // Without the permission to read roles, Graph still answers 200 and lists them with everything but the ID left
+                // blank. Skipping one would make an administrator look like anybody else.
+                roles.Add(Str(role, "roleTemplateId") is { Length: > 0 } id ? id
+                    : throw new ApiException("Graph listed a directory role without its roleTemplateId. The identity may lack RoleManagement.Read.Directory."));
             }
 
             next = NextPage(page, visited, pageNumber, MaxPages);
@@ -87,12 +87,24 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
 
             foreach (var schedule in RequiredItems(page, "value"))
             {
-                if (Str(schedule, "roleDefinitionId") is { Length: > 0 } id && Str(schedule, "principalId") is { Length: > 0 } principal)
+                if (schedule is not JsonObject entry || !entry.ContainsKey("principalId"))
                 {
+                    throw new ApiException("Graph listed an eligible role without saying whose it is.");
+                }
+
+                // Null: whoever had it is gone.
+                if (Str(schedule, "principalId") is { } principal)
+                {
+                    if (principal.Length == 0)
+                    {
+                        throw new ApiException("Graph listed an eligible role without saying whose it is.");
+                    }
+
                     principals ??= new([userId, .. await GetGroupIdsAsync(userId, ct).ConfigureAwait(false)], StringComparer.OrdinalIgnoreCase);
                     if (principals.Contains(principal))
                     {
-                        roles.Add(id);
+                        roles.Add(Str(schedule, "roleDefinitionId") is { Length: > 0 } id ? id
+                            : throw new ApiException("Graph listed an eligible role without its roleDefinitionId."));
                     }
                 }
             }
@@ -107,8 +119,12 @@ public sealed class GraphUserDirectory(HttpClient http) : JsonApiClient(http, "G
     private async Task<IEnumerable<string>> GetGroupIdsAsync(string userId, CancellationToken ct)
     {
         var node = await PostQueryAsync($"users/{Segment(userId)}/getMemberGroups", new { securityEnabledOnly = true }, ct).ConfigureAwait(false);
-        return RequiredItems(node, "value").Select(Str).OfType<string>();
+        return Ids(node);
     }
+
+    /// <summary>A reply that is a list of IDs. A blank one could be the group that protects somebody, so it isn't skipped.</summary>
+    private static List<string> Ids(JsonNode? node) =>
+        [.. RequiredItems(node, "value").Select(v => Str(v) is { Length: > 0 } id ? id : throw new ApiException("Graph returned a blank ID in a list of groups."))];
 
     // Graph answers 400 AadPremiumLicenseRequired for PIM endpoints in tenants without Entra ID P2 (seen in the
     // dev tenant, 18-11-2026).

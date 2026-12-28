@@ -1296,6 +1296,7 @@ Found during the v0.6 build (also in `docs/deployment.md`):
 - Built-in Azure Policy IDs (only checked against the azure-policy repo) and Sentinel automation rule `AlertProductNames` values.
 - Whether the Easy Auth v2 issuer setting accepts v1 managed identity tokens.
 - `listCallbackUrl` through `hostruntime` at api-version 2024-04-01.
+- What `GET machines/{id}` sends for a device with no tags or device group. The kit reads a missing or empty `machineTags` or `rbacGroupName` as "none", because Microsoft doesn't document it. Name critical devices in `protectedDevices.devices` as well: that check refuses when the name is missing.
 - `GET machines/{id}` with `Machine.Read.All` (Learn lists only `Machine.ReadWrite.All` for that endpoint).
 - Inbox-rule folder lookup (`GET mailFolders/{id}`) may need `Mail.ReadBasic.All` beyond `MailboxSettings.ReadWrite`. If it fails, those rules aren't assessed and a note says so.
 - The weekly report's `SentinelHealth` query in a workspace without that table: `union isfuzzy` should return no rows. If Log Analytics calls it a partial error instead, the report says the health query failed.
