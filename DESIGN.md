@@ -1284,48 +1284,7 @@ Two tracks: building the kit once, then onboarding each client.
 
 ## 18. Per-client onboarding questionnaire and checklist
 
-The provider-side questions from v0.1 are answered (see Decisions). What's left is per client. These go in `clients/<name>/ONBOARDING.md`.
-
-### Questionnaire
-
-1. **Licences.** Microsoft 365 E5 or Defender Suite (previously E5 Security), or separate Defender for Endpoint P2, Defender for Office 365 P2 and Entra ID P2? These decide which quick wins and enrichment fields switch on.
-2. **Portal.** Has the Sentinel workspace been onboarded to the Defender portal yet? If not, when (the Azure portal deadline is 31 March 2027)?
-3. **Threat intel connectors.** Which Microsoft TI connectors are enabled in Sentinel (Microsoft Defender Threat Intelligence connector, any others)? Is `ThreatIntelIndicators` populated?
-4. **Teams.** Which team and channel host SOC cards? Who owns the service account for the Teams connector?
-5. **Approvers.** Who are the named approvers, including after hours? Is the MSP on-call an approver?
-6. **Break-glass and protected assets.** Which accounts are break-glass? Which other accounts must never be touched? Which servers or devices must never be isolated?
-7. **Current Defender settings.** AIR automation level per device group, user reported message settings, whether attack disruption is on, and any existing exclusions.
-8. **Access model.** Azure Lighthouse for the subscription, plus GDAP or named accounts for Entra and Defender? Who can grant the one-off Graph and Defender API admin consent?
-9. **Network.** Full-tunnel VPN in use? It changes how safe device isolation is.
-10. **Pilot group.** Which users and devices form the pilot group?
-11. **Change control.** Any CAB approval or notice period for new automation?
-12. **Reporter notifications.** Does the client want users told the outcome of their phishing reports, and is Defender's own feedback email already on?
-13. **Business hours and time zone** for notification rules and the weekly report.
-14. **Network tier.** standard or strict (section 10)? Does the client already run a hub VNet, Azure Firewall or central private DNS we should use instead of our own?
-15. **Address space.** A free /24 for the SOAR VNet that won't clash with the client's networks.
-16. **Workload ID Premium.** Will the client license it so Conditional Access can lock the deploy identity to the runner's egress IP?
-17. **Policy and Defender for Cloud.** Any existing policy assignments or Defender for Cloud plans at subscription level that our resource group inherits or conflicts with?
-
-### Checklist
-
-- [ ] Questionnaire answered and saved in `ONBOARDING.md`
-- [ ] Licence flags set in `soar.config.json`
-- [ ] Lighthouse offer accepted
-- [ ] GDAP relationship or MSP accounts in place for Entra and Defender
-- [ ] `rg-soar-prod` created, Sentinel workspace ID recorded
-- [ ] `gh-deploy-<client>` app registration with GitHub OIDC federated credential; GitHub environments `<client>-pilot` and `<client>-prod` created with reviewers
-- [ ] `SOAR-Protected-Identities` and `SOAR-Approvers` groups created and populated
-- [ ] Break-glass accounts also excluded in Defender XDR attack disruption
-- [ ] Teams service account created, licensed, added to the SOC channel, excluded from automation
-- [ ] Network tier and address space set in `soar.config.json`
-- [ ] Network, private endpoints, DNS zones and runner deployed; runner registered to the repo with the `<client>` label
-- [ ] Function app, storage, Key Vault and telemetry confirmed unreachable from the internet (test from outside)
-- [ ] Logic App access restriction allows only the `AzureSentinel` (and if needed `AzureConnectors`) service tags
-- [ ] Policy assignments, locks, diagnostic settings and Defender for Cloud plans in place
-- [ ] Conditional Access for workload identities on `gh-deploy-<client>` (if licensed)
-- [ ] Release deployed in DryRun; client admin ran `Grant-AppRoles.ps1` through PIM
-- [ ] Smoke test passed, first audit row seen
-- [ ] DryRun review done, pilot started, full scope signed off
+The provider-side questions from v0.1 are answered (see Decisions). What's left is per client: 17 questions and a checklist, in [`clients/_template/ONBOARDING.md`](clients/_template/ONBOARDING.md). Copying the template for a client brings it along, and the answers stay in that client's folder.
 
 ## 19. Items to verify before build
 

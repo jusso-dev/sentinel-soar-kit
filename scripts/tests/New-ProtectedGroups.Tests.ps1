@@ -119,6 +119,21 @@ Describe 'New-ProtectedGroups' {
         Should -Invoke Start-Sleep -Times 0 -Exactly
     }
 
+    It 'gets every scope it and the other onboarding scripts need from the sign-in in docs/deployment.md' {
+        $guide = Get-Content (Join-Path $script:RepoRoot 'docs/deployment.md') -Raw
+        $guide -match 'Connect-MgGraph -TenantId <tenant> -Scopes ([\w., ]+)' | Should -BeTrue
+        $scopes = $Matches[1].Split(',').Trim()
+        Mock Get-MgContext { $context = New-FakeContext; $context.AuthType = 'Delegated'; $context.Scopes = $scopes; $context }
+        . (Join-Path $script:ScriptsRoot 'SoarCommon.ps1')
+        foreach ($name in 'New-ProtectedGroups', 'New-ResponderAppRegistration', 'Grant-AppRoles') {
+            $text = Get-Content (Join-Path $script:ScriptsRoot "$name.ps1") -Raw
+            $needed = [regex]::Matches([regex]::Match($text, "-RequiredScopes ([^\n]+)").Groups[1].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value }
+            $needed | Should -Not -BeNullOrEmpty
+            $null = Assert-SoarGraphConnection -RequiredScopes $needed -WarningVariable warned -WarningAction SilentlyContinue
+            $warned | Should -BeNullOrEmpty -Because "$name needs $($needed -join ', ')"
+        }
+    }
+
     It 'refuses repeated Graph nextLink cycles' {
         Mock Invoke-MgGraphRequest { @{ value = @(); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/groups?$skiptoken=loop' } }
         { & $script:Script @script:P } | Should -Throw '*repeated Graph @odata.nextLink*'

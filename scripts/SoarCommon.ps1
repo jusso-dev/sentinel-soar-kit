@@ -38,7 +38,8 @@ function Assert-SoarGraphConnection {
     }
 
     $granted = @($context.Scopes)
-    $missing = @($RequiredScopes | Where-Object { $_ -notin $granted })
+    # Being allowed to change something includes reading it.
+    $missing = @($RequiredScopes | Where-Object { $_ -notin $granted -and ($_ -replace '\.Read\.', '.ReadWrite.') -notin $granted })
     if ($context.AuthType -eq 'Delegated' -and $missing.Count -gt 0) {
         Write-Warning "The Graph session lacks scope(s) $($missing -join ', '). Calls may fail with 403."
     }

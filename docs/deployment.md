@@ -19,7 +19,7 @@ Run in this order. Every script supports `-WhatIf`; run with it first.
 
 ```powershell
 # Graph sign-in for the admin (delegated). The scripts call Invoke-MgGraphRequest.
-Connect-MgGraph -TenantId <tenant> -Scopes Application.ReadWrite.All, AppRoleAssignment.ReadWrite.All, Group.ReadWrite.All
+Connect-MgGraph -TenantId <tenant> -Scopes Application.ReadWrite.All, AppRoleAssignment.ReadWrite.All, Group.ReadWrite.All, GroupMember.ReadWrite.All, User.Read.All
 
 # a. Groups: SOAR-Protected-Identities and SOAR-Approvers. Put the IDs into soar.config.json.
 ./scripts/New-ProtectedGroups.ps1 -TenantId <tenant> -ProtectedMembers breakglass01@<domain> -ApproverMembers soc1@<domain>
@@ -35,7 +35,7 @@ az deployment sub create -l australiaeast -f infra/onboarding/secretWriterRole.b
 # Put the output roleDefinitionId into soar.config.json as deployment.deployVaultWriterRoleId.
 ```
 
-Also by hand (DESIGN.md 18 checklist): the Lighthouse offer (`infra/lighthouse/delegation.bicep`), the `gh-deploy-<client>` app registration with a GitHub OIDC federated credential, the resource group, the Teams service account, attack disruption exclusions for break-glass accounts, and GitHub environments `<client>-pilot` and `<client>-prod`, each with variables `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID` and `RESOURCE_GROUP` and required reviewers. No secrets. Not every GitHub plan has these for a private repository: check [what it needs from GitHub](gitops.md#what-it-needs-from-github) first.
+Also by hand (the checklist in `clients/<client>/ONBOARDING.md`): the Lighthouse offer (`infra/lighthouse/delegation.bicep`), the `gh-deploy-<client>` app registration with a GitHub OIDC federated credential, the resource group, the Teams service account, attack disruption exclusions for break-glass accounts, and GitHub environments `<client>-pilot` and `<client>-prod`, each with variables `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID` and `RESOURCE_GROUP` and required reviewers. No secrets. Not every GitHub plan has these for a private repository: check [what it needs from GitHub](gitops.md#what-it-needs-from-github) first.
 
 Give each environment a deployment branch rule that allows `main` only (Settings > Environments > Deployment branches and tags; the `dev` environment also needs the `v*.*.*` tag pattern for `release.yml`). `deploy-client.yml` takes `infra/`, `scripts/`, `schemas/` and `tests/fixtures/` from the release tag, but `clients/` and the workflow file itself come from the dispatched ref, so without the rule anyone who can push a branch could deploy their own client config or pipeline changes.
 
@@ -68,7 +68,7 @@ CI and the deploy job run the same check, so a config with a leftover placeholde
 | `tenantId` | The client's Entra tenant ID |
 | `mode` | Leave as `DryRun` |
 | `protectedIdentities.groupId`, `approvals.approverGroupId` | `New-ProtectedGroups.ps1` output (section 1a) |
-| `protectedIdentities.upnPatterns`, `protectedDevices`, `allowlist` | Onboarding questionnaire (DESIGN.md 18) |
+| `protectedIdentities.upnPatterns`, `protectedDevices`, `allowlist` | The answers in `clients/<client>/ONBOARDING.md` |
 | `deployment.location` | The Sentinel workspace's region |
 | `deployment.sentinelWorkspaceResourceId` | Workspace > Properties > Resource ID |
 | `deployment.responderAppClientId`, `deployment.responderAppIdUri` | `New-ResponderAppRegistration.ps1` output (section 1b). Leave the URI empty for `api://soar-responder-<client>` |
@@ -86,7 +86,7 @@ CI and the deploy job run the same check, so a config with a leftover placeholde
 
 `deployment` is deploy-time only: `ConvertTo-AppSettings.ps1` leaves it out of the Function app's settings. Like the rest of the file it holds IDs, never secrets.
 
-Also in the folder: `release.json`, the release each environment runs and how it gets updates ([gitops.md](gitops.md#automatic-updates)). Leave its versions empty until the first deployment works. `playbooks` in `soar.config.json` lists the client's JSON playbooks ([playbooks.md](playbooks.md)). Check the Bicep side locally with `az bicep build-params --file clients/<client>/params.prod.bicepparam`.
+Also in the folder: `ONBOARDING.md`, the questions to ask the client and a checklist to work through, and `release.json`, the release each environment runs and how it gets updates ([gitops.md](gitops.md#automatic-updates)). Leave its versions empty until the first deployment works. `playbooks` in `soar.config.json` lists the client's JSON playbooks ([playbooks.md](playbooks.md)). Check the Bicep side locally with `az bicep build-params --file clients/<client>/params.prod.bicepparam`.
 
 A release tag made before this change has a schema without `deployment`, so deploy a release that includes it.
 
