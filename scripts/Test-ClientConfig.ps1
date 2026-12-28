@@ -5,6 +5,7 @@
 .DESCRIPTION
     Read-only. Exits 1 if any file fails, so CI fails on a typo in a protected-group ID rather than the guard
     failing closed in production. Also refuses:
+      - a network too small for its tier;
       - a client folder whose name doesn't match its "client" value;
       - a template value left in a client config: the all-zero GUID, the word REPLACE, or a contoso or
         example.com address. Each one is listed by its JSON path, so a new client sees everything left to fill
@@ -139,6 +140,19 @@ function Find-UnusableValue {
     }
     foreach ($account in & $at 'deployment' 'breakGlassAccounts' | Where-Object { $_ -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$' -and $_ -notmatch $script:SoarGuidPattern }) {
         "deployment.breakGlassAccounts: '$account' isn't a sign-in name or an object ID, so nobody would hear about that account signing in"
+    }
+    # network.bicep carves fixed subnets out of it, and strict needs two more for the firewall.
+    $network = $Config['network'] ?? @{}
+    if ($network['tier'] -in 'standard', 'strict') {
+        $space = [string]$network['addressSpace']
+        $widest = $network['tier'] -eq 'strict' ? 23 : 24
+        $range = [System.Net.IPNetwork]::new([System.Net.IPAddress]::Any, 0)
+        if (-not (Test-AddressRange $space) -or -not [System.Net.IPNetwork]::TryParse($space, [ref]$range) -or "$($range.BaseAddress)" -ne ($space -split '/')[0]) {
+            "network.addressSpace: '$space' isn't a range Azure accepts. It must start at the first address of the range, like 10.250.0.0/$widest"
+        }
+        elseif ($range.PrefixLength -gt $widest) {
+            "network.addressSpace: $space is too small. The $($network['tier']) tier needs /$widest or larger"
+        }
     }
     $zone = $null
     foreach ($id in & $at 'businessHours' 'timeZone' | Where-Object { -not [TimeZoneInfo]::TryFindSystemTimeZoneById($_, [ref]$zone) }) {

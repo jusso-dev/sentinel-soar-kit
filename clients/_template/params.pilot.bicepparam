@@ -19,7 +19,7 @@ param location = deployment.?location ?? 'australiaeast'
 
 param tier = config.network.tier
 param addressSpace = config.network.addressSpace
-param quickWins = config.quickWins
+param quickWins = any(config).?quickWins ?? {}
 param centralPrivateDnsResourceGroupId = network.?centralPrivateDnsResourceGroupId ?? ''
 param egressAllowlistAdditions = network.?egressAllowlistAdditions ?? []
 

@@ -122,6 +122,21 @@ Describe 'Test-ClientConfig' {
         if ($Exit) { $out | Should -Match "$Section[.:]" }
     }
 
+    It '<Tier> network of <Space>: exit <Exit>' -ForEach @(
+        @{ Tier = 'standard'; Space = '10.250.0.0/24'; Exit = 0 }
+        @{ Tier = 'standard'; Space = '10.250.0.0/25'; Exit = 1 }
+        @{ Tier = 'standard'; Space = '10.250.0.5/24'; Exit = 1 }
+        @{ Tier = 'standard'; Space = '10.300.0.0/24'; Exit = 1 }
+        @{ Tier = 'strict'; Space = '10.250.0.0/24'; Exit = 1 }
+        @{ Tier = 'strict'; Space = '10.250.0.0/23'; Exit = 0 }
+        @{ Tier = 'none'; Space = '10.250.0.0/28'; Exit = 0 }
+    ) {
+        $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c; $c.network.tier = $Tier; $c.network.addressSpace = $Space }
+        $out = & $script:Script -Root $root -Client acme 6>&1 | Out-String
+        $LASTEXITCODE | Should -Be $Exit
+        if ($Exit) { $out | Should -Match 'network.addressSpace: ' }
+    }
+
     It 'known-benign rule with <Name> <Date>: exit <Exit>' -ForEach @(
         @{ Name = 'reviewBy'; Date = '2027-02-30'; Exit = 1 }
         @{ Name = 'dryRunUntil'; Date = '2027-13-01T00:00:00Z'; Exit = 1 }
