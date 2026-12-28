@@ -20,8 +20,9 @@ What changes for the people who run the kit. The newest release comes first. A r
 - **An incident involves a protected account or device.** The kit refused to act, so a person has to. Always in the priority channel.
 - **Not everything was done.** An action failed, its target couldn't be checked against the protected list, or Defender accepted it and hasn't confirmed it.
 - **Nobody decided.** An approval ran out of time, its card couldn't be posted, or only people who can't approve answered.
+- **The kit acted on an incident and couldn't comment on it.** Sentinel didn't take the comment, so the card lists what was done. It goes to the SOC channel.
 
-The last two go to the priority channel for a High incident and the SOC channel otherwise. An incident that keeps gaining alerts gets the same card once. `actions.NotifyTeams` switches them off, together with every other notification.
+The second and third go to the priority channel for a High incident and the SOC channel otherwise. An incident that keeps gaining alerts gets the same card once. `actions.NotifyTeams` switches them off, together with every other notification.
 
 ### Added
 

@@ -85,6 +85,11 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
     /// <summary>One call that goes wrong, by its number, and how: a status to answer with, or 0 to drop the connection before it's carried out.</summary>
     public (int Call, HttpStatusCode Status)? Fails { get; set; }
     public string? Failed { get; private set; }
+
+    public ConcurrentDictionary<string, int> CallsTo { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>A service that stops answering properly at one of the calls to it, and doesn't come back until this is null again.</summary>
+    public (string Host, int From, HttpStatusCode Status)? Down { get; set; }
     public int Calls => _total;
 
     /// <summary>How an analyst closes the incident as soon as the approval card is up. Null: nobody does.</summary>
@@ -116,6 +121,13 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
         {
             Failed = $"{request.Method} {url.Host}{url.AbsolutePath}";
             return fails.Status == 0 ? throw new HttpRequestException("The connection was closed.") : Later(request, fails.Status);
+        }
+
+        var toHost = CallsTo.AddOrUpdate(url.Host, 1, (_, c) => c + 1);
+        if (Down is { } down && toHost >= down.From && url.Host == down.Host)
+        {
+            Failed ??= $"{request.Method} {url.Host}{url.AbsolutePath}";
+            return Later(request, down.Status);
         }
 
         if (!url.Host.EndsWith("logic.example", StringComparison.Ordinal) && !Credential.Accepts(request.Headers.Authorization?.Parameter))

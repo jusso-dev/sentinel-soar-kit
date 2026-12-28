@@ -46,6 +46,40 @@ public static class NotDoneCard
             });
     }
 
+    /// <summary>
+    /// For a run that acted and then couldn't write the incident's comment, after every try. Whoever finds the account disabled
+    /// looks at the incident first, and it says nothing. Null when the run did nothing, or it's on record as done by another.
+    /// </summary>
+    /// <param name="settled">What Defender had only accepted, and what became of it. If it didn't happen, it has a card of its own.</param>
+    public static PlannedStep? NoComment(WorkflowInput input, IReadOnlyList<StepOutcome> outcomes, IReadOnlyList<StepOutcome> settled)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(settled);
+        var done = outcomes.Where(o => o.Result.Status == ActionStatus.Succeeded && !ActionNames.NotAResponse.Contains(o.Step.ActionName)
+            && settled.All(s => s.Step != o.Step || s.Result.Status == ActionStatus.Succeeded)).ToList();
+        if (done.Count == 0)
+        {
+            return null;
+        }
+
+        var lines = done.Take(Listed).Select(o => SoarCards.DescribeStep(o.Step)).ToList();
+        if (done.Count > Listed)
+        {
+            lines.Add($"And {done.Count - Listed} more, in the audit table.");
+        }
+
+        return new(ActionNames.NotifyTeams, TargetKind.Incident, input.Incident.IncidentArmId, ActionMode.Notify, "The comment couldn't be written",
+            new Dictionary<string, string>
+            {
+                [NotifyTeamsAction.KindParameter] = nameof(NotifyKind.NoComment),
+                [NotifyTeamsAction.PriorityParameter] = "false",
+                [NotifyTeamsAction.MessageParameter] = $"{(input.Playbook == PlaybookTypes.RespondUndo ? "What's below was undone" : "What's below was done")}, but Sentinel didn't take the comment that says so. "
+                    + $"Add it to the incident by hand. The details are in SoarAudit_CL, under correlation ID {input.CorrelationId}.",
+                [NotifyTeamsAction.NotesParameter] = NotifyTeamsAction.EncodeNotes(lines),
+                [NotifyTeamsAction.OnceParameter] = input.CorrelationId,
+            });
+    }
+
     /// <summary>The step that posts the card, or null when everything was done, denied or not needed.</summary>
     public static PlannedStep? For(WorkflowInput input, IReadOnlyList<StepOutcome> outcomes, TimeSpan timeout)
     {

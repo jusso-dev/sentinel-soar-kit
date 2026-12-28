@@ -414,7 +414,14 @@ public class IncidentWorkflowTests
             IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("device-malware"), PlaybookTypes.RespondDevice, "c"), "i", ops));
 
         Assert.Equal(1, _kit.Defender.Looks);
-        Assert.Contains("ended as Failed", Assert.Single(_kit.Notifications.Posted).Card.ToJsonString(), StringComparison.Ordinal);
+        var cards = _kit.Notifications.Posted.Select(p => p.Card.ToJsonString()).ToList();
+        Assert.Equal(2, cards.Count);
+        Assert.Contains("ended as Failed", cards[0], StringComparison.Ordinal);
+
+        // The other says what was done, because the incident doesn't. The isolation wasn't.
+        Assert.Contains("comment on it", cards[1], StringComparison.Ordinal);
+        Assert.Contains("run-av-scan", cards[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("isolate-device", cards[1], StringComparison.Ordinal);
     }
 
     [Fact]

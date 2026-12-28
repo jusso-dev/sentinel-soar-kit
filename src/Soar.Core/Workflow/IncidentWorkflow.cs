@@ -167,7 +167,20 @@ public static class IncidentWorkflow
             await RunStepSafelyAsync(ops, new(input, card, null)).ConfigureAwait(true);
         }
 
-        await ConfirmAsync(input, plan, mode, outcomes, timeout, ops).ConfigureAwait(true);
+        var settled = new List<StepOutcome>();
+        try
+        {
+            await ConfirmAsync(input, plan, mode, outcomes, settled, timeout, ops).ConfigureAwait(true);
+        }
+        finally
+        {
+            // Last, for the same reason: a run that was following up an isolation during the update replays as before.
+            if (unwritten is not null && NotDoneCard.NoComment(input, outcomes, settled) is { } silent)
+            {
+                await RunStepSafelyAsync(ops, new(input, silent, null)).ConfigureAwait(true);
+            }
+        }
+
         unwritten?.Throw();
         return outcomes;
     }
@@ -182,8 +195,9 @@ public static class IncidentWorkflow
     /// Defender answers "accepted" to an isolation and carries it out later, or never: the device can be off, or the action can
     /// fail. The first comment says submitted. This says whether it happened, and posts a card when it didn't (DESIGN.md 6.3).
     /// </summary>
+    /// <param name="settled">Gets what became of each, even when the comment about it can't be written.</param>
     private static async Task ConfirmAsync(
-        WorkflowInput input, ResponsePlan plan, SoarMode mode, IReadOnlyList<StepOutcome> outcomes, TimeSpan timeout, IWorkflowOperations ops)
+        WorkflowInput input, ResponsePlan plan, SoarMode mode, IReadOnlyList<StepOutcome> outcomes, List<StepOutcome> settled, TimeSpan timeout, IWorkflowOperations ops)
     {
         var waiting = outcomes.Where(o => o is { NotRun: false, Result: { Status: ActionStatus.Succeeded, ExternalId: not null } }
             && ActionNames.Confirmed.Contains(o.Step.ActionName)).ToList();
@@ -192,7 +206,6 @@ public static class IncidentWorkflow
             return;
         }
 
-        var settled = new List<StepOutcome>();
         foreach (var delay in ConfirmDelays)
         {
             await ops.DelayAsync(delay).ConfigureAwait(true);

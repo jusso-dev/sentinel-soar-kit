@@ -68,6 +68,9 @@ public enum NotifyKind
 
     /// <summary>Actions that failed, or whose target couldn't be checked.</summary>
     NotDone,
+
+    /// <summary>The kit acted, and couldn't write that on the incident. The notes are the actions.</summary>
+    NoComment,
 }
 
 /// <summary>Builds the kit's Teams cards (DESIGN.md 5.5, 6.6, 7.3, 7.7, 7.8, 7.11).</summary>
@@ -298,7 +301,8 @@ public static partial class SoarCards
         if (notes.Count > 0)
         {
             var actions = kind is NotifyKind.Undecided or NotifyKind.ProtectedTarget or NotifyKind.NotDone;
-            card.Heading(actions ? "Not done" : "Notes", size: "Default").List(notes, Math.Min(actions ? 10 : 6, detail.Notes), Math.Min(actions ? MaxStepText : 300, detail.NoteLength));
+            var done = kind == NotifyKind.NoComment;
+            card.Heading(actions ? "Not done" : done ? "Done" : "Notes", size: "Default").List(notes, Math.Min(actions || done ? 10 : 6, detail.Notes), Math.Min(actions ? MaxStepText : 300, detail.NoteLength));
             if (actions)
             {
                 card.OpenUrl("Defender action centre", ActionCentreUrl);
@@ -319,6 +323,7 @@ public static partial class SoarCards
             NotifyKind.ProtectedTarget => "PRIORITY: an incident involves a protected account or device",
             NotifyKind.NotDone => $"{(priority ? "PRIORITY: n" : "N")}ot everything was done on a {incident.Severity} incident",
             NotifyKind.Undecided => $"{(priority ? "PRIORITY: n" : "N")}obody decided on a {incident.Severity} incident",
+            NotifyKind.NoComment => $"The kit acted on a {incident.Severity} incident and couldn't comment on it",
             NotifyKind.Playbook when priority => $"PRIORITY: {incident.Severity} incident",
             _ => $"{incident.Severity} incident",
         };
