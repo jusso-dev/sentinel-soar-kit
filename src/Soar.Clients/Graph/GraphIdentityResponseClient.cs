@@ -30,6 +30,13 @@ public sealed class GraphIdentityResponseClient(HttpClient http) : JsonApiClient
             new { passwordProfile = new { forceChangePasswordNextSignIn = force } }, ct).ConfigureAwait(false);
     }
 
+    /// <summary>404: the user isn't at risk, and never was.</summary>
+    public async Task<bool> IsConfirmedCompromisedAsync(string userId, CancellationToken ct)
+    {
+        var node = await GetOrNullAsync($"identityProtection/riskyUsers/{Segment(userId)}?$select=riskState", ct).ConfigureAwait(false);
+        return node is not null && string.Equals(Str(node, "riskState") ?? throw new ApiException("Risky user has no riskState."), "confirmedCompromised", StringComparison.OrdinalIgnoreCase);
+    }
+
     public async Task DismissRiskAsync(string userId, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);

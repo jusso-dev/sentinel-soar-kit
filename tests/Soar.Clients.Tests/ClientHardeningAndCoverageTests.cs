@@ -245,6 +245,29 @@ public class GraphAndDefenderCoverageTests
         Assert.Equal("moveToInbox", (string?)JsonNode.Parse(_stub.Requests[0].Body!)!["action"]);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.OK, """{"riskState":"confirmedCompromised"}""", true)]
+    [InlineData(HttpStatusCode.OK, """{"riskState":"atRisk"}""", false)]
+    [InlineData(HttpStatusCode.OK, """{"riskState":"dismissed"}""", false)]
+    [InlineData(HttpStatusCode.NotFound, "{}", false)]
+    [InlineData(HttpStatusCode.OK, "{}", null)]
+    [InlineData(HttpStatusCode.Forbidden, "{}", null)]
+    public async Task Whether_a_user_is_confirmed_compromised_is_never_guessed(HttpStatusCode status, string body, bool? expected)
+    {
+        _stub.Respond(status, body);
+        var ask = new GraphIdentityResponseClient(_stub.Client(GraphBase)).IsConfirmedCompromisedAsync("u1", default);
+        if (expected is { } answer)
+        {
+            Assert.Equal(answer, await ask);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<ApiException>(() => ask);
+        }
+
+        Assert.Equal($"{GraphBase}identityProtection/riskyUsers/u1?$select=riskState", _stub.Requests[0].Url);
+    }
+
     [Fact]
     public async Task GraphHuntingClient_validates_inputs_and_handles_malformed_results()
     {

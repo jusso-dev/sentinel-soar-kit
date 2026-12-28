@@ -23,6 +23,8 @@ public interface IIdentityResponseClient
     Task RevokeSignInSessionsAsync(string userId, CancellationToken ct);
     Task SetAccountEnabledAsync(string userId, bool enabled, CancellationToken ct);
     Task ConfirmCompromisedAsync(string userId, CancellationToken ct);
+    /// <summary>Whether ID Protection has the user as confirmed compromised, by the kit or by an administrator.</summary>
+    Task<bool> IsConfirmedCompromisedAsync(string userId, CancellationToken ct);
     Task DismissRiskAsync(string userId, CancellationToken ct);
 
     /// <summary>PATCH passwordProfile.forceChangePasswordNextSignIn. Needs User-PasswordProfile.ReadWrite.All.</summary>

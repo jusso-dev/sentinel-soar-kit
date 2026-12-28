@@ -138,6 +138,8 @@ public class EndToEndTests
     [Theory]
     [InlineData("identity-high", PlaybookTypes.RespondUser, "disable", ActionNames.DisableUser, true)]
     [InlineData("identity-high", PlaybookTypes.RespondUser, "disable", ActionNames.DisableUser, false)]
+    [InlineData("identity-high", PlaybookTypes.RespondUser, "confirm", ActionNames.ConfirmCompromised, true)]
+    [InlineData("identity-high", PlaybookTypes.RespondUser, "confirm", ActionNames.ConfirmCompromised, false)]
     [InlineData("device-malware", PlaybookTypes.RespondDevice, "isolate", ActionNames.IsolateDevice, true)]
     [InlineData("device-malware", PlaybookTypes.RespondDevice, "isolate", ActionNames.IsolateDevice, false)]
     [InlineData("device-malware", PlaybookTypes.RespondDevice, "block", ActionNames.BlockIndicator, true)]
@@ -241,12 +243,13 @@ public class EndToEndTests
         {
             using var world = new World(Trouble.None);
             world.Microsoft.Disabled[Kit.AliceId] = true;
+            world.Microsoft.RiskStates[Kit.AliceId] = "confirmedCompromised";
             world.Microsoft.Fails = (call, HttpStatusCode.Unauthorized);
             await world.PostAsync("identity-high", PlaybookTypes.RespondUser);
             var run = Assert.Single(await world.FinishedAsync());
 
             Assert.DoesNotContain(run.Outcomes, o => o.Step.ActionName == ActionNames.DisableUser && o.Result.Status == ActionStatus.Succeeded);
-            Assert.DoesNotContain(await world.Get<IActionHistory>().ListAsync(run.Input.Incident.IncidentArmId, default), r => r.ActionName == ActionNames.DisableUser);
+            Assert.DoesNotContain(await world.Get<IActionHistory>().ListAsync(run.Input.Incident.IncidentArmId, default), r => r.ActionName is ActionNames.DisableUser or ActionNames.ConfirmCompromised);
             if (run.Outcomes.Any(o => o.Step.ActionName == ActionNames.DisableUser && o.Result.Status == ActionStatus.Failed))
             {
                 Interlocked.Increment(ref looked);

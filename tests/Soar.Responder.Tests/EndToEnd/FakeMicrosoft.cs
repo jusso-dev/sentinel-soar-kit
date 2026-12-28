@@ -248,9 +248,9 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
             ["oauth2PermissionGrants", var grant] when method == HttpMethod.Delete => Remove(Grants, grant, "ungrant"),
             ["roleManagement", "directory", "roleEligibilitySchedules"] => Page(path,
                 [.. Enumerable.Range(1, 3).Select(i => new JsonObject { ["principalId"] = $"e0000000-0000-4000-8000-00000000000{i}", ["roleDefinitionId"] = "62e90394-69f5-4237-9190-012177145e10" })]),
-            ["identityProtection", "riskyUsers", "confirmCompromised"] => Done($"confirm {Users[body!["userIds"]![0]!.ToString()].Upn}", HttpStatusCode.NoContent),
-            ["identityProtection", "riskyUsers", "dismiss"] => Done($"dismiss {Users[body!["userIds"]![0]!.ToString()].Upn}", HttpStatusCode.NoContent),
-            ["identityProtection", "riskyUsers", _] => (HttpStatusCode.OK, """{"riskLevel":"high","riskState":"atRisk"}"""),
+            ["identityProtection", "riskyUsers", "confirmCompromised"] => DecideRisk(body!, "confirm", "confirmedCompromised"),
+            ["identityProtection", "riskyUsers", "dismiss"] => DecideRisk(body!, "dismiss", "dismissed"),
+            ["identityProtection", "riskyUsers", var who] => Ok(new JsonObject { ["riskLevel"] = "high", ["riskState"] = RiskStates.GetValueOrDefault(who, "atRisk") }),
             ["identityProtection", "riskDetections"] => Page(path, [Risk("unfamiliarFeatures"), Risk("anonymizedIPAddress")]),
             ["security", "runHuntingQuery"] => (HttpStatusCode.OK, HuntingRows(body!["query"]!.ToString())),
             ["security", "collaboration", "analyzedEmails", "remediate"] => Done(
@@ -260,6 +260,16 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
 
         static JsonObject Role(string id) => new() { ["roleTemplateId"] = id };
         static JsonObject Risk(string type) => new() { ["riskEventType"] = type, ["riskLevel"] = "high", ["riskState"] = "atRisk", ["detectedDateTime"] = "2026-11-17T00:00:00Z" };
+    }
+
+    /// <summary>What was last decided about a user's risk, by object ID.</summary>
+    public ConcurrentDictionary<string, string> RiskStates { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    private (HttpStatusCode, string) DecideRisk(JsonNode body, string verb, string state)
+    {
+        var id = body["userIds"]![0]!.ToString();
+        RiskStates[id] = state;
+        return Done($"{verb} {Users[id].Upn}", HttpStatusCode.NoContent);
     }
 
     private (HttpStatusCode, string) Remove(ConcurrentDictionary<string, JsonNode> from, string id, string verb) =>

@@ -69,8 +69,23 @@ public sealed class FakeIdentityClient : IIdentityResponseClient
 
     public Task RevokeSignInSessionsAsync(string userId, CancellationToken ct) => Record($"revoke:{userId}");
     public Task SetAccountEnabledAsync(string userId, bool enabled, CancellationToken ct) => Record($"enabled={enabled}:{userId}");
-    public Task ConfirmCompromisedAsync(string userId, CancellationToken ct) => Record($"confirm:{userId}");
-    public Task DismissRiskAsync(string userId, CancellationToken ct) => Record($"dismiss:{userId}");
+    /// <summary>Who ID Protection has as confirmed compromised, whoever said so.</summary>
+    public HashSet<string> Confirmed { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public async Task ConfirmCompromisedAsync(string userId, CancellationToken ct)
+    {
+        await Record($"confirm:{userId}");
+        Confirmed.Add(userId);
+    }
+
+    public Task<bool> IsConfirmedCompromisedAsync(string userId, CancellationToken ct) => Task.FromResult(Confirmed.Contains(userId));
+
+    public async Task DismissRiskAsync(string userId, CancellationToken ct)
+    {
+        await Record($"dismiss:{userId}");
+        Confirmed.Remove(userId);
+    }
+
     public Task SetForceChangePasswordAsync(string userId, bool force, CancellationToken ct) => Record($"force-password={force}:{userId}");
 
     private Task Record(string call)

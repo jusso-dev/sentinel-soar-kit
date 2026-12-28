@@ -100,6 +100,22 @@ public sealed class ConfirmCompromisedAction(
         return ActionResult.Succeeded("User confirmed compromised in ID Protection.", userId);
     }
 
+    // An administrator may have confirmed it. Recording that as the kit's work would let undo dismiss their verdict.
+    protected override async Task<ActionResult?> LookFirstAsync(ActionRequest request, CancellationToken ct) =>
+        await ConfirmedIdAsync(request, ct).ConfigureAwait(false) is null ? null
+            : ActionResult.Skipped("The user was already confirmed compromised, so that was left as it is.", GuardCodes.AlreadySet);
+
+    protected override bool CanFindOwnWork => true;
+
+    // It wasn't when this run looked, just before it asked.
+    protected override async Task<ActionResult?> FindOwnWorkAsync(ActionRequest request, CancellationToken ct) =>
+        await ConfirmedIdAsync(request, ct).ConfigureAwait(false) is { } userId
+            ? ActionResult.Succeeded("User confirmed compromised in ID Protection.", userId) : null;
+
+    private async Task<string?> ConfirmedIdAsync(ActionRequest request, CancellationToken ct) =>
+        await ResolveObjectIdAsync(request.TargetId, ct).ConfigureAwait(false) is { } userId
+        && await identity.IsConfirmedCompromisedAsync(userId, ct).ConfigureAwait(false) ? userId : null;
+
     protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
     {
         string? userId;

@@ -40,6 +40,7 @@ internal sealed class OfflineClients(ILogger<OfflineClients> logger, IOptionsMon
     public Task RevokeSignInSessionsAsync(string userId, CancellationToken ct) => Log("revokeSignInSessions", userId);
     public Task SetAccountEnabledAsync(string userId, bool enabled, CancellationToken ct) => Log($"accountEnabled={enabled}", userId);
     public Task ConfirmCompromisedAsync(string userId, CancellationToken ct) => Log("confirmCompromised", userId);
+    public Task<bool> IsConfirmedCompromisedAsync(string userId, CancellationToken ct) => Task.FromResult(false);
     public Task DismissRiskAsync(string userId, CancellationToken ct) => Log("dismissRisk", userId);
     public Task SetForceChangePasswordAsync(string userId, bool force, CancellationToken ct) => Log($"forceChangePasswordNextSignIn={force}", userId);
 

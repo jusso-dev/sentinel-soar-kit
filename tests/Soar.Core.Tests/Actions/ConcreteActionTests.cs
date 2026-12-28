@@ -44,6 +44,18 @@ public class UserActionTests
         Assert.Equal([$"dismiss:{Kit.AliceId}"], _kit.Identity.Calls);
     }
 
+    /// <summary>Undo would dismiss the administrator's verdict.</summary>
+    [Fact]
+    public async Task A_user_an_administrator_confirmed_is_left_alone()
+    {
+        _kit.Identity.Confirmed.Add(Kit.AliceId);
+        var result = await _kit.Actions.Find(ActionNames.ConfirmCompromised).ExecuteAsync(Kit.Request(Kit.AliceUpn), default);
+
+        Assert.Equal((ActionStatus.Skipped, GuardCodes.AlreadySet), (result.Status, result.ErrorCode));
+        Assert.Empty(_kit.Identity.Calls);
+        Assert.Empty(await _kit.History.ListAsync(Kit.IncidentArmId, default));
+    }
+
     [Fact]
     public async Task Revoke_sessions_has_no_rollback()
     {
