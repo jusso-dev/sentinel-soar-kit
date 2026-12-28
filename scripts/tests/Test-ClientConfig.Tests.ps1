@@ -97,6 +97,43 @@ Describe 'Test-ClientConfig' {
         if ($Exit) { $out | Should -Match ([regex]::Escape("$Section.$Key`: '$Range' isn't an address")) }
     }
 
+    It '<Section>.<Key> = <Value>: exit <Exit>' -ForEach @(
+        @{ Section = 'allowlist'; Key = 'domains'; Value = @('*.acme.com.au'); Exit = 1 }
+        @{ Section = 'allowlist'; Key = 'domains'; Value = @('https://acme.com.au/'); Exit = 1 }
+        @{ Section = 'allowlist'; Key = 'domains'; Value = @('acme.com.au', '.partner.example', 'xn--mnchen-3ya.example', 'corp'); Exit = 0 }
+        @{ Section = 'approvals'; Key = 'defaultTimeout'; Value = '24:00:00'; Exit = 1 }
+        @{ Section = 'approvals'; Key = 'highSeverityTimeout'; Value = '00:60:00'; Exit = 1 }
+        @{ Section = 'phishing'; Key = 'copySearchWindow'; Value = '1.24:00:00'; Exit = 1 }
+        @{ Section = 'approvals'; Key = 'defaultTimeout'; Value = '1.00:00:00'; Exit = 0 }
+        @{ Section = 'approvals'; Key = 'defaultTimeout'; Value = '23:59:59'; Exit = 0 }
+        @{ Section = 'onCall'; Key = 'emailTo'; Value = @('soc'); Exit = 1 }
+        @{ Section = 'deployment'; Key = 'breakGlassAccounts'; Value = @('breakglass01'); Exit = 1 }
+        @{ Section = 'deployment'; Key = 'breakGlassAccounts'; Value = @('6a1c3b2e-1d4f-4c55-9d3a-2b7e8f9a0c11'); Exit = 0 }
+        @{ Section = 'businessHours'; Key = 'timeZone'; Value = 'Australia/Sydny'; Exit = 1 }
+        @{ Section = 'businessHours'; Key = 'timeZone'; Value = 'Australia/Sydney'; Exit = 0 }
+        @{ Section = 'businessHours'; Key = 'start'; Value = '18:00'; Exit = 1 }
+        @{ Section = 'report'; Key = 'schedule'; Value = '0 0 25 * * 0'; Exit = 1 }
+        @{ Section = 'report'; Key = 'schedule'; Value = '0 0 22 0 * *'; Exit = 1 }
+        @{ Section = 'report'; Key = 'schedule'; Value = '0 */30 8-18 1,15 JAN-Mar Mon'; Exit = 0 }
+    ) {
+        $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c; $c[$Section][$Key] = $Value }
+        $out = & $script:Script -Root $root -Client acme 6>&1 | Out-String
+        $LASTEXITCODE | Should -Be $Exit
+        if ($Exit) { $out | Should -Match "$Section[.:]" }
+    }
+
+    It 'known-benign rule with <Name> <Date>: exit <Exit>' -ForEach @(
+        @{ Name = 'reviewBy'; Date = '2027-02-30'; Exit = 1 }
+        @{ Name = 'dryRunUntil'; Date = '2027-13-01T00:00:00Z'; Exit = 1 }
+        @{ Name = 'reviewBy'; Date = '2028-02-29'; Exit = 0 }
+        @{ Name = 'dryRunUntil'; Date = '2027-03-01T09:00:00+10:00'; Exit = 0 }
+    ) {
+        $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c; $c.noiseReduction.knownBenign[0][$Name] = $Date }
+        $out = & $script:Script -Root $root -Client acme 6>&1 | Out-String
+        $LASTEXITCODE | Should -Be $Exit
+        if ($Exit) { $out | Should -Match "$Name '.*' isn't a date" }
+    }
+
     It 'known-benign rule with <What>: exit <Exit>' -ForEach @(
         @{ What = 'the old titlePattern'; Exit = 0; Change = { param($r) $r.titlePattern = $r.alertNamePattern; $r.Remove('alertNamePattern') }; Say = '' }
         @{ What = 'both names'; Exit = 1; Change = { param($r) $r.titlePattern = 'Nessus*' }; Say = 'Remove titlePattern' }

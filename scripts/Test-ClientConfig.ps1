@@ -9,8 +9,9 @@
       - a template value left in a client config: the all-zero GUID, the word REPLACE, or a contoso or
         example.com address. Each one is listed by its JSON path, so a new client sees everything left to fill
         in at once. clients/_template is exempt (it is the placeholder file);
-      - an address range the responder can't read. It would skip the entry, so an address meant to be on the allowlist
-        could be blocked.
+      - a value the responder can't read, or reads as something else. It would skip an address range or a domain like
+        *.acme.example, so something meant to be on the allowlist could be blocked. It would take 24:00:00 for 24 days.
+        A date or duration that doesn't exist stops it from starting work on any incident.
     Also checks clients/*/release.json against schemas/release.schema.json, and that a client with two environments says
     which one handles incidents.
 .PARAMETER Root
@@ -82,6 +83,76 @@ function Test-AddressRange {
     return $null -eq $bits -or ($bits -match '^\d{1,3}$' -and [int]$bits -le ($v4 ? 32 : 128))
 }
 
+function Test-Schedule {
+    # Six fields, as the timer reads them: second, minute, hour, day, month, day of the week.
+    param([string] $Value)
+
+    $limits = @(0, 59), @(0, 59), @(0, 23), @(1, 31), @(1, 12), @(0, 6)
+    $names = '', '', '', '', 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec', 'sun|mon|tue|wed|thu|fri|sat'
+    $fields = @($Value -split ' ')
+    if ($fields.Count -ne 6) { return $false }
+    for ($i = 0; $i -lt 6; $i++) {
+        $one = $names[$i] ? "(\d+|$($names[$i])[a-z]*)" : '\d+'
+        foreach ($part in $fields[$i] -split ',') {
+            if ($part -notmatch "^(\*|$one(-$one)?)(/[1-9]\d?)?$") { return $false }
+            foreach ($number in [regex]::Matches(($part -split '/')[0], '\d+')) {
+                if ([int]$number.Value -lt $limits[$i][0] -or [int]$number.Value -gt $limits[$i][1]) { return $false }
+            }
+        }
+    }
+    return $true
+}
+
+function Find-UnusableValue {
+    # Values the schema allows and the responder can't use as they were meant. One line for each.
+    param([System.Collections.IDictionary] $Config)
+
+    $at = { param($Section, $Name) @(($Config[$Section] ?? @{})[$Name] | Where-Object { $null -ne $_ }) }
+
+    foreach ($list in @('allowlist', 'ipRanges'), @('enrichment', 'vpnRanges')) {
+        foreach ($range in & $at @list | Where-Object { -not (Test-AddressRange $_) }) {
+            "$($list -join '.'): '$range' isn't an address or range, so it would be ignored. Write it like 203.0.113.10 or 10.8.0.0/16"
+        }
+    }
+    foreach ($domain in & $at 'allowlist' 'domains' | Where-Object { $_ -notmatch '^\.?([A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9])?\.)*[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.?$' }) {
+        "allowlist.domains: '$domain' isn't a domain name, so it would be ignored. Write it like acme.example, which covers its subdomains too"
+    }
+    foreach ($item in @('approvals', 'highSeverityTimeout'), @('approvals', 'defaultTimeout'), @('noiseReduction', 'duplicateWindow'),
+        @('noiseReduction', 'defaultDryRunPeriod'), @('phishing', 'copySearchWindow'), @('enrichment', 'signInLookback'), @('enrichment', 'relatedIncidentLookback')) {
+        foreach ($duration in & $at @item | Where-Object { $_ -notmatch '^(\d{1,3}\.)?([01]\d|2[0-3]):[0-5]\d:[0-5]\d$' }) {
+            "$($item -join '.'): '$duration' isn't a duration. Write hours, minutes and seconds up to 23:59:59, with whole days in front: 1.00:00:00 is one day"
+        }
+    }
+    foreach ($rule in & $at 'noiseReduction' 'knownBenign') {
+        # ConvertFrom-Json has already turned a date with a time into a date. What's still text is a plain date, or wrong.
+        foreach ($name in 'addedOn', 'reviewBy', 'dryRunUntil' | Where-Object { $rule[$_] -is [string] }) {
+            $date = [DateTimeOffset]::MinValue
+            if (-not [DateTimeOffset]::TryParse($rule[$name], [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$date)) {
+                "known-benign rule '$($rule['name'])': $name '$($rule[$name])' isn't a date that exists"
+            }
+        }
+    }
+    foreach ($list in @('onCall', 'emailTo'), @('report', 'emailTo'), @('deployment', 'alertEmailAddresses')) {
+        foreach ($address in & $at @list | Where-Object { $_ -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$' }) {
+            "$($list -join '.'): '$address' isn't an email address"
+        }
+    }
+    foreach ($account in & $at 'deployment' 'breakGlassAccounts' | Where-Object { $_ -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$' -and $_ -notmatch $script:SoarGuidPattern }) {
+        "deployment.breakGlassAccounts: '$account' isn't a sign-in name or an object ID, so nobody would hear about that account signing in"
+    }
+    $zone = $null
+    foreach ($id in & $at 'businessHours' 'timeZone' | Where-Object { -not [TimeZoneInfo]::TryFindSystemTimeZoneById($_, [ref]$zone) }) {
+        "businessHours.timeZone: '$id' isn't a time zone, so every hour would count as business hours. Write it like Australia/Sydney"
+    }
+    $hours = $Config['businessHours'] ?? @{}
+    if ($hours['start'] -and $hours['end'] -and $hours['start'] -ge $hours['end']) {
+        "businessHours: start $($hours['start']) isn't before end $($hours['end']), so every hour would count as business hours"
+    }
+    foreach ($schedule in & $at 'report' 'schedule' | Where-Object { -not (Test-Schedule $_) }) {
+        "report.schedule: '$schedule' isn't a schedule, so there would be no weekly report. Second, minute, hour, day, month, day of the week, in UTC: 0 0 22 * * 0"
+    }
+}
+
 $schema = Join-Path $Root 'schemas/soar.config.schema.json'
 $clientsDir = Join-Path $Root 'clients'
 $searchRoot = $Client ? (Join-Path $clientsDir $Client) : $clientsDir
@@ -111,12 +182,9 @@ foreach ($file in $files) {
 
     if ($valid) {
         $config = $json | ConvertFrom-Json -AsHashtable
-        foreach ($list in @('allowlist', 'ipRanges'), @('enrichment', 'vpnRanges')) {
-            foreach ($range in @(($config[$list[0]] ?? @{})[$list[1]] | Where-Object { $_ -and -not (Test-AddressRange $_) })) {
-                $valid = $false
-                $problems += "$($list -join '.'): '$range' isn't an address or range, so it would be ignored. Write it like 203.0.113.10 or 10.8.0.0/16"
-            }
-        }
+        $unusable = @(Find-UnusableValue $config)
+        $problems += $unusable
+        $valid = $unusable.Count -eq 0
     }
 
     if ($valid -and $folder -ne '_template') {
