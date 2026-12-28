@@ -126,7 +126,7 @@ An undone action is audited as `<action>:rollback`, with who approved it.
 | `soar-skipped:denied` | An approver said no |
 | `soar-skipped:not-approver` | The response came from someone outside `SOAR-Approvers` |
 | `soar-skipped:self-approval` | Someone tried to approve an action on their own account |
-| `soar-skipped:allowlisted` | Indicator on the client allowlist |
+| `soar-skipped:allowlisted` | Indicator on the client allowlist, or an address everybody needs, such as a Microsoft sign-in page |
 | `soar-skipped:already-pending` | The same Defender machine action was already pending |
 | `soar-clean` | Phishing report judged clean (7.1) and closed as false positive |
 | `soar-duplicate` | Likely duplicate of an earlier incident with the same alerts and a shared entity (7.10). No Teams card if the earlier one would have had one |

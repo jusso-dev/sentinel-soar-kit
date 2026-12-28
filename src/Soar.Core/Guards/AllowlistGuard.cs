@@ -27,6 +27,11 @@ public sealed class AllowlistGuard(IOptionsMonitor<SoarOptions> options)
             _ => false,
         };
 
+        if (type switch { IndicatorType.DomainName => SharedServices.Covers(value), IndicatorType.Url => SharedServices.Covers(new Uri(value)), _ => false })
+        {
+            return GuardResult.Deny(GuardCodes.Allowlisted, "Everybody needs this address: blocking it would stop sign-in or a shared service for the whole organisation.");
+        }
+
         return listed
             ? GuardResult.Deny(GuardCodes.Allowlisted, "Indicator is on the client allowlist.")
             : GuardResult.Allow();

@@ -339,7 +339,7 @@ Microsoft's own emergency revocation guidance also covers disabling devices and 
 | Actions | `POST https://api.security.microsoft.com/api/indicators` with action Block or BlockAndRemediate, an expiry (default 30 days) and the incident ID in the description ([Microsoft Learn](https://learn.microsoft.com/en-us/defender-endpoint/api/post-ti-indicator)). |
 | Permissions | WindowsDefenderATP app role `Ti.ReadWrite.All` |
 | Rollback | Delete the indicator by ID (stored in the audit row). Expiry gives automatic rollback. |
-| Notes | Allowlist in config: client domains, Microsoft ranges, partner IPs. Never block an indicator on that list. |
+| Notes | Allowlist in config: client domains, partner IPs. Never block an indicator on that list. Nor what everybody needs, whatever the list says (`SharedServices`): any address on Microsoft's sign-in hosts, and Microsoft 365, Azure, GitHub and Google as a whole. One page there, or one tenant's own name, can be blocked. |
 
 ### 6.5 Purge phishing email and block sender
 
