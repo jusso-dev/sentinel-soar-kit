@@ -37,7 +37,9 @@ concurrency:
   # Not shared with deployments: the button never waits behind one. It also has a runner of its own (soar-killswitch,
   # infra/modules/runner.cloud-init.yaml), because a runner does one job at a time and a deployment can take an hour.
   group: killswitch-${{ inputs.client }}-${{ inputs.environment }}
-  cancel-in-progress: false
+  # A press can stay for over an hour, keeping the switch on while a deployment finishes. Someone who then presses for
+  # something stricter mustn't wait for that, so the new run ends the old one and keeps the switch on itself.
+  cancel-in-progress: true
 
 jobs:
   stop:

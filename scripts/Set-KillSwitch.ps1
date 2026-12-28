@@ -135,7 +135,8 @@ function Set-AppSetting {
 function Wait-RunningDeployment {
     # Keeps $Pairs set until no deployment of this client is running. Looks for deployments first and reads the settings
     # second, so when it finds none, nothing is left that could replace what it then reads.
-    param([string[]] $Pairs, [int] $Minutes)
+    # -Resume: the settings were read just now and are right, so there's only something to do if a deployment is running.
+    param([string[]] $Pairs, [int] $Minutes, [switch] $Resume)
 
     $expected = @{}
     foreach ($pair in $Pairs) { $key, $val = $pair -split '=', 2; $expected[$key] = $val }
@@ -145,6 +146,8 @@ function Wait-RunningDeployment {
     while ($true) {
         $running = @(Invoke-SoarAzCli -Arguments (@('deployment', 'group', 'list', '-g', $ResourceGroup, '--query',
                     "[?starts_with(name, 'soar-$Client-') && (properties.provisioningState=='Running' || properties.provisioningState=='Accepted')].name", '-o', 'json') + $common) | Where-Object { $_ })
+        if ($Resume -and $running.Count -eq 0) { return }
+        $Resume = $false
         $now = @{}
         foreach ($setting in @(Invoke-SoarAzCli -Arguments (@('functionapp', 'config', 'appsettings', 'list', '-g', $ResourceGroup, '-n', $FunctionAppName,
                         '--query', "[?$filter].{name:name, value:value}", '-o', 'json') + $common) | Where-Object { $_ })) { $now[$setting.name] = $setting.value }
@@ -165,6 +168,22 @@ function Wait-RunningDeployment {
             $said = $true
         }
         Start-Sleep -Seconds 10
+    }
+}
+
+function Resume-Hold {
+    # The switch is on already, and this press may have ended the run that was keeping it on (kill-switch.yml cancels the
+    # one before). So this one takes over.
+    param([string] $Name, [string] $Value, [string] $Marker)
+
+    if ($WhatIfPreference) { return }
+    try {
+        $text = Invoke-SoarAzCli -Arguments (@('functionapp', 'config', 'appsettings', 'list', '-g', $ResourceGroup, '-n', $FunctionAppName,
+                '--query', "[?name=='$Marker'].value | [0]", '-o', 'tsv') + $common) -Raw
+        Wait-RunningDeployment -Pairs @("$Name=$Value", "$Marker=$("$text".Trim())") -Minutes $HoldMinutes -Resume
+    }
+    catch {
+        Write-Warning "The switch is on, but it couldn't be checked for a running deployment, which could replace it: $($_.Exception.Message) Run this again in a few minutes."
     }
 }
 
@@ -205,6 +224,8 @@ switch ($Level) {
             $current = "$current".Trim()
         }
         $shown = $current ? $current : '(unset)'
+        $marker = 'SOAR_KILL_SWITCH'
+        $hasMarker = $names -contains $marker
         if ($PSCmdlet.ParameterSetName -eq 'Mode') {
             $modes = 'Off', 'DryRun', 'ApprovalOnly', 'Enforce'
             # The app's default is DryRun when the setting is missing (SoarOptions.Mode). Match case-insensitively and
@@ -213,13 +234,12 @@ switch ($Level) {
             $currentRank = [array]::FindIndex($modes, [Predicate[string]] { param($m) $m -ieq $currentMode })
             $targetRank = [array]::FindIndex($modes, [Predicate[string]] { param($m) $m -ieq $Mode })
             if ($OnlyStricter -and $currentRank -ge 0 -and $targetRank -gt $currentRank) {
+                if ($hasMarker) { Resume-Hold -Name $name -Value $current -Marker $marker }
                 throw "$FunctionAppName is in $shown, which is already stricter than $Mode. This only makes things stricter."
             }
         }
 
         # Is this switching something off, or putting things back the way Git has them?
-        $marker = 'SOAR_KILL_SWITCH'
-        $hasMarker = $names -contains $marker
         if ($PSCmdlet.ParameterSetName -eq 'Mode') {
             $configPath = Join-Path $PSScriptRoot "../clients/$Client/soar.config.json"
             $normal = (Test-Path -LiteralPath $configPath) ? (Read-SoarJson -Path $configPath)['mode'] : 'Enforce'
@@ -232,6 +252,7 @@ switch ($Level) {
         if ($current -ceq $value -and ($restoring -or $hasMarker)) {
             Write-Host "$FunctionAppName $name is already $value."
             $result.Unchanged += $name
+            if (-not $restoring) { Resume-Hold -Name $name -Value $value -Marker $marker }
             if ($restoring -and $hasMarker -and $PSCmdlet.ShouldProcess("$FunctionAppName ($Client)", 'Remove the kill switch marker, so deployments work again.')) {
                 $null = Invoke-SoarAzCli -Arguments (@('functionapp', 'config', 'appsettings', 'delete', '-g', $ResourceGroup, '-n', $FunctionAppName,
                         '--setting-names', $marker, '-o', 'none') + $common)

@@ -137,6 +137,21 @@ Describe 'Set-KillSwitch' {
             $global:SoarTestLive['SOAR_KILL_SWITCH'] | Should -BeLike 'Soar__mode set to Off at *'
         }
 
+        It 'keeps the switch on when it is pressed again during a deployment (<Mode>)' -ForEach @(
+            @{ Mode = 'Off'; Refusal = '' }
+            # Refused, because Off is stricter. Off still has to survive the deployment.
+            @{ Mode = 'DryRun'; Refusal = '*already stricter*' }
+        ) {
+            $global:SoarTestCurrentSetting = 'Off'
+            $global:SoarTestSettingNames += 'SOAR_KILL_SWITCH'
+            $global:SoarTestDeployments.Enqueue('soar-contoso-prod-1.0.0-1')
+            $global:SoarTestDeployments.Enqueue({ $global:SoarTestLive = @{ Soar__mode = 'Enforce' } })
+            $press = { $null = & $script:Script @script:Fn -Mode $Mode -OnlyStricter }
+            if ($Refusal) { $press | Should -Throw $Refusal } else { & $press }
+            $global:SoarTestLive['Soar__mode'] | Should -Be 'Off'
+            $global:SoarTestLive.ContainsKey('SOAR_KILL_SWITCH') | Should -BeTrue
+        }
+
         It 'does not wait for a deployment when things are put back' {
             $global:SoarTestDeployments.Enqueue('soar-contoso-prod-1.0.0-1')
             $null = & $script:Script @script:Fn -Mode Enforce -WarningAction SilentlyContinue

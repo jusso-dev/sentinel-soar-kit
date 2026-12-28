@@ -327,6 +327,11 @@ public sealed partial class InfraContractTests
         }
     }
 
+    /// <summary>A press can hold on for an hour while a deployment runs. The next, stricter one mustn't queue behind it.</summary>
+    [Fact]
+    public void A_second_press_of_the_kill_switch_doesnt_wait_for_the_first() =>
+        Assert.Contains("cancel-in-progress: true", ReadRepoFile(".github", "workflows", "kill-switch.yml"), StringComparison.Ordinal);
+
     /// <summary>PrivateOnly reaches nothing outside the scope, so it only goes with the Sentinel workspace in it.</summary>
     [Fact]
     public void The_responder_can_query_the_sentinel_workspace_when_its_left_out_of_the_private_link()

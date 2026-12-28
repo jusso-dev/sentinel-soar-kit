@@ -18,7 +18,7 @@ Use `scripts/Set-KillSwitch.ps1` for all three levels. It shows the impact, asks
 ./scripts/Set-KillSwitch.ps1 -Client <client> -ResourceGroup rg-soar-prod -Level LogicApps -Mode Off -LogicAppName la-soar-<client>-<hash>                      # level 3b
 ```
 
-**Without a terminal:** Actions > **Kill switch** > Run workflow. Choose the client, the environment and the mode. It takes effect in seconds once the run starts, and can only make things stricter. It has its own runner, so it never waits for a deployment. It needs the `<client>-<environment>-killswitch` environment ([gitops.md](gitops.md#set-it-up)).
+**Without a terminal:** Actions > **Kill switch** > Run workflow. Choose the client, the environment and the mode. It takes effect in seconds once the run starts, and can only make things stricter. It has its own runner, so it never waits for a deployment, and pressing it again never waits for the press before: the newer one takes over. It needs the `<client>-<environment>-killswitch` environment ([gitops.md](gitops.md#set-it-up)).
 
 A level 1 kill switch blocks deployments to that environment, because a deployment re-applies `mode` from `soar.config.json` and would switch everything back on. The deployment stops with "The kill switch is on". To go back to normal, either:
 

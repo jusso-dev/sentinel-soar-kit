@@ -34,6 +34,7 @@ The last two go to the priority channel for a High incident and the SOC channel 
 
 ### Fixed
 
+- Pressing the Kill switch button a second time, for example for Off after ApprovalOnly, could wait over an hour if a deployment was running. The newer press now takes over straight away.
 - `New-ResponderAppRegistration.ps1` printed the settings to paste into `soar.config.json` with stray backslashes instead of quotes.
 - The `token-theft` playbook's card said the user had been signed out, even in DryRun, before an approval, or for a protected account the kit never touches. It now points to the incident's comment, which says what was done. The `ransomware` card no longer assumes there's an approval to give.
 - With `amplsIncludeSentinelWorkspace` set to `false`, the responder couldn't query the client's Sentinel workspace at all, so it had no threat intelligence and no related incidents.
