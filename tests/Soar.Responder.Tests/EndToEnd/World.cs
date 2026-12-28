@@ -26,7 +26,7 @@ internal sealed class World : IOrchestrationGateway, IDisposable
     public static T Copy<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value))!;
 
     public static bool IsUndoable(string change) => !change.StartsWith("revoke", StringComparison.Ordinal) && !change.StartsWith("task", StringComparison.Ordinal)
-        && !change.StartsWith("run", StringComparison.Ordinal) && !change.StartsWith("collect", StringComparison.Ordinal);
+        && !change.StartsWith("run", StringComparison.Ordinal) && !change.StartsWith("collect", StringComparison.Ordinal) && !change.StartsWith("delete-rule", StringComparison.Ordinal);
 
     private readonly ServiceProvider _services;
     private readonly ConcurrentDictionary<string, Lazy<Task<Run>>> _runs = new(StringComparer.Ordinal);

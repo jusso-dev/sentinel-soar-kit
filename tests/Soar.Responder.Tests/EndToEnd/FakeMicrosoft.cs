@@ -56,8 +56,28 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
     /// <summary>The device is switched off: Defender accepts an action and it stays pending.</summary>
     public bool DeviceOff { get; set; }
 
-    /// <summary>Whether the block the kit made is still there.</summary>
-    public bool Blocked { get; set; }
+    /// <summary>What's blocked, by ID.</summary>
+    public ConcurrentDictionary<string, JsonNode> Blocks { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The user's inbox rules and app consents, by ID.</summary>
+    public ConcurrentDictionary<string, JsonNode> Rules { get; } = new(new[]
+    {
+        Entry("AQAAAJ5dZp8=", """{"displayName":"..","isEnabled":true,"conditions":{},"actions":{"forwardTo":[{"emailAddress":{"address":"x@evil.example"}}]}}"""),
+        Entry("AQAAAJ5dZqA=", """{"displayName":"News","isEnabled":true,"conditions":{"senderContains":["news"]},"actions":{"markAsRead":true}}"""),
+    }, StringComparer.Ordinal);
+
+    public ConcurrentDictionary<string, JsonNode> Grants { get; } = new(new[]
+    {
+        Entry("grantAliceAbcdef", $$"""{"clientId":"sp-client","consentType":"Principal","principalId":"{{Kit.AliceId}}","resourceId":"sp-graph","scope":"Mail.Read offline_access"}"""),
+        Entry("grantOtherAbcdef", """{"clientId":"sp-client","consentType":"Principal","principalId":"e0000000-0000-4000-8000-000000000009","resourceId":"sp-graph","scope":"Mail.Read"}"""),
+    }, StringComparer.Ordinal);
+
+    private static KeyValuePair<string, JsonNode> Entry(string id, string json)
+    {
+        var node = JsonNode.Parse(json)!;
+        node["id"] = id;
+        return new(id, node);
+    }
 
     /// <summary>Carries out the change and then loses the answer, once, for the first change that starts with this.</summary>
     public string? LoseAnswerTo { get; set; }
@@ -202,6 +222,10 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
                 case "" when body!["passwordProfile"] is not null:
                     Change($"password {user.Upn}");
                     return (HttpStatusCode.NoContent, "");
+                case "mailFolders/inbox/messageRules":
+                    return Page(path, [.. Rules.Values.OrderBy(r => r["id"]!.ToString(), StringComparer.Ordinal).Select(r => r.DeepClone().AsObject())]);
+                case var rule when rule.StartsWith("mailFolders/inbox/messageRules/", StringComparison.Ordinal) && method == HttpMethod.Delete:
+                    return Remove(Rules, segments[^1], "delete-rule");
                 case "revokeSignInSessions":
                     Change($"revoke {user.Upn}");
                     return (HttpStatusCode.OK, """{"value":true}""");
@@ -216,6 +240,12 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
 
         return segments switch
         {
+            ["users", _] when method == HttpMethod.Get => (HttpStatusCode.NotFound, """{"error":{"code":"Request_ResourceNotFound"}}"""),
+            [var sp] when sp.StartsWith("servicePrincipals(appId=", StringComparison.Ordinal) =>
+                (HttpStatusCode.OK, """{"id":"sp-client","appId":"7a7a7a7a-1111-2222-3333-444444444444","displayName":"Mail Helper Pro"}"""),
+            ["oauth2PermissionGrants"] when method == HttpMethod.Get => Page(path, [.. Grants.Values.OrderBy(g => g["id"]!.ToString(), StringComparer.Ordinal).Select(g => g.DeepClone().AsObject())]),
+            ["oauth2PermissionGrants"] => Regrant(body!),
+            ["oauth2PermissionGrants", var grant] when method == HttpMethod.Delete => Remove(Grants, grant, "ungrant"),
             ["roleManagement", "directory", "roleEligibilitySchedules"] => Page(path,
                 [.. Enumerable.Range(1, 3).Select(i => new JsonObject { ["principalId"] = $"e0000000-0000-4000-8000-00000000000{i}", ["roleDefinitionId"] = "62e90394-69f5-4237-9190-012177145e10" })]),
             ["identityProtection", "riskyUsers", "confirmCompromised"] => Done($"confirm {Users[body!["userIds"]![0]!.ToString()].Upn}", HttpStatusCode.NoContent),
@@ -232,6 +262,22 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
         static JsonObject Risk(string type) => new() { ["riskEventType"] = type, ["riskLevel"] = "high", ["riskState"] = "atRisk", ["detectedDateTime"] = "2026-11-17T00:00:00Z" };
     }
 
+    private (HttpStatusCode, string) Remove(ConcurrentDictionary<string, JsonNode> from, string id, string verb) =>
+        from.TryRemove(id, out _) ? Done($"{verb} {id}", HttpStatusCode.NoContent) : (HttpStatusCode.NotFound, "{}");
+
+    private (HttpStatusCode, string) Regrant(JsonNode body)
+    {
+        if (Grants.Values.Any(g => g["principalId"]!.ToString() == body["principalId"]!.ToString()))
+        {
+            return (HttpStatusCode.Conflict, """{"error":{"code":"Request_MultipleObjectsWithSameKeyValue","message":"Permission entry already exists."}}""");
+        }
+
+        body["id"] = "grantAgainAbcdef";
+        Grants["grantAgainAbcdef"] = body.DeepClone();
+        Change("regrant grantAliceAbcdef");
+        return (HttpStatusCode.Created, body.ToJsonString());
+    }
+
     private (HttpStatusCode, string) Done(string change, HttpStatusCode status)
     {
         Change(change);
@@ -246,6 +292,11 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
     private static (HttpStatusCode, string) Page(string path, JsonObject[] items)
     {
         var at = path.IndexOf("$skiptoken=", StringComparison.Ordinal) is var i and >= 0 ? int.Parse(path[(i + 11)..], CultureInfo.InvariantCulture) : 0;
+        if (items.Length == 0)
+        {
+            return Ok(List([]));
+        }
+
         var page = List([items[at]]);
         if (at + 1 < items.Length)
         {
@@ -313,21 +364,19 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
                 Change($"cancel {pending}");
                 MachineActions[pending] = "Cancelled";
                 return Ok(new JsonObject { ["id"] = pending, ["status"] = "Cancelled" });
-            case ["indicators", "995"] when method == HttpMethod.Delete:
-                if (!Blocked)
-                {
-                    return (HttpStatusCode.NotFound, """{"error":{"code":"ResourceNotFound","message":"Indicator 995 was not found"}}""");
-                }
-
-                Blocked = false;
-                Change("unblock");
-                return (HttpStatusCode.NoContent, "");
+            case ["indicators", var id] when method == HttpMethod.Delete:
+                return Blocks.TryRemove(id, out var gone)
+                    ? Done($"unblock {gone["indicatorValue"]}", HttpStatusCode.NoContent)
+                    : (HttpStatusCode.NotFound, """{"error":{"code":"ResourceNotFound","message":"The indicator was not found"}}""");
             case ["indicators"] when method == HttpMethod.Get:
-                return Ok(List([]));
+                return Ok(List(Blocks.Values.Where(b => path.Contains($"'{b["indicatorValue"]}'", StringComparison.Ordinal)).Select(b => b.DeepClone())));
             case ["indicators"]:
-                Blocked = true;
-                Change($"block {body!["indicatorValue"]}");
-                return (HttpStatusCode.OK, """{"id":"995"}""");
+                // One entry for each value. Sending it again replaces it.
+                var block = body!.DeepClone();
+                block["id"] = Blocks.Values.FirstOrDefault(b => b["indicatorValue"]!.ToString() == block["indicatorValue"]!.ToString())?["id"]?.ToString() ?? $"{995 + Blocks.Count}";
+                Blocks[block["id"]!.ToString()] = block;
+                Change($"block {block["indicatorValue"]}");
+                return Ok(block);
             default:
                 return Lost(method, path);
         }
@@ -376,7 +425,7 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
     {
         // Threat intelligence knows the file and the phishing link. Nothing else is asked for one column.
         var known = query.Contains("ObservableValue", StringComparison.Ordinal);
-        string[] hits = ["275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f", "https://evil-invoices.example/pay"];
+        string[] hits = ["275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f", "https://evil-invoices.example/pay", "198.51.100.23", "bad.example"];
         return new JsonObject
         {
             ["tables"] = new JsonArray(new JsonObject

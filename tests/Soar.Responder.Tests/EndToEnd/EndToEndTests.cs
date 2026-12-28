@@ -83,6 +83,10 @@ public class EndToEndTests
     [InlineData("identity-high", PlaybookTypes.RespondUser, "disable", ActionNames.DisableUser, false)]
     [InlineData("device-malware", PlaybookTypes.RespondDevice, "isolate", ActionNames.IsolateDevice, true)]
     [InlineData("device-malware", PlaybookTypes.RespondDevice, "isolate", ActionNames.IsolateDevice, false)]
+    [InlineData("device-malware", PlaybookTypes.RespondDevice, "block", ActionNames.BlockIndicator, true)]
+    [InlineData("device-malware", PlaybookTypes.RespondDevice, "block", ActionNames.BlockIndicator, false)]
+    [InlineData("oauth-consent-analytics", PlaybookTypes.RespondOAuthConsent, "ungrant", ActionNames.RevokeOAuthGrant, true)]
+    [InlineData("oauth-consent-analytics", PlaybookTypes.RespondOAuthConsent, "ungrant", ActionNames.RevokeOAuthGrant, false)]
     public async Task What_was_done_just_before_the_answer_got_lost_still_counts(string fixture, string playbook, string change, string action, bool died)
     {
         using var world = new World(Trouble.None);
@@ -104,6 +108,28 @@ public class EndToEndTests
         Assert.Single(world.Get<InMemoryAuditSink>().Records, r => r.Action == action && r.Result == "Succeeded" && r.Decision == "execute");
     }
 
+    /// <summary>The kit's result is the only copy of a deleted rule, and what an administrator recreates it from.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_a_deleted_inbox_rule_did_is_never_lost(bool died)
+    {
+        using var world = new World(Trouble.None);
+        if (died)
+        {
+            world.Microsoft.DieAfter = "delete-rule";
+        }
+        else
+        {
+            world.Microsoft.LoseAnswerTo = "delete-rule";
+        }
+
+        await world.RunAsync("inbox-rule", PlaybookTypes.RespondInboxRule);
+
+        Assert.Equal(["AQAAAJ5dZqA="], world.Microsoft.Rules.Keys);
+        Assert.Contains(world.Microsoft.Comments, c => c.Contains("Inbox rule deleted", StringComparison.Ordinal) && c.Contains("x@evil.example", StringComparison.Ordinal));
+    }
+
     /// <summary>
     /// Every call of a run fails once, one run for each. Whichever it is, nothing happens twice, whatever happened is reported as
     /// done, and the incident says how it ended.
@@ -115,6 +141,12 @@ public class EndToEndTests
     [InlineData("device-malware", PlaybookTypes.RespondDevice, HttpStatusCode.InternalServerError)]
     [InlineData("phish-malicious", PlaybookTypes.RespondEmail, HttpStatusCode.Unauthorized)]
     [InlineData("phish-malicious", PlaybookTypes.RespondEmail, HttpStatusCode.InternalServerError)]
+    [InlineData("inbox-rule", PlaybookTypes.RespondInboxRule, HttpStatusCode.Unauthorized)]
+    [InlineData("inbox-rule", PlaybookTypes.RespondInboxRule, HttpStatusCode.InternalServerError)]
+    [InlineData("oauth-consent-analytics", PlaybookTypes.RespondOAuthConsent, HttpStatusCode.Unauthorized)]
+    [InlineData("oauth-consent-analytics", PlaybookTypes.RespondOAuthConsent, HttpStatusCode.InternalServerError)]
+    [InlineData("ioc-mixed", PlaybookTypes.RespondIoc, HttpStatusCode.Unauthorized)]
+    [InlineData("ioc-mixed", PlaybookTypes.RespondIoc, HttpStatusCode.InternalServerError)]
     public async Task Any_one_call_can_fail(string fixture, string playbook, HttpStatusCode status)
     {
         int calls;
@@ -125,7 +157,7 @@ public class EndToEndTests
             calls = world.Microsoft.Calls;
         }
 
-        Assert.InRange(calls, 15, 200);
+        Assert.InRange(calls, 8, 200);
         await Parallel.ForEachAsync(Enumerable.Range(1, calls), new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (call, _) =>
         {
             using var world = new World(Trouble.None);

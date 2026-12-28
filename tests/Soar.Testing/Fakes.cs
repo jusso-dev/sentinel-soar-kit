@@ -353,6 +353,7 @@ public sealed class FakeOAuthGrants : IOAuthGrantClient
     public Task DeleteGrantAsync(string grantId, CancellationToken ct)
     {
         Deleted.Add(grantId);
+        Grants.RemoveAll(g => g.Id == grantId);
         return Task.CompletedTask;
     }
 

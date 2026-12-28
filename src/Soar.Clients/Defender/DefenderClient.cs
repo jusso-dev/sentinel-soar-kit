@@ -101,7 +101,7 @@ public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defen
         var filter = $"indicatorValue eq {ODataString(value)} and indicatorType eq {ODataString(type.ToString())}";
         var node = await GetAsync($"indicators?$filter={Uri.EscapeDataString(filter)}&$top=1", ct).ConfigureAwait(false);
         return RequiredRows(node, "value").FirstOrDefault() is { } found
-            ? new ExistingIndicator(Id(found, "indicator"), Str(found, "action") ?? "unknown", Str(found, "title"))
+            ? new ExistingIndicator(Id(found, "indicator"), Str(found, "action") ?? "unknown", Str(found, "title"), Str(found, "description"))
             : null;
     }
 

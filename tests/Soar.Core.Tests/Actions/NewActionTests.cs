@@ -101,6 +101,18 @@ public class RevokeOAuthGrantActionTests
         [RevokeOAuthGrantAction.ScopeParameter] = "Mail.ReadWrite offline_access",
     };
 
+    public RevokeOAuthGrantActionTests() =>
+        _kit.OAuthGrants.Grants.Add(new(GrantId, "sp-client", "Principal", Kit.AliceId, "sp-graph", "Mail.ReadWrite offline_access"));
+
+    [Fact]
+    public async Task A_consent_somebody_removed_already_isnt_claimed()
+    {
+        _kit.OAuthGrants.Grants.Clear();
+        var result = await _kit.Actions.Find(ActionNames.RevokeOAuthGrant).ExecuteAsync(Kit.Request(GrantId, Kit.ApproverUpn, Params(Kit.AliceId)), default);
+        Assert.Equal((ActionStatus.Skipped, GuardCodes.NotFound), (result.Status, result.ErrorCode));
+        Assert.Empty(await _kit.History.ListAsync(Kit.IncidentArmId, default));
+    }
+
     [Fact]
     public async Task Deletes_per_user_grant_on_approval_and_rollback_recreates_it()
     {

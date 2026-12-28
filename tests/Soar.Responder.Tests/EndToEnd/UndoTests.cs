@@ -18,6 +18,10 @@ public class UndoTests
     [InlineData("device-malware", PlaybookTypes.RespondDevice, Trouble.All)]
     [InlineData("phish-malicious", PlaybookTypes.RespondEmail, Trouble.None)]
     [InlineData("phish-malicious", PlaybookTypes.RespondEmail, Trouble.All)]
+    [InlineData("oauth-consent-analytics", PlaybookTypes.RespondOAuthConsent, Trouble.None)]
+    [InlineData("oauth-consent-analytics", PlaybookTypes.RespondOAuthConsent, Trouble.All)]
+    [InlineData("ioc-mixed", PlaybookTypes.RespondIoc, Trouble.None)]
+    [InlineData("ioc-mixed", PlaybookTypes.RespondIoc, Trouble.All)]
     public async Task Undo_puts_back_everything_once(string fixture, string playbook, Trouble trouble)
     {
         using var world = new World(trouble);
@@ -42,6 +46,10 @@ public class UndoTests
     [InlineData("device-malware", PlaybookTypes.RespondDevice, (HttpStatusCode)0)]
     [InlineData("phish-malicious", PlaybookTypes.RespondEmail, HttpStatusCode.Unauthorized)]
     [InlineData("phish-malicious", PlaybookTypes.RespondEmail, (HttpStatusCode)0)]
+    [InlineData("oauth-consent-analytics", PlaybookTypes.RespondOAuthConsent, HttpStatusCode.Unauthorized)]
+    [InlineData("oauth-consent-analytics", PlaybookTypes.RespondOAuthConsent, (HttpStatusCode)0)]
+    [InlineData("ioc-mixed", PlaybookTypes.RespondIoc, HttpStatusCode.Unauthorized)]
+    [InlineData("ioc-mixed", PlaybookTypes.RespondIoc, (HttpStatusCode)0)]
     public async Task Any_one_call_of_an_undo_can_fail(string fixture, string playbook, HttpStatusCode status)
     {
         int calls;
@@ -75,6 +83,8 @@ public class UndoTests
     [InlineData("device-malware", PlaybookTypes.RespondDevice, "unisolate", ActionNames.IsolateDevice, false)]
     [InlineData("device-malware", PlaybookTypes.RespondDevice, "unblock", ActionNames.BlockIndicator, true)]
     [InlineData("device-malware", PlaybookTypes.RespondDevice, "unblock", ActionNames.BlockIndicator, false)]
+    [InlineData("oauth-consent-analytics", PlaybookTypes.RespondOAuthConsent, "regrant", ActionNames.RevokeOAuthGrant, true)]
+    [InlineData("oauth-consent-analytics", PlaybookTypes.RespondOAuthConsent, "regrant", ActionNames.RevokeOAuthGrant, false)]
     public async Task What_was_undone_just_before_the_answer_got_lost_still_counts(string fixture, string playbook, string change, string action, bool died)
     {
         using var world = new World(Trouble.None);
@@ -100,7 +110,7 @@ public class UndoTests
     {
         using var world = new World(Trouble.None);
         await world.RunAsync("device-malware", PlaybookTypes.RespondDevice);
-        world.Microsoft.Blocked = false;
+        world.Microsoft.Blocks.Clear();
 
         var result = Assert.Single((await world.UndoAsync("device-malware")).Outcomes, o => o.Step.ActionName == ActionNames.BlockIndicator).Result;
         Assert.Equal(ActionStatus.Succeeded, result.Status);
@@ -154,7 +164,8 @@ public class UndoTests
             ["confirm", var who] => $"dismiss {who}",
             ["isolate", var device] => $"unisolate {device}",
             ["softDelete", var who] => $"moveToInbox {who}",
-            ["block", _] => "unblock",
+            ["block", var what] => $"unblock {what}",
+            ["ungrant", var grant] => $"regrant {grant}",
             _ => throw new InvalidOperationException(c),
         }).Order(StringComparer.Ordinal);
         var undone = world.Microsoft.Changes.Skip(done.Count);

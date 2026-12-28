@@ -41,11 +41,27 @@ public sealed class RevokeOAuthGrantAction(ActionServices services, ProtectedIde
         return await guard.CheckAsync(principal!, ct).ConfigureAwait(false);
     }
 
+    protected override async Task<ActionResult?> LookFirstAsync(ActionRequest request, CancellationToken ct) =>
+        await IsGoneAsync(request, ct).ConfigureAwait(false) ? ActionResult.Skipped("The consent was already removed.", GuardCodes.NotFound) : null;
+
     protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)
     {
         await grants.DeleteGrantAsync(request.TargetId, ct).ConfigureAwait(false);
-        return ActionResult.Succeeded($"Delegated grant removed (scopes: {request.GetParameter(ScopeParameter)}). Existing tokens stay valid until they expire.", request.TargetId);
+        return Removed(request);
     }
+
+    protected override bool CanFindOwnWork => true;
+
+    // It was there when this run looked, just before it asked.
+    protected override async Task<ActionResult?> FindOwnWorkAsync(ActionRequest request, CancellationToken ct) =>
+        await IsGoneAsync(request, ct).ConfigureAwait(false) ? Removed(request) : null;
+
+    private static ActionResult Removed(ActionRequest request) =>
+        ActionResult.Succeeded($"Delegated grant removed (scopes: {request.GetParameter(ScopeParameter)}). Existing tokens stay valid until they expire.", request.TargetId);
+
+    private async Task<bool> IsGoneAsync(ActionRequest request, CancellationToken ct) =>
+        request.GetParameter(ClientIdParameter) is { Length: > 0 } client
+        && (await grants.ListGrantsForClientAsync(client, ct).ConfigureAwait(false)).All(g => g.Id != request.TargetId);
 
     protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
     {
@@ -60,6 +76,23 @@ public sealed class RevokeOAuthGrantAction(ActionServices services, ProtectedIde
 
         var id = await grants.CreateGrantAsync(new OAuthGrant("", client, "Principal", principal, resource, scope), ct).ConfigureAwait(false);
         return ActionResult.Succeeded($"Delegated grant recreated as {id}.", id);
+    }
+
+    /// <summary>The user has the same consent again: it was recreated and the answer got lost, or they gave it themselves.</summary>
+    protected override async Task<ActionResult?> FindRollbackAsync(ActionRecord record, CancellationToken ct)
+    {
+        var p = record.Parameters;
+        if (p?.GetValueOrDefault(ClientIdParameter) is not { Length: > 0 } client || p.GetValueOrDefault(ScopeParameter) is not { Length: > 0 } scope)
+        {
+            return null;
+        }
+
+        static string[] Words(string scopes) => scopes.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var same = (await grants.ListGrantsForClientAsync(client, ct).ConfigureAwait(false)).FirstOrDefault(g =>
+            string.Equals(g.PrincipalId, p.GetValueOrDefault(PrincipalIdParameter), StringComparison.OrdinalIgnoreCase)
+            && string.Equals(g.ResourceId, p.GetValueOrDefault(ResourceIdParameter), StringComparison.OrdinalIgnoreCase)
+            && Words(scope).All(s => Words(g.Scope).Contains(s, StringComparer.OrdinalIgnoreCase)));
+        return same is null ? null : ActionResult.Succeeded($"The delegated grant is there again as {same.Id}.", same.Id);
     }
 
     /// <summary>Grant IDs are base64url strings.</summary>

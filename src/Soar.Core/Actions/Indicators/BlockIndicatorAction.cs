@@ -52,7 +52,7 @@ public sealed class BlockIndicatorAction(ActionServices services, AllowlistGuard
             Type: type,
             Value: request.TargetId,
             Title: $"{TitlePrefix}{type}",
-            Description: $"{request.Reason}. Incident {request.IncidentArmId}. Correlation {request.CorrelationId}."
+            Description: $"{request.Reason}. Incident {request.IncidentArmId}. {RunMark(request)}"
                 + (string.IsNullOrWhiteSpace(request.ApprovedBy) ? "" : $" Approved by {request.ApprovedBy}."),
             ExpiresAt: Time.GetUtcNow().AddDays(expiryDays),
             Remediate: isFile);
@@ -60,6 +60,18 @@ public sealed class BlockIndicatorAction(ActionServices services, AllowlistGuard
         var id = await defender.SubmitIndicatorAsync(submission, ct).ConfigureAwait(false);
         return ActionResult.Succeeded($"Block indicator {id} created, expires in {expiryDays} days.", id);
     }
+
+    protected override bool CanFindOwnWork => true;
+
+    // The description names this run, so it can't be somebody else's.
+    protected override async Task<ActionResult?> FindOwnWorkAsync(ActionRequest request, CancellationToken ct) =>
+        TryGetType(request, out var type)
+        && await defender.FindIndicatorAsync(type, request.TargetId, ct).ConfigureAwait(false) is { } found
+        && found.Description?.Contains(RunMark(request), StringComparison.Ordinal) == true
+            ? ActionResult.Succeeded($"Block indicator {found.Id} created.", found.Id)
+            : null;
+
+    private static string RunMark(ActionRequest request) => $"Correlation {request.CorrelationId}.";
 
     protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
     {

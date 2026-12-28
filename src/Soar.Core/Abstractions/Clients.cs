@@ -93,7 +93,7 @@ public enum IsolationType
     Selective,
 }
 
-public sealed record ExistingIndicator(string Id, string Action, string? Title);
+public sealed record ExistingIndicator(string Id, string Action, string? Title, string? Description = null);
 
 public sealed record IndicatorSubmission(
     IndicatorType Type,

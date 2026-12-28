@@ -416,7 +416,7 @@ Every response action derives from `ResponseActionBase`, which runs the same che
 | 4 | Approval: an approval-gated action never runs without a named approver | Skipped |
 | 5 | `DryRun`: everything above, then stop without the API call | `dry-run` |
 | 6 | Claim a 10-minute lease (`doing-` partition) and re-check idempotency so two concurrent runs execute once; the lease is always released in `finally` (with `CancellationToken.None`) even on cancellation or failure | `already-pending`, `duplicate`, or Failed `idempotency-error` |
-| 7 | Execute the Graph or Defender call. If the answer gets lost, or the app stopped in the middle, disabling a user and the device actions look for what this same run already did and report that. Otherwise a timeout is reported with a note that the request may still have been processed | Failed, with the error code |
+| 7 | Execute the Graph or Defender call. If the answer gets lost, or the app stopped in the middle, disabling a user, the device actions, blocks, and removing an inbox rule or an app's consent look for what this same run already did and report that. Otherwise a timeout is reported with a note that the request may still have been processed | Failed, with the error code |
 | 8 | Store any undo record, then the idempotency record (on success only; a failed write is logged and only risks a harmless repeat), even if the app is stopping. Then write exactly one audit row | An audit write failure is logged with the correlation ID and doesn't hide the result |
 
 Actions:
