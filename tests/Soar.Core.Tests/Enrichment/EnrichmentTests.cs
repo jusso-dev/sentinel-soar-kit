@@ -591,6 +591,33 @@ public class InboxRuleAssessmentTests
     public void Move_everything_to_archive_and_mark_read_is_suspicious() =>
         Assert.True(Assess(FakeMailboxRules.Rule("1", ".", moveTo: "f1", markAsRead: true), "Archive").Suspicious);
 
+    /// <summary>Hiding one supplier's replies takes no keyword, only their address and a folder nobody opens.</summary>
+    [Theory]
+    [InlineData("RSS Feeds", true)]
+    [InlineData("RSS Subscriptions", true)]
+    [InlineData("RSS-Feeds", true)]
+    [InlineData("Flux RSS", true)]
+    [InlineData("Conversation History", true)]
+    [InlineData("Archive", false)]
+    [InlineData("Suppliers", false)]
+    [InlineData("Embarrssing", false)]
+    [InlineData(null, false)]
+    public void Moving_a_senders_mail_where_nobody_looks_is_suspicious(string? folder, bool suspicious)
+    {
+        var finding = Assess(FakeMailboxRules.Rule("1", ".", moveTo: "f1") with { FromAddresses = ["accounts@supplier.example"], SenderContains = ["bank"] }, folder);
+
+        Assert.Equal(suspicious, finding.Suspicious);
+        Assert.Equal(suspicious ? [$"moves messages to {folder}, where they're unlikely to be seen"] : [], finding.Reasons);
+        Assert.EndsWith("mail from accounts@supplier.example, bank", finding.Summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_hidden_folder_is_one_reason_and_not_two()
+    {
+        Assert.Contains("invoice", Assert.Single(Assess(FakeMailboxRules.Rule("1", ".", moveTo: "f1", subjectContains: ["invoice"]), "RSS Feeds").Reasons), StringComparison.Ordinal);
+        Assert.Equal(2, Assess(FakeMailboxRules.Rule("1", ".", moveTo: "f1", forwardTo: ["x@evil.example"]) with { SenderContains = ["bank"] }, "RSS Feeds").Reasons.Count);
+    }
+
     [Fact]
     public void Ordinary_filing_rule_is_fine() =>
         Assert.False(Assess(FakeMailboxRules.Rule("1", "Newsletters", moveTo: "f1", subjectContains: ["newsletter"]), "Newsletters").Suspicious);

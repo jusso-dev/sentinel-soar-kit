@@ -194,7 +194,16 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
         "phishing", "spam", "fraud", "security", "password", "mfa", "helpdesk", "it support", "account", "ceo", "gift card",
     ];
 
-    private static readonly string[] HidingFolders = ["rss feeds", "rss subscriptions", "archive", "conversation history", "junk email", "deleted items"];
+    private static readonly string[] HidingFolders = ["archive", "junk email", "deleted items"];
+
+    /// <summary>
+    /// Folders every mailbox has and hardly anyone opens. People file mail in Archive; they don't file it here. "RSS" stays the
+    /// same in most languages Outlook names its folders in ("RSS-Feeds", "Flux RSS").
+    /// </summary>
+    private static bool IsUnreadFolder(string? name) =>
+        name is not null
+        && (name.Trim().Equals("conversation history", StringComparison.OrdinalIgnoreCase)
+            || name.Split([' ', '-', '_', '.']).Contains("rss", StringComparer.OrdinalIgnoreCase));
 
     public string Name => "inbox rules";
     public int Order => 60;
@@ -243,7 +252,8 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
         var keywords = rule.SubjectContains.Concat(rule.BodyContains).Concat(rule.BodyOrSubjectContains)
             .Where(k => !string.IsNullOrEmpty(k) && BecKeywords.Any(b => k.Contains(b, StringComparison.OrdinalIgnoreCase)))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var hides = rule.Delete || rule.PermanentDelete
+        var unread = IsUnreadFolder(folderName);
+        var hides = rule.Delete || rule.PermanentDelete || unread
             || (folderName is not null && HidingFolders.Contains(folderName.Trim(), StringComparer.OrdinalIgnoreCase));
         if (hides && keywords.Count > 0)
         {
@@ -255,6 +265,14 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
             reasons.Add("hides every incoming message");
         }
 
+        // Somebody hiding a supplier's or the bank's replies picks them by sender, with no telling keyword.
+        if (unread && reasons.Count == external.Count)
+        {
+            reasons.Add($"moves messages to {folderName}, where they're unlikely to be seen");
+        }
+
+        var senders = rule.FromAddresses.Concat(rule.SenderContains).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
         var summary = string.Join("; ", new[]
         {
             rule.ForwardTo.Count > 0 ? $"forward to {string.Join(", ", rule.ForwardTo)}" : null,
@@ -265,6 +283,7 @@ public sealed class InboxRuleEnrichmentSource(IMailboxRuleClient rules, IOptions
             folderName is not null ? $"move to {folderName}" : null,
             rule.MarkAsRead ? "mark as read" : null,
             keywords.Count > 0 ? $"keywords {string.Join(", ", keywords.Take(5))}" : null,
+            senders.Count > 0 ? $"mail from {string.Join(", ", senders.Take(5))}{(senders.Count > 5 ? $" and {senders.Count - 5} more" : "")}" : null,
         }.OfType<string>());
 
         return new InboxRuleFinding(user, rule.Id, rule.DisplayName, rule.IsEnabled, reasons.Count > 0, reasons, summary);

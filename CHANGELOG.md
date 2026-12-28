@@ -34,6 +34,7 @@ The last two go to the priority channel for a High incident and the SOC channel 
 
 ### Fixed
 
+- An inbox rule that hides mail from chosen senders in the RSS or Conversation History folder is now called suspicious. Before, it was only noticed when it also had a fraud keyword or hid every message. The card also says whose mail a rule is about.
 - When a plan needs several approval cards, an answer that arrived twice could also approve the next card. Each answer now counts only for its own card. Deploy the workflows with the Function app for this to take effect.
 - When Defender put a phish and an unrelated message on one incident, both were deleted without asking. Now only the malicious message and its copies are, and the other one needs an approval. The same goes for JSON playbooks.
 - An incident that began as Low, or as Medium at night, and turned High later never got a Teams card. It does now, if it had none. Deploy the automation rules for this to take effect.
