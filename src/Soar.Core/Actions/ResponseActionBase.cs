@@ -412,15 +412,36 @@ public abstract class ResponseActionBase : IResponseAction
         return result;
     }
 
+    /// <summary>
+    /// Asked when undoing went wrong: the answer may have got lost after it was done, or there may be nothing left to undo. Null
+    /// when it still stands. Without this the undo would be called failed, and offered again each time.
+    /// </summary>
+    protected virtual Task<ActionResult?> FindRollbackAsync(ActionRecord record, CancellationToken ct) => Task.FromResult<ActionResult?>(null);
+
+    private async Task<ActionResult?> FindRollbackSafelyAsync(ActionRecord record, CancellationToken ct)
+    {
+        try
+        {
+            return await FindRollbackAsync(record, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogWarning(ex, "Couldn't check whether {Action} on {Target} was undone", Name, record.TargetId);
+            return null;
+        }
+    }
+
     private async Task ForgetAsync(ActionRecord record, CancellationToken ct)
     {
         try
         {
-            await _services.History.RemoveAsync(record, ct).ConfigureAwait(false);
+            // This one first. If only one goes, it's better to be offered an undo again than to have the action refused as already done.
             if (record.Key is { } key)
             {
                 await _services.Idempotency.RemoveAsync(key, ct).ConfigureAwait(false);
             }
+
+            await _services.History.RemoveAsync(record, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -451,15 +472,19 @@ public abstract class ResponseActionBase : IResponseAction
             try
             {
                 result = await RollbackCoreAsync(record, ct).ConfigureAwait(false);
-                if (result.Status == ActionStatus.Succeeded)
-                {
-                    await ForgetAsync(record, ct).ConfigureAwait(false);
-                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Logger.LogError(ex, "Rollback of {Action} failed on {Target}", Name, record.TargetId);
-                result = ActionResult.Failed($"Rollback of {Name} failed: {ex.Message}", ex.GetType().Name);
+                result = await FindRollbackSafelyAsync(record, ct).ConfigureAwait(false)
+                    ?? ActionResult.Failed($"Rollback of {Name} failed: {ex.Message}", ex.GetType().Name);
+            }
+
+            // It's been put back, and that has to be written down even if the app is stopping.
+            ct = CancellationToken.None;
+            if (result.Status == ActionStatus.Succeeded)
+            {
+                await ForgetAsync(record, ct).ConfigureAwait(false);
             }
         }
 

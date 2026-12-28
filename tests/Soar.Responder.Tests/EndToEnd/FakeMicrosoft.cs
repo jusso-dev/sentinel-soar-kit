@@ -53,6 +53,12 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
     public ConcurrentQueue<string> Unexpected { get; } = new();
     public int Refused;
 
+    /// <summary>The device is switched off: Defender accepts an action and it stays pending.</summary>
+    public bool DeviceOff { get; set; }
+
+    /// <summary>Whether the block the kit made is still there.</summary>
+    public bool Blocked { get; set; }
+
     /// <summary>Carries out the change and then loses the answer, once, for the first change that starts with this.</summary>
     public string? LoseAnswerTo { get; set; }
 
@@ -63,6 +69,11 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
 
     /// <summary>The app dies when the first change that starts with this has been carried out, before it hears so.</summary>
     public string? DieAfter { get; set; }
+    private readonly TaskCompletionSource _over = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Lets go of the call the app died in. The HTTP library waits 30 seconds for it otherwise.</summary>
+    public void Finish() => _over.TrySetResult();
+
     public TaskCompletionSource Died { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public FakeCredential Credential { get; } = new((trouble & Trouble.ShortTokens) != 0 ? 10 : int.MaxValue);
@@ -109,7 +120,8 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
                 // The app stops here. Nothing it was doing goes any further.
                 DieAfter = null;
                 Died.SetResult();
-                await Task.Delay(Timeout.Infinite, CancellationToken.None);
+                await _over.Task;
+                throw new HttpRequestException("The app is gone.");
             }
 
             if (LoseAnswerTo is { } lost && change.StartsWith(lost, StringComparison.Ordinal))
@@ -207,6 +219,7 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
             ["roleManagement", "directory", "roleEligibilitySchedules"] => Page(path,
                 [.. Enumerable.Range(1, 3).Select(i => new JsonObject { ["principalId"] = $"e0000000-0000-4000-8000-00000000000{i}", ["roleDefinitionId"] = "62e90394-69f5-4237-9190-012177145e10" })]),
             ["identityProtection", "riskyUsers", "confirmCompromised"] => Done($"confirm {Users[body!["userIds"]![0]!.ToString()].Upn}", HttpStatusCode.NoContent),
+            ["identityProtection", "riskyUsers", "dismiss"] => Done($"dismiss {Users[body!["userIds"]![0]!.ToString()].Upn}", HttpStatusCode.NoContent),
             ["identityProtection", "riskyUsers", _] => (HttpStatusCode.OK, """{"riskLevel":"high","riskState":"atRisk"}"""),
             ["identityProtection", "riskDetections"] => Page(path, [Risk("unfamiliarFeatures"), Risk("anonymizedIPAddress")]),
             ["security", "runHuntingQuery"] => (HttpStatusCode.OK, HuntingRows(body!["query"]!.ToString())),
@@ -266,14 +279,23 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
     private (HttpStatusCode, string) AnswerDefender(HttpMethod method, string path, JsonNode? body)
     {
         var segments = path.Split('?')[0].Split('/');
+
+        // Defender's names are case-sensitive (learn.microsoft.com/defender-endpoint/api/common-errors).
+        if (method == HttpMethod.Post && segments[0] is "machines" or "machineactions" && body is not null && body["Comment"] is null)
+        {
+            return (HttpStatusCode.BadRequest, """{"error":{"code":"MissingRequiredParameter","message":"Parameter Comment is missing."}}""");
+        }
+
         switch (segments)
         {
             case ["machines", var id]:
                 return Ok(new JsonObject { ["id"] = id, ["computerDnsName"] = "ws-0042.corp.contoso.com", ["machineTags"] = new JsonArray(), ["rbacGroupName"] = "Workstations", ["riskScore"] = "High" });
+            case ["machines", _, "unisolate"] when MachineActions.GetValueOrDefault("unisolate") == "Pending" || (DeviceOff && MachineActions.GetValueOrDefault("isolate") == "Pending"):
+                return (HttpStatusCode.BadRequest, """{"error":{"code":"BadRequest","message":"Action is already in progress"}}""");
             case ["machines", var machine, var verb]:
                 Change($"{verb} {machine[..4]}");
                 MachineActions[verb] = "Pending";
-                _comments[verb] = body!["comment"]!.ToString();
+                _comments[verb] = body!["Comment"]!.ToString();
                 return (HttpStatusCode.Created, new JsonObject { ["id"] = verb, ["status"] = "Pending" }.ToJsonString());
             case ["machineactions"]:
                 // The kit asks for one type at a time, by Defender's name for it.
@@ -281,11 +303,29 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
                 return Ok(List(MachineActions.Where(a => (a.Value == "Pending" || !path.Contains("status eq", StringComparison.Ordinal)) && a.Key.Equals(type, StringComparison.OrdinalIgnoreCase))
                     .Select(a => (JsonNode)new JsonObject { ["id"] = a.Key, ["status"] = a.Value, ["requestorComment"] = _comments[a.Key] })));
             case ["machineactions", var action]:
-                MachineActions[action] = "Succeeded";
-                return Ok(new JsonObject { ["id"] = action, ["status"] = "Succeeded" });
+                if (!DeviceOff && MachineActions[action] == "Pending")
+                {
+                    MachineActions[action] = "Succeeded";
+                }
+
+                return Ok(new JsonObject { ["id"] = action, ["status"] = MachineActions[action] });
+            case ["machineactions", var pending, "cancel"] when MachineActions[pending] == "Pending":
+                Change($"cancel {pending}");
+                MachineActions[pending] = "Cancelled";
+                return Ok(new JsonObject { ["id"] = pending, ["status"] = "Cancelled" });
+            case ["indicators", "995"] when method == HttpMethod.Delete:
+                if (!Blocked)
+                {
+                    return (HttpStatusCode.NotFound, """{"error":{"code":"ResourceNotFound","message":"Indicator 995 was not found"}}""");
+                }
+
+                Blocked = false;
+                Change("unblock");
+                return (HttpStatusCode.NoContent, "");
             case ["indicators"] when method == HttpMethod.Get:
                 return Ok(List([]));
             case ["indicators"]:
+                Blocked = true;
                 Change($"block {body!["indicatorValue"]}");
                 return (HttpStatusCode.OK, """{"id":"995"}""");
             default:

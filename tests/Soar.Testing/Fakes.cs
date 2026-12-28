@@ -127,8 +127,17 @@ public sealed class FakeDefenderClient : IDefenderClient
     public Task<MachineActionResult> IsolateAsync(string machineId, IsolationType type, string comment, CancellationToken ct) =>
         Action($"isolate:{type}:{machineId}");
 
+    public Task<MachineActionResult> CancelMachineActionAsync(string actionId, string comment, CancellationToken ct)
+    {
+        Calls.Enqueue($"cancel:{actionId}");
+        return Task.FromResult(new MachineActionResult(actionId, StatusOnLook(++Looks) ?? "Unknown"));
+    }
+
+    /// <summary>Defender's answer when it won't take a release or the lifting of a restriction.</summary>
+    public Exception? ThrowOnRelease { get; set; }
+
     public Task<MachineActionResult> UnisolateAsync(string machineId, string comment, CancellationToken ct) =>
-        Action($"unisolate:{machineId}");
+        ThrowOnRelease is null ? Action($"unisolate:{machineId}") : throw ThrowOnRelease;
 
     public Task<MachineActionResult> RunAntiVirusScanAsync(string machineId, string comment, CancellationToken ct) =>
         Action($"scan:{machineId}");
@@ -140,7 +149,7 @@ public sealed class FakeDefenderClient : IDefenderClient
         Action($"restrict:{machineId}");
 
     public Task<MachineActionResult> UnrestrictCodeExecutionAsync(string machineId, string comment, CancellationToken ct) =>
-        Action($"unrestrict:{machineId}");
+        ThrowOnRelease is null ? Action($"unrestrict:{machineId}") : throw ThrowOnRelease;
 
     public Task<MachineActionResult> StopAndQuarantineFileAsync(string machineId, string sha1, string comment, CancellationToken ct) =>
         Action($"quarantine:{sha1}:{machineId}");
@@ -157,10 +166,10 @@ public sealed class FakeDefenderClient : IDefenderClient
         return Task.FromResult($"ind-{Interlocked.Increment(ref _next)}");
     }
 
-    public Task DeleteIndicatorAsync(string indicatorId, CancellationToken ct)
+    public Task<bool> DeleteIndicatorAsync(string indicatorId, CancellationToken ct)
     {
         Calls.Enqueue($"delete-indicator:{indicatorId}");
-        return Task.CompletedTask;
+        return Task.FromResult(true);
     }
 
     private Task<MachineActionResult> Action(string call)

@@ -1,21 +1,8 @@
-using System.Collections.Concurrent;
 using System.Net;
-using System.Text.Json;
-using Azure.Core.Pipeline;
-using Azure.Monitor.Query;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Hosting;
-using Soar.Core.Approvals;
 using Soar.Core.Audit;
 using Soar.Core.Model;
 using Soar.Core.Playbooks;
-using Soar.Core.Reporting;
 using Soar.Core.State;
-using Soar.Core.Workflow;
-using Soar.Responder.Intake;
 using Soar.Testing;
 
 namespace Soar.Responder.Tests.EndToEnd;
@@ -84,7 +71,7 @@ public class EndToEndTests
         var audit = world.Get<InMemoryAuditSink>().Records.Where(r => r.Result == "Succeeded" && r.Decision == "execute").ToList();
         Assert.Equal(expected.Length, audit.Count);
         var undo = await world.Get<IActionHistory>().ListAsync(runs[0].Input.Incident.IncidentArmId, default);
-        Assert.Equal(expected.Count(IsUndoable), undo.Count);
+        Assert.Equal(expected.Count(World.IsUndoable), undo.Count);
     }
 
     /// <summary>
@@ -152,7 +139,7 @@ public class EndToEndTests
             Assert.True(run.Outcomes.Count(o => o.Result.Status == ActionStatus.Succeeded) == world.Microsoft.Changes.Count, "Not reported: " + why);
             Assert.True(!world.Microsoft.Comments.IsEmpty, "No comment: " + why);
             var undo = await world.Get<IActionHistory>().ListAsync(run.Input.Incident.IncidentArmId, default);
-            Assert.True(undo.Count == world.Microsoft.Changes.Count(IsUndoable), $"Undo has {string.Join(", ", undo.Select(u => u.ActionName))}: {why}");
+            Assert.True(undo.Count == world.Microsoft.Changes.Count(World.IsUndoable), $"Undo has {string.Join(", ", undo.Select(u => u.ActionName))}: {why}");
         });
     }
 
@@ -177,136 +164,5 @@ public class EndToEndTests
             }
         });
         Assert.NotEqual(0, looked); // one of those was the look itself
-    }
-
-    private static bool IsUndoable(string change) => !change.StartsWith("revoke", StringComparison.Ordinal) && !change.StartsWith("task", StringComparison.Ordinal)
-        && !change.StartsWith("run", StringComparison.Ordinal) && !change.StartsWith("collect", StringComparison.Ordinal);
-
-    private sealed record Run(WorkflowInput Input, IReadOnlyList<StepOutcome> Outcomes);
-
-    /// <summary>The Function app without the Functions host.</summary>
-    private sealed class World : IOrchestrationGateway, IDisposable
-    {
-        private readonly ServiceProvider _services;
-        private readonly ConcurrentDictionary<string, Lazy<Task<Run>>> _runs = new(StringComparer.Ordinal);
-
-        public World(Trouble trouble, params string[] playbooks)
-        {
-            Microsoft = new FakeMicrosoft(trouble);
-            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Soar:Mode"] = "Enforce",
-                ["Soar:TenantId"] = Kit.TenantId,
-                ["Soar:Callers:AllowUnauthenticatedLocal"] = "true",
-                ["Soar:ProtectedIdentities:GroupId"] = Kit.ProtectedGroupId,
-                ["Soar:Approvals:ApproverGroupId"] = Kit.ApproverGroupId,
-                ["Soar:Clients:SentinelWorkspaceId"] = "99999999-8888-7777-6666-555555555555",
-                ["Soar:Clients:ApprovalWorkflowUrl"] = "https://approval.logic.example/",
-                ["Soar:Clients:PostCardWorkflowUrl"] = "https://post.logic.example/",
-            }).Build();
-            var services = new ServiceCollection();
-            services.AddLogging();
-            services.AddSingleton<IConfiguration>(configuration);
-            services.AddSingleton<IHostEnvironment>(new Development());
-            ResponderHost.ConfigureServices(services, configuration, new Development());
-            services.ConfigureHttpClientDefaults(b => b.ConfigurePrimaryHttpMessageHandler(() => Microsoft));
-            services.Replace(ServiceDescriptor.Singleton<global::Azure.Core.TokenCredential>(Microsoft.Credential));
-            services.Replace(ServiceDescriptor.Singleton(new LogsQueryClient(Microsoft.Credential, new LogsQueryClientOptions { Transport = new HttpClientTransport(new HttpClient(Microsoft, disposeHandler: false)) })));
-            services.Replace(ServiceDescriptor.Singleton<IPlaybookSource>(new StaticPlaybookSource(new PlaybookSet("0123456789abcdef",
-                [.. playbooks.Select(p => PlaybookReader.Read(p)).Select(r => new ActivePlaybook(r.Playbook ?? throw new InvalidOperationException(string.Join('\n', r.Errors)), SoarMode.Enforce))], []))));
-            services.AddSingleton(new InMemoryAuditSink());
-            services.Replace(ServiceDescriptor.Singleton<IAuditSink>(sp => sp.GetRequiredService<InMemoryAuditSink>()));
-            services.AddSingleton<IOrchestrationGateway>(this);
-            services.AddTransient<IncidentIntake>();
-            _services = services.BuildServiceProvider();
-        }
-
-        public FakeMicrosoft Microsoft { get; }
-
-        public T Get<T>() where T : notnull => _services.GetRequiredService<T>();
-
-        public Task<IntakeResult> PostAsync(string fixture, string playbook) =>
-            Task.Run(() => Get<IncidentIntake>().AcceptIncidentAsync(null, playbook, Fixtures.Json(fixture), default));
-
-        public async Task<List<Run>> FinishedAsync() => [.. await Task.WhenAll(_runs.Values.Select(r => r.Value)).WaitAsync(TimeSpan.FromSeconds(60))];
-
-        public Task<bool> StartIfNewAsync(string instanceId, WorkflowInput input, CancellationToken ct, bool again = false)
-        {
-            var mine = new Lazy<Task<Run>>(() => Task.Run(async () => new Run(input, await IncidentWorkflow.RunAsync(Copy(input), instanceId, new Operations(this)))));
-            var started = ReferenceEquals(_runs.GetOrAdd(instanceId, mine), mine);
-            if (started)
-            {
-                _ = mine.Value;
-            }
-
-            return Task.FromResult(started);
-        }
-
-        public Task<bool> IsRunningAsync(string instanceId, CancellationToken ct) => Task.FromResult(_runs.ContainsKey(instanceId));
-        public Task RaiseApprovalAsync(string instanceId, ApprovalDecision decision, CancellationToken ct) => throw new NotSupportedException();
-        public void Dispose() => _services.Dispose();
-    }
-
-    /// <summary>What Durable does with an activity: its input and result go through JSON, and most are tried three times.</summary>
-    private sealed class Operations(World world) : IWorkflowOperations
-    {
-        private string? _card;
-
-        private WorkflowServices Workflow => world.Get<WorkflowServices>();
-
-        public Task<PlanResult> PlanAsync(WorkflowInput input) => Retry(() => Workflow.PlanAsync(Copy(input), default));
-
-        /// <summary>When the app dies in the middle, Durable gives the step to the next one that starts.</summary>
-        public async Task<ActionResult> RunStepAsync(RunStepInput input)
-        {
-            var died = world.Microsoft.Died.Task;
-            var alive = !died.IsCompleted;
-            var step = Workflow.RunStepAsync(Copy(input), default);
-            return Copy(alive && await Task.WhenAny(step, died) == died ? await Workflow.RunStepAsync(Copy(input), default) : await step);
-        }
-
-        public Task RequestApprovalAsync(ApprovalRequest request)
-        {
-            _card = request.CardId;
-            return Retry(async () =>
-            {
-                await Workflow.RequestApprovalAsync(Copy(request), default);
-                return 0;
-            });
-        }
-
-        // The approver says yes to every card, and Teams delivers the answer twice.
-        public Task<ApprovalDecision?> WaitForApprovalAsync(TimeSpan timeout) => Task.FromResult<ApprovalDecision?>(new(true, Kit.ApproverUpn) { CardId = _card });
-        public Task<ApprovalCheck> ValidateApprovalAsync(ValidateApprovalInput input) => Retry(() => world.Get<ApprovalValidator>().ValidateAsync(input.Decision, Copy(input).Steps, default));
-        public Task AuditNotRunAsync(WriteBackInput input) => Retry(async () => { await Workflow.AuditNotRunAsync(Copy(input), default); return 0; });
-        public Task WriteBackAsync(WriteBackInput input) => Retry(async () => { await Workflow.WriteBackAsync(Copy(input), default); return 0; });
-        public Task<IReadOnlyList<ActionResult?>> ConfirmAsync(ConfirmInput input) => Retry(() => Workflow.ConfirmAsync(Copy(input), default));
-        public Task WriteConfirmationAsync(WriteBackInput input) => Retry(async () => { await Workflow.WriteConfirmationAsync(Copy(input), default); return 0; });
-        public Task DelayAsync(TimeSpan delay) => Task.Delay(5);
-        public DateTimeOffset UtcNow => DateTimeOffset.UtcNow;
-
-        private static async Task<T> Retry<T>(Func<Task<T>> run)
-        {
-            for (var attempt = 1; ; attempt++)
-            {
-                try
-                {
-                    return Copy(await run());
-                }
-                catch (Exception) when (attempt < 3)
-                {
-                }
-            }
-        }
-    }
-
-    private static T Copy<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value))!;
-
-    private sealed class Development : IHostEnvironment
-    {
-        public string EnvironmentName { get; set; } = Environments.Development;
-        public string ApplicationName { get; set; } = "Soar.Responder";
-        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
-        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 }

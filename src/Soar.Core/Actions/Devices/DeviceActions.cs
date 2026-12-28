@@ -70,7 +70,7 @@ public abstract class DeviceActionBase(ActionServices services, ProtectedDeviceG
             return ActionResult.Succeeded($"{char.ToUpperInvariant(what[0])}{what[1..]} confirmed by Defender.", action.Id);
         }
 
-        return MachineActionStatuses.DidNotHappen.Contains(action.Status, StringComparer.OrdinalIgnoreCase)
+        return DidNotHappen(action)
             ? await didNotHappen($"Defender accepted {what}, but it ended as {action.Status}.").ConfigureAwait(false)
             : null;
     }
@@ -84,6 +84,48 @@ public abstract class DeviceActionBase(ActionServices services, ProtectedDeviceG
     /// <summary>The part of the comment that tells this run's action from any other, one for each file.</summary>
     private static string RunMark(ActionRequest request) =>
         $"correlation {request.CorrelationId}" + (request.GetParameter(QuarantineFileAction.Sha1Parameter) is { } file ? $", file {file}" : "");
+
+    protected static string RollbackMark(ActionRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        return $"correlation {record.CorrelationId}";
+    }
+
+    /// <summary>
+    /// Defender refuses a second release while the first is under way, so that one is looked for. It can also refuse while the
+    /// device, being off, hasn't started on the action itself. That one is called off, or it would happen when the device is back.
+    /// </summary>
+    protected async Task<ActionResult?> FindRollbackAsync(ActionRecord record, string rollbackType, Func<MachineActionResult, ActionResult> submitted, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(submitted);
+        if (!EntityValidator.IsMachineId(record.TargetId))
+        {
+            return null;
+        }
+
+        var own = await Defender.FindMachineActionAsync(record.TargetId, rollbackType, RollbackMark(record), Time.GetUtcNow() - TimeSpan.FromHours(1), ct).ConfigureAwait(false);
+        if (own is not null && !DidNotHappen(own))
+        {
+            return submitted(own);
+        }
+
+        if (string.IsNullOrWhiteSpace(record.ExternalId) || await Defender.GetMachineActionAsync(record.ExternalId, ct).ConfigureAwait(false) is not { } action)
+        {
+            return null;
+        }
+
+        if (string.Equals(action.Status, MachineActionStatuses.Pending, StringComparison.OrdinalIgnoreCase))
+        {
+            action = await Defender.CancelMachineActionAsync(record.ExternalId, $"SOAR undo ({RollbackMark(record)})", ct).ConfigureAwait(false);
+        }
+
+        return DidNotHappen(action)
+            ? ActionResult.Succeeded($"Nothing to reverse on the device: {MachineActionType} ended as {action.Status} before it took effect.")
+            : null;
+    }
+
+    private static bool DidNotHappen(MachineActionResult action) => MachineActionStatuses.DidNotHappen.Contains(action.Status, StringComparer.OrdinalIgnoreCase);
 
     private static string IncidentName(string? armId)
     {
@@ -127,9 +169,14 @@ public sealed class IsolateDeviceAction(ActionServices services, ProtectedDevice
             return ActionResult.Skipped("Recorded target is not a valid Defender machine ID.", GuardCodes.InvalidTarget);
         }
 
-        var action = await Defender.UnisolateAsync(record.TargetId, $"SOAR release (correlation {record.CorrelationId})", ct).ConfigureAwait(false);
-        return ActionResult.Succeeded($"Release from isolation submitted (status {action.Status}).", action.Id);
+        return Released(await Defender.UnisolateAsync(record.TargetId, $"SOAR release ({RollbackMark(record)})", ct).ConfigureAwait(false));
     }
+
+    protected override Task<ActionResult?> FindRollbackAsync(ActionRecord record, CancellationToken ct) =>
+        FindRollbackAsync(record, MachineActionTypes.Unisolate, Released, ct);
+
+    private static ActionResult Released(MachineActionResult action) =>
+        ActionResult.Succeeded($"Release from isolation submitted (status {action.Status}).", action.Id);
 }
 
 /// <summary>Quick antivirus scan. Auto.</summary>
@@ -181,9 +228,14 @@ public sealed class RestrictAppExecutionAction(ActionServices services, Protecte
             return ActionResult.Skipped("Recorded target is not a valid Defender machine ID.", GuardCodes.InvalidTarget);
         }
 
-        var action = await Defender.UnrestrictCodeExecutionAsync(record.TargetId, $"SOAR lift app restriction (correlation {record.CorrelationId})", ct).ConfigureAwait(false);
-        return ActionResult.Succeeded($"Removal of the app restriction submitted (status {action.Status}).", action.Id);
+        return Lifted(await Defender.UnrestrictCodeExecutionAsync(record.TargetId, $"SOAR lift app restriction ({RollbackMark(record)})", ct).ConfigureAwait(false));
     }
+
+    protected override Task<ActionResult?> FindRollbackAsync(ActionRecord record, CancellationToken ct) =>
+        FindRollbackAsync(record, MachineActionTypes.UnrestrictCodeExecution, Lifted, ct);
+
+    private static ActionResult Lifted(MachineActionResult action) =>
+        ActionResult.Succeeded($"Removal of the app restriction submitted (status {action.Status}).", action.Id);
 }
 
 /// <summary>

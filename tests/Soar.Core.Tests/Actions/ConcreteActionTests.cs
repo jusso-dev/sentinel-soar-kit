@@ -100,6 +100,29 @@ public class DeviceActionTests
         Assert.Equal([$"unisolate:{Kit.Workstation}"], _kit.Defender.Calls);
     }
 
+    /// <summary>First what became of the action itself, then what the answer to cancelling it says.</summary>
+    [Theory]
+    [InlineData(ActionNames.IsolateDevice, "Pending", "Cancelled", ActionStatus.Succeeded, true)]
+    [InlineData(ActionNames.RestrictAppExecution, "Pending", "Cancelled", ActionStatus.Succeeded, true)]
+    [InlineData(ActionNames.IsolateDevice, "Pending", "InProgress", ActionStatus.Failed, true)] // too late, the device has begun
+    [InlineData(ActionNames.IsolateDevice, "InProgress", null, ActionStatus.Failed, false)]
+    [InlineData(ActionNames.IsolateDevice, "Succeeded", null, ActionStatus.Failed, false)]
+    [InlineData(ActionNames.IsolateDevice, "Cancelled", null, ActionStatus.Succeeded, false)] // somebody did that in the portal
+    [InlineData(ActionNames.IsolateDevice, null, null, ActionStatus.Failed, false)]
+    public async Task A_release_defender_refuses_calls_off_what_has_not_started(string name, string? status, string? afterCancel, ActionStatus expected, bool cancels)
+    {
+        _kit.Defender.ThrowOnRelease = new InvalidOperationException("Action is already in progress");
+        _kit.Defender.StatusOnLook = look => look == 1 ? status : afterCancel;
+        var record = new ActionRecord(Kit.IncidentArmId, name, Kit.Workstation, "ma-1", "c", Key: "k");
+        await _kit.History.AddAsync(record, default);
+
+        var result = await _kit.Actions.Find(name).RollbackAsync(record, default, Kit.ApproverUpn);
+
+        Assert.Equal(expected, result.Status);
+        Assert.Equal(cancels ? ["cancel:ma-1"] : [], _kit.Defender.Calls);
+        Assert.Equal(expected == ActionStatus.Succeeded ? 0 : 1, (await _kit.History.ListAsync(Kit.IncidentArmId, default)).Count);
+    }
+
     [Fact]
     public async Task Isolate_without_approval_is_refused()
     {

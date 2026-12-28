@@ -325,7 +325,7 @@ Microsoft's own emergency revocation guidance also covers disabling devices and 
 | Mode | **Auto:** run quick AV scan, collect investigation package. **Approval:** isolate (Full or Selective), restrict app execution. |
 | Actions | `POST /api/machines/{id}/runAntiVirusScan`, `.../collectInvestigationPackage`, `.../isolate`, `.../restrictCodeExecution` on `api.security.microsoft.com` ([isolate](https://learn.microsoft.com/en-us/defender-endpoint/api/isolate-machine), [scan](https://learn.microsoft.com/en-us/defender-endpoint/api/run-av-scan), [package](https://learn.microsoft.com/en-us/defender-endpoint/api/collect-investigation-package), [restrict](https://learn.microsoft.com/en-us/defender-endpoint/api/restrict-code-execution)). Defender accepts these first and carries them out later. For isolate, restrict and quarantine, the kit looks at the machine action after 1, 5 and 15 minutes and adds a second comment saying whether it took effect. When it failed, or is still pending because the device is off, the run also posts the card from section 9.2. |
 | Permissions | WindowsDefenderATP app roles: `Machine.Read.All`, `Machine.Scan`, `Machine.CollectForensics`, `Machine.Isolate`, `Machine.RestrictExecution` |
-| Rollback | `.../unisolate` and `.../unrestrictCodeExecution` ([Microsoft Learn](https://learn.microsoft.com/en-us/defender-endpoint/api/unrestrict-code-execution)). The approval card for isolation includes a "release" follow-up. |
+| Rollback | `.../unisolate` and `.../unrestrictCodeExecution` ([Microsoft Learn](https://learn.microsoft.com/en-us/defender-endpoint/api/unrestrict-code-execution)). If Defender refuses because the action is still pending, it's [cancelled](https://learn.microsoft.com/en-us/defender-endpoint/api/cancel-machine-action). The approval card for isolation includes a "release" follow-up. |
 | Notes | Isolation API limit is 100 calls a minute and 1,500 an hour. Devices behind a full-tunnel VPN lose contact with MDE once isolated, so the card warns when one of the device's addresses is in `enrichment.vpnRanges`. Before acting, check for an existing pending or completed isolation so we don't stack actions on top of attack disruption. |
 
 ### 6.4 Block an indicator in Defender
@@ -959,7 +959,7 @@ As built, two steps moved: the fan-out cap is applied by the decision engine whe
 
 ### 11.6 Build status, decisions and deviations (v0.6)
 
-*v0.7 adds JSON playbooks, GitOps, automatic updates, undo, six actions and the workbook. The README has current test counts.*
+*v0.7 adds JSON playbooks, GitOps, automatic updates, undo, six actions and the workbook.*
 
 **Built and tested locally:** everything in sections 5 to 9 and 10 to 13, as listed in the README. That covers the responder (13 actions, guards, decision engine for all seven playbook types, enrichment, cards, weekly report), `infra/` (both network tiers, every module in section 12, Logic App workflows, automation and analytics rules, Lighthouse), `scripts/` (section 12 list plus `ConvertTo-AppSettings.ps1`, `New-ResponderAppRegistration.ps1` and a shared permission map), and `ci.yml`, `release.yml` and `deploy-client.yml`. Checks: 536 .NET tests, 133 Pester tests, zero build, Bicep, PSScriptAnalyzer or actionlint warnings, and a local Functions host run through every playbook including the approval round trip.
 

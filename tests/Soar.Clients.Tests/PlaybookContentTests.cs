@@ -342,7 +342,7 @@ public class NewResponseCallTests
         await client.StopAndQuarantineFileAsync("m1", "87662bc3d60e4200ceaf7aae249d1c343f4b83c9", "why", default);
 
         Assert.Equal(["restrictCodeExecution", "unrestrictCodeExecution", "StopAndQuarantineFile"], _stub.Requests.Select(r => r.Url.Split('/')[^1]));
-        Assert.Equal("""{"comment":"why","sha1":"87662bc3d60e4200ceaf7aae249d1c343f4b83c9"}""", _stub.Requests[2].Body);
+        Assert.Equal("""{"Comment":"why","Sha1":"87662bc3d60e4200ceaf7aae249d1c343f4b83c9"}""", _stub.Requests[2].Body);
     }
 
     [Fact]

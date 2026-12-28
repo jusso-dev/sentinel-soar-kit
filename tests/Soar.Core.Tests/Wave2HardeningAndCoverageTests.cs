@@ -681,9 +681,12 @@ public class ActionHardeningAndCoverageTests
         Assert.Equal(ActionStatus.DryRun, (await disable.RollbackAsync(new(Kit.IncidentArmId, ActionNames.DisableUser, Kit.AliceId, null, "c"), default)).Status);
         _kit.Config.Mode = SoarMode.Enforce;
 
-        // Rollback exception returns Failed.
+        // Rollback exception returns Failed while the account is still disabled.
+        _kit.Directory.AddUser(Kit.AliceId, Kit.AliceUpn, enabled: false);
         _kit.Identity.ThrowOnCall = new InvalidOperationException("Graph 500");
         Assert.Equal(ActionStatus.Failed, (await disable.RollbackAsync(new(Kit.IncidentArmId, ActionNames.DisableUser, Kit.AliceId, null, "c"), default)).Status);
+
+        _kit.Directory.AddUser(Kit.AliceId, Kit.AliceUpn);
 
         // ExecuteCoreAsync timeout exception includes timeout hint.
         _kit.Identity.ThrowOnCall = new TimeoutException("gateway timeout");

@@ -68,9 +68,14 @@ public sealed class BlockIndicatorAction(ActionServices services, AllowlistGuard
             return ActionResult.Skipped("No indicator ID recorded, so there's nothing to delete.", GuardCodes.NotFound);
         }
 
-        await defender.DeleteIndicatorAsync(record.ExternalId, ct).ConfigureAwait(false);
-        return ActionResult.Succeeded($"Indicator {record.ExternalId} deleted.");
+        return await defender.DeleteIndicatorAsync(record.ExternalId, ct).ConfigureAwait(false)
+            ? ActionResult.Succeeded($"Indicator {record.ExternalId} deleted.")
+            : ActionResult.Succeeded($"Indicator {record.ExternalId} was already gone: it expired or somebody deleted it.");
     }
+
+    // Deleting it again does no harm, and says whether it's still there.
+    protected override async Task<ActionResult?> FindRollbackAsync(ActionRecord record, CancellationToken ct) =>
+        await RollbackCoreAsync(record, ct).ConfigureAwait(false) is { Status: ActionStatus.Succeeded } gone ? gone : null;
 
     private static bool TryGetType(ActionRequest request, out IndicatorType type)
     {

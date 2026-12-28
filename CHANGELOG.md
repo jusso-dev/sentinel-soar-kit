@@ -89,3 +89,7 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - In JSON playbooks, `incident.fileDeviceCount` was 0 for a file on one of the incident's own devices when Defender had no events for it. It's unknown then.
 - While Microsoft was throttling the kit, an approved action could be reported as failed without ever being sent. The HTTP library counted "slow down" as a fault and held back every call for a few seconds. It doesn't any more, and a call that was held back is tried again.
 - If the answer to disabling an account or to a device action got lost, or the app restarted at that moment, the kit called it failed or "already disabled", though it had just been done, and undo didn't know about it. It now looks for its own work and reports it.
+- Isolating, scanning, restricting and releasing a device, collecting its evidence and quarantining a file sent Defender `comment` where it documents `Comment`, and the same for the other names. Defender's names are case-sensitive, so it could refuse every one of them.
+- Undo called a block that had expired, or that somebody had deleted, a failure, and offered it again every time. It's off the list now.
+- If the answer to an undo got lost, it was called failed, and for a device a second try was refused too. The kit now looks whether it was done.
+- When Defender won't release a device because it's off and hasn't been isolated yet, undo cancels the waiting isolation or app restriction. Before, it failed, and the device was isolated when it came back.

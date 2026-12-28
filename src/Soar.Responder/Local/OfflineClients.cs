@@ -106,6 +106,12 @@ internal sealed class OfflineClients(ILogger<OfflineClients> logger, IOptionsMon
         Task.FromResult<MachineActionResult?>(new(actionId, MachineActionStatuses.Succeeded));
 
     public Task<MachineActionResult> IsolateAsync(string machineId, IsolationType type, string comment, CancellationToken ct) => Machine("isolate", machineId);
+    public async Task<MachineActionResult> CancelMachineActionAsync(string actionId, string comment, CancellationToken ct)
+    {
+        await Log("cancel", actionId).ConfigureAwait(false);
+        return new(actionId, MachineActionStatuses.Cancelled);
+    }
+
     public Task<MachineActionResult> UnisolateAsync(string machineId, string comment, CancellationToken ct) => Machine("unisolate", machineId);
     public Task<MachineActionResult> RunAntiVirusScanAsync(string machineId, string comment, CancellationToken ct) => Machine("runAntiVirusScan", machineId);
     public Task<MachineActionResult> CollectInvestigationPackageAsync(string machineId, string comment, CancellationToken ct) => Machine("collectInvestigationPackage", machineId);
@@ -123,7 +129,11 @@ internal sealed class OfflineClients(ILogger<OfflineClients> logger, IOptionsMon
         return $"offline-{Interlocked.Increment(ref _next)}";
     }
 
-    public Task DeleteIndicatorAsync(string indicatorId, CancellationToken ct) => Log("deleteIndicator", indicatorId);
+    public async Task<bool> DeleteIndicatorAsync(string indicatorId, CancellationToken ct)
+    {
+        await Log("deleteIndicator", indicatorId).ConfigureAwait(false);
+        return true;
+    }
 
     public async Task<string?> RemediateAsync(string networkMessageId, IReadOnlyList<string> recipients, EmailRemediationAction action, string displayName, string description, CancellationToken ct)
     {

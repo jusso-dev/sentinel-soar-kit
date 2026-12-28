@@ -31,7 +31,7 @@ public class DefenderClientTests
 
         Assert.Equal(new MachineActionResult("ma-9", "Pending"), result);
         Assert.Equal($"{Base}machines/m1/isolate", _stub.Requests[0].Url);
-        Assert.Equal("""{"comment":"why","isolationType":"Selective"}""", _stub.Requests[0].Body);
+        Assert.Equal("""{"Comment":"why","IsolationType":"Selective"}""", _stub.Requests[0].Body);
     }
 
     [Fact]
@@ -39,7 +39,7 @@ public class DefenderClientTests
     {
         _stub.Respond(HttpStatusCode.Created, """{"id":"ma-1","status":"Pending"}""");
         await Client.RunAntiVirusScanAsync("m1", "c", default);
-        Assert.Equal("Quick", (string?)JsonNode.Parse(_stub.Requests[0].Body!)!["scanType"]);
+        Assert.Equal("Quick", (string?)JsonNode.Parse(_stub.Requests[0].Body!)!["ScanType"]);
     }
 
     [Theory]
@@ -80,9 +80,20 @@ public class DefenderClientTests
     [Fact]
     public async Task Delete_indicator_uses_the_id()
     {
-        _stub.Respond(HttpStatusCode.NoContent);
-        await Client.DeleteIndicatorAsync("995", default);
+        _stub.Respond(HttpStatusCode.NoContent).Respond(HttpStatusCode.NotFound, "{}").Respond(HttpStatusCode.Forbidden, "{}");
+        Assert.True(await Client.DeleteIndicatorAsync("995", default));
         Assert.Equal((HttpMethod.Delete, $"{Base}indicators/995"), (_stub.Requests[0].Method, _stub.Requests[0].Url));
+        Assert.False(await Client.DeleteIndicatorAsync("995", default)); // expired, or somebody deleted it
+        await Assert.ThrowsAsync<Soar.Clients.Http.ApiException>(() => Client.DeleteIndicatorAsync("995", default));
+    }
+
+    [Fact]
+    public async Task Cancel_uses_the_action_id_and_says_what_became_of_it()
+    {
+        _stub.Respond(HttpStatusCode.OK, """{"id":"a1","status":"Cancelled"}""");
+        Assert.Equal(new MachineActionResult("a1", "Cancelled"), await Client.CancelMachineActionAsync("a1", "why", default));
+        Assert.Equal((HttpMethod.Post, $"{Base}machineactions/a1/cancel"), (_stub.Requests[0].Method, _stub.Requests[0].Url));
+        Assert.Contains("\"Comment\":\"why\"", _stub.Requests[0].Body, StringComparison.Ordinal);
     }
 
     [Theory]

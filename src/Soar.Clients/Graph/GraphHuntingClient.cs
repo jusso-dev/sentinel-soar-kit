@@ -18,8 +18,8 @@ public sealed class GraphHuntingClient(HttpClient http) : JsonApiClient(http, "G
 
         var node = await PostQueryAsync("security/runHuntingQuery", new
         {
-            Query = query,
-            Timespan = XmlConvert.ToString(timespan),
+            query,
+            timespan = XmlConvert.ToString(timespan),
         }, ct).ConfigureAwait(false);
         // No rows is an empty list. Without the list, "nothing found" isn't known, and a phishing report could be called clean on it.
         return [.. RequiredRows(node, "results")];

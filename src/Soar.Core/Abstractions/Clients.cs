@@ -70,7 +70,9 @@ public sealed record MachineActionResult(string Id, string Status);
 public static class MachineActionStatuses
 {
     public const string Succeeded = "Succeeded";
-    public static IReadOnlyList<string> DidNotHappen { get; } = ["Failed", "TimeOut", "Cancelled"];
+    public const string Pending = "Pending";
+    public const string Cancelled = "Cancelled";
+    public static IReadOnlyList<string> DidNotHappen { get; } = ["Failed", "TimeOut", Cancelled];
 }
 
 public static class MachineActionTypes
@@ -80,6 +82,7 @@ public static class MachineActionTypes
     public const string RunAntiVirusScan = "RunAntiVirusScan";
     public const string CollectInvestigationPackage = "CollectInvestigationPackage";
     public const string RestrictCodeExecution = "RestrictCodeExecution";
+    public const string UnrestrictCodeExecution = "UnrestrictCodeExecution";
     public const string StopAndQuarantineFile = "StopAndQuarantineFile";
 }
 
@@ -112,6 +115,8 @@ public interface IDefenderClient
     /// <summary>How an action the kit submitted is going, or null when Defender doesn't know it.</summary>
     Task<MachineActionResult?> GetMachineActionAsync(string actionId, CancellationToken ct);
     Task<MachineActionResult> IsolateAsync(string machineId, IsolationType type, string comment, CancellationToken ct);
+    /// <summary>Calls off an action the device hasn't started on.</summary>
+    Task<MachineActionResult> CancelMachineActionAsync(string actionId, string comment, CancellationToken ct);
     Task<MachineActionResult> UnisolateAsync(string machineId, string comment, CancellationToken ct);
     Task<MachineActionResult> RunAntiVirusScanAsync(string machineId, string comment, CancellationToken ct);
     Task<MachineActionResult> CollectInvestigationPackageAsync(string machineId, string comment, CancellationToken ct);
@@ -124,7 +129,8 @@ public interface IDefenderClient
 
     /// <summary>Creates a block indicator and returns its ID.</summary>
     Task<string> SubmitIndicatorAsync(IndicatorSubmission indicator, CancellationToken ct);
-    Task DeleteIndicatorAsync(string indicatorId, CancellationToken ct);
+    /// <summary>False when it wasn't there any more.</summary>
+    Task<bool> DeleteIndicatorAsync(string indicatorId, CancellationToken ct);
 }
 
 [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<EmailRemediationAction>))]

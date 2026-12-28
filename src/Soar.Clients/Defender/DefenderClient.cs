@@ -72,6 +72,12 @@ public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defen
     public Task<MachineActionResult> IsolateAsync(string machineId, IsolationType type, string comment, CancellationToken ct) =>
         MachineActionAsync(machineId, "isolate", new { Comment = comment, IsolationType = type.ToString() }, ct);
 
+    public async Task<MachineActionResult> CancelMachineActionAsync(string actionId, string comment, CancellationToken ct)
+    {
+        var node = await SendForJsonAsync(HttpMethod.Post, $"machineactions/{Segment(actionId)}/cancel", new { Comment = comment }, ct).ConfigureAwait(false);
+        return new MachineActionResult(Id(node, "cancel"), Str(node, "status") ?? "Unknown");
+    }
+
     public Task<MachineActionResult> UnisolateAsync(string machineId, string comment, CancellationToken ct) =>
         MachineActionAsync(machineId, "unisolate", new { Comment = comment }, ct);
 
@@ -118,9 +124,17 @@ public sealed class DefenderClient(HttpClient http) : JsonApiClient(http, "Defen
         return Id(node, "indicator");
     }
 
-    public async Task DeleteIndicatorAsync(string indicatorId, CancellationToken ct)
+    public async Task<bool> DeleteIndicatorAsync(string indicatorId, CancellationToken ct)
     {
-        using var _ = await SendJsonAsync(HttpMethod.Delete, $"indicators/{Segment(indicatorId)}", null, ct).ConfigureAwait(false);
+        try
+        {
+            using var _ = await SendJsonAsync(HttpMethod.Delete, $"indicators/{Segment(indicatorId)}", null, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (ApiException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return false;
+        }
     }
 
     private async Task<MachineActionResult> MachineActionAsync(string machineId, string verb, object body, CancellationToken ct)

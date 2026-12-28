@@ -66,6 +66,11 @@ public sealed class DisableUserAction(ActionServices services, ProtectedIdentity
         await identity.SetAccountEnabledAsync(record.TargetId, enabled: true, ct).ConfigureAwait(false);
         return ActionResult.Succeeded("Account re-enabled.");
     }
+
+    protected override async Task<ActionResult?> FindRollbackAsync(ActionRecord record, CancellationToken ct) =>
+        EntityValidator.IsUserTarget(record.TargetId) && await directory.GetUserAsync(record.TargetId, ct).ConfigureAwait(false) is { AccountEnabled: true }
+            ? ActionResult.Succeeded("Account re-enabled.")
+            : null;
 }
 
 /// <summary>

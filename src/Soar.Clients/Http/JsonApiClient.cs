@@ -9,7 +9,8 @@ namespace Soar.Clients.Http;
 /// <summary>Small helpers shared by the typed clients.</summary>
 public abstract class JsonApiClient(HttpClient http, string apiName)
 {
-    protected static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    /// <summary>Names go out exactly as written here. Defender's are case-sensitive, and some start with a capital: <c>Comment</c>.</summary>
+    protected static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { PropertyNamingPolicy = null };
 
     protected HttpClient Http { get; } = http;
 
