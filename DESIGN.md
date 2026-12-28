@@ -1356,6 +1356,7 @@ Network and hardening (section 10):
 - Azure Firewall Basic throughput and feature limits in the client's region.
 - Default outbound access behaviour for new VNets and subnets.
 - Side effects of adding the client's Sentinel workspace and DCE to our AMPLS (AMPLS changes DNS VNet-wide).
+- What identifies PIM in `AuditLogs` besides the app name `MS-PIM`, which rule 7.8 leaves out. Whoever can register an app and give it `RoleManagement.ReadWrite.Directory` could call it that and assign a role unseen. The service principal ID or `LoggedByService` may do, but needs real PIM events to check against: a wrong guess would page on-call for every activation.
 - Defender for App Service coverage of Flex Consumption and Logic App Standard, and current Defender for Cloud prices.
 - Built-in Azure Policy definitions that support deny for Flex Consumption and Logic App Standard settings.
 - Whether one storage account can safely serve both the Function app and the Logic App.

@@ -146,7 +146,7 @@ param centralPrivateDnsResourceGroupId string = ''
 @description('Extra FQDNs for the strict-tier firewall (network.egressAllowlistAdditions).')
 param egressAllowlistAdditions array = []
 
-@description('Add the client\'s Sentinel workspace to the AMPLS so the responder\'s KQL stays private (10.6; to verify side effects).')
+@description('Add the client\'s Sentinel workspace to the AMPLS so the responder\'s KQL stays private (10.6; to verify side effects). False: the responder can still query it, and anything else in Azure Monitor its identity may read.')
 param amplsIncludeSentinelWorkspace bool = true
 
 @description('Email addresses for the MSP on-call action group (DESIGN.md 15).')

@@ -327,6 +327,15 @@ public sealed partial class InfraContractTests
         }
     }
 
+    /// <summary>PrivateOnly reaches nothing outside the scope, so it only goes with the Sentinel workspace in it.</summary>
+    [Fact]
+    public void The_responder_can_query_the_sentinel_workspace_when_its_left_out_of_the_private_link()
+    {
+        var ampls = ReadRepoFile("infra", "modules", "ampls.bicep");
+        Assert.Contains("queryAccessMode: empty(sentinelWorkspaceId) ? 'Open' : 'PrivateOnly'", ampls, StringComparison.Ordinal);
+        Assert.Contains("ingestionAccessMode: 'PrivateOnly'", ampls, StringComparison.Ordinal);
+    }
+
     /// <summary>Cards go out in DryRun too, and the smoke test's fixture is a High incident.</summary>
     [Fact]
     public void The_deployment_smoke_test_cant_send_the_soc_a_card()

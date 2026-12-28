@@ -1,5 +1,6 @@
 // Azure Monitor Private Link Scope (DESIGN.md 10.6). PrivateOnly for ingestion and query, so the SOAR VNet
-// can only reach Azure Monitor resources in this scope.
+// can only reach Azure Monitor resources in this scope. Queries are Open when the client's Sentinel workspace is left out
+// of it: PrivateOnly would then cut the responder off from threat intelligence, related incidents and alert entities.
 //
 // Scoped resources: the telemetry workspace, App Insights, the audit DCE and, optionally, the client's
 // Sentinel workspace (so the responder's KQL and audit ingestion stay private). Adding the Sentinel workspace
@@ -28,7 +29,7 @@ resource scope 'Microsoft.Insights/privateLinkScopes@2023-06-01-preview' = {
   properties: {
     accessModeSettings: {
       ingestionAccessMode: 'PrivateOnly'
-      queryAccessMode: 'PrivateOnly'
+      queryAccessMode: empty(sentinelWorkspaceId) ? 'Open' : 'PrivateOnly'
     }
   }
 }
