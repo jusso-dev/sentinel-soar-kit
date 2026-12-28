@@ -341,7 +341,10 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
         {
             case ["machines", var id]:
                 return Ok(new JsonObject { ["id"] = id, ["computerDnsName"] = "ws-0042.corp.contoso.com", ["machineTags"] = new JsonArray(), ["rbacGroupName"] = "Workstations", ["riskScore"] = "High" });
-            case ["machines", _, "unisolate"] when MachineActions.GetValueOrDefault("unisolate") == "Pending" || (DeviceOff && MachineActions.GetValueOrDefault("isolate") == "Pending"):
+            // Defender takes one of a kind at a time.
+            case ["machines", _, var again] when MachineActions.GetValueOrDefault(again) == "Pending":
+                return (HttpStatusCode.BadRequest, """{"error":{"code":"BadRequest","message":"Action is already in progress"}}""");
+            case ["machines", _, "unisolate"] when DeviceOff && MachineActions.GetValueOrDefault("isolate") == "Pending":
                 return (HttpStatusCode.BadRequest, """{"error":{"code":"BadRequest","message":"Action is already in progress"}}""");
             case ["machines", var machine, var verb]:
                 Change($"{verb} {machine[..4]}");

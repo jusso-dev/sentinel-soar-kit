@@ -123,6 +123,26 @@ public class DeviceActionTests
         Assert.Equal(expected == ActionStatus.Succeeded ? 0 : 1, (await _kit.History.ListAsync(Kit.IncidentArmId, default)).Count);
     }
 
+    /// <summary>Defender refuses a second isolation while one is under way. What it says about the first decides what that means.</summary>
+    [Theory]
+    [InlineData("Succeeded", null, ActionStatus.Skipped)]
+    [InlineData("Succeeded", "Succeeded", ActionStatus.Failed)] // released again since, so it isn't isolated
+    [InlineData("Failed", null, ActionStatus.Failed)]
+    [InlineData(null, null, ActionStatus.Failed)]
+    [InlineData("throws", null, ActionStatus.Failed)]
+    public async Task A_refused_isolation_is_only_a_failure_when_the_device_isnt_isolated(string? isolate, string? release, ActionStatus expected)
+    {
+        _kit.Defender.ThrowOnIsolate = new InvalidOperationException("Action is already in progress");
+        _kit.Defender.RecentAction = type => type == MachineActionTypes.Unisolate ? release
+            : isolate == "throws" ? throw new HttpRequestException("429") : isolate;
+
+        var result = await _kit.Actions.Find(ActionNames.IsolateDevice).ExecuteAsync(Kit.Request(Kit.Workstation, Kit.ApproverUpn), default);
+
+        Assert.Equal(expected, result.Status);
+        // When the kit can't look, Defender's own words are what's reported.
+        Assert.Contains(expected == ActionStatus.Failed ? "already in progress" : "already pending", result.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Isolate_without_approval_is_refused()
     {

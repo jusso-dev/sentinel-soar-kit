@@ -109,7 +109,7 @@ public interface IDefenderClient
     Task<DefenderMachine?> GetMachineAsync(string machineId, CancellationToken ct);
     Task<bool> HasPendingMachineActionAsync(string machineId, string actionType, CancellationToken ct);
 
-    /// <summary>An action of this type asked for since then with this in its comment.</summary>
+    /// <summary>An action of this type asked for since then with this in its comment. With no mark, anybody's.</summary>
     Task<MachineActionResult?> FindMachineActionAsync(string machineId, string actionType, string mark, DateTimeOffset since, CancellationToken ct);
 
     /// <summary>How an action the kit submitted is going, or null when Defender doesn't know it.</summary>

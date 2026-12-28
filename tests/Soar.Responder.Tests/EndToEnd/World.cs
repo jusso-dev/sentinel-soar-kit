@@ -86,7 +86,10 @@ internal sealed class World : IOrchestrationGateway, IDisposable
     public T Get<T>() where T : notnull => _services.GetRequiredService<T>();
 
     public Task<IntakeResult> PostAsync(string fixture, string playbook) =>
-        Task.Run(() => Get<IncidentIntake>().AcceptIncidentAsync(null, playbook, Fixtures.Json(fixture), default));
+        PostJsonAsync(Fixtures.Json(fixture), playbook);
+
+    public Task<IntakeResult> PostJsonAsync(string json, string playbook) =>
+        Task.Run(() => Get<IncidentIntake>().AcceptIncidentAsync(null, playbook, json, default));
 
     public async Task<List<Run>> FinishedAsync() => [.. await Task.WhenAll(_runs.Values.Select(r => r.Value)).WaitAsync(TimeSpan.FromSeconds(60))];
 

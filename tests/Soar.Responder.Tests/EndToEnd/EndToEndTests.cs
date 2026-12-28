@@ -75,6 +75,63 @@ public class EndToEndTests
     }
 
     /// <summary>
+    /// One attack often makes several incidents, and they arrive together. Each run finds what the other has just done or is
+    /// doing. That's not a failure, and nobody should be paged for it.
+    ///
+    /// With slow answers, so that the runs overlap, but not with throttling. When Defender refuses the second action the kit
+    /// looks why, and the fake can throttle that look past its last retry. "Failed" is then the honest answer.
+    /// </summary>
+    [Theory]
+    [InlineData("identity-high", PlaybookTypes.RespondUser, Trouble.None)]
+    [InlineData("identity-high", PlaybookTypes.RespondUser, Trouble.Slow)]
+    [InlineData("device-malware", PlaybookTypes.RespondDevice, Trouble.None)]
+    [InlineData("device-malware", PlaybookTypes.RespondDevice, Trouble.Slow)]
+    [InlineData("phish-malicious", PlaybookTypes.RespondEmail, Trouble.None)]
+    [InlineData("phish-malicious", PlaybookTypes.RespondEmail, Trouble.Slow)]
+    public async Task Incidents_about_the_same_target_at_the_same_moment_all_end_well(string fixture, string playbook, Trouble trouble)
+    {
+        for (var round = 0; round < 5; round++)
+        {
+            using var world = new World(trouble);
+            await Task.WhenAll(Enumerable.Range(0, 4).Select(i => world.PostJsonAsync(AnotherIncident(fixture, i), playbook)));
+            var runs = await world.FinishedAsync();
+
+            Assert.Equal(4, runs.Count);
+            Assert.True(Failures(runs).Length == 0, Failures(runs));
+            Assert.Empty(world.Microsoft.Cards);
+
+            foreach (var run in runs)
+            {
+                await world.PostJsonAsync(AnotherIncident(fixture, int.Parse(run.Input.Incident.IncidentArmId[^1..], System.Globalization.CultureInfo.InvariantCulture)), PlaybookTypes.RespondUndo);
+            }
+
+            var undone = Failures(await world.FinishedAsync());
+            Assert.True(undone.Length == 0, undone);
+            Assert.Empty(world.Microsoft.Disabled);
+            Assert.Empty(world.Microsoft.Blocks);
+        }
+    }
+
+    private static string Failures(IEnumerable<Run> runs) =>
+        string.Join("; ", runs.SelectMany(r => r.Outcomes).Where(o => o.Result.Status == ActionStatus.Failed).Select(o => $"{o.Step.Describe()}: {o.Result.Message}"));
+
+    /// <summary>The same thing seen by another rule: other incident and alert IDs, the same people and devices.</summary>
+    private static string AnotherIncident(string fixture, int number)
+    {
+        var json = System.Text.Json.Nodes.JsonNode.Parse(Fixtures.Json(fixture))!;
+        var incident = json["object"]!;
+        var name = $"b0b0b0b0-0000-4000-8000-00000000000{number}";
+        incident["id"] = $"{incident["id"]!.ToString()[..^36]}{name}";
+        incident["name"] = name;
+        foreach (var alert in incident["properties"]!["alerts"]!.AsArray())
+        {
+            alert!["properties"]!["systemAlertId"] = $"{alert["properties"]!["systemAlertId"]!.ToString()[..^1]}{number}";
+        }
+
+        return json.ToJsonString();
+    }
+
+    /// <summary>
     /// The moment that's hardest to get right: Microsoft has done it and the kit doesn't know. Durable then runs the step
     /// again, and it finds the account disabled already. That's this run's own work, so it has to be reported and undoable.
     /// </summary>

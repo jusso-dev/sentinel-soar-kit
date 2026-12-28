@@ -114,8 +114,14 @@ public sealed class FakeDefenderClient : IDefenderClient
     public Task<bool> HasPendingMachineActionAsync(string machineId, string actionType, CancellationToken ct) =>
         Task.FromResult(Pending.Contains((machineId, actionType)));
 
+    /// <summary>What a search for recent actions finds, by type.</summary>
+    public Func<string, string?> RecentAction { get; set; } = _ => null;
+
     public Task<MachineActionResult?> FindMachineActionAsync(string machineId, string actionType, string mark, DateTimeOffset since, CancellationToken ct) =>
-        Task.FromResult<MachineActionResult?>(null);
+        Task.FromResult(mark.Length == 0 && RecentAction(actionType) is { } status ? new MachineActionResult("ma-other", status) : null);
+
+    /// <summary>Defender's answer when it won't isolate.</summary>
+    public Exception? ThrowOnIsolate { get; set; }
 
     /// <summary>What Defender says about an action it accepted, given how many times it's been asked. Null: it doesn't know it.</summary>
     public Func<int, string?> StatusOnLook { get; set; } = _ => "Succeeded";
@@ -125,7 +131,7 @@ public sealed class FakeDefenderClient : IDefenderClient
         Task.FromResult(StatusOnLook(++Looks) is { } status ? new MachineActionResult(actionId, status) : null);
 
     public Task<MachineActionResult> IsolateAsync(string machineId, IsolationType type, string comment, CancellationToken ct) =>
-        Action($"isolate:{type}:{machineId}");
+        ThrowOnIsolate is null ? Action($"isolate:{type}:{machineId}") : throw ThrowOnIsolate;
 
     public Task<MachineActionResult> CancelMachineActionAsync(string actionId, string comment, CancellationToken ct)
     {
