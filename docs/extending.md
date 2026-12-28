@@ -16,7 +16,7 @@ A PDF of this guide is at [extending.pdf](extending.pdf).
 |---|---|---|
 | **Base trigger workflow** | [`infra/workflows/notify/workflow.json`](../infra/workflows/notify/workflow.json) | Every Sentinel-triggered Logic App workflow is a copy of this one with its own name. Don't write a workflow by hand: run `scripts/New-SoarPlaybook.ps1` |
 | **Playbook scaffold script** | [`scripts/New-SoarPlaybook.ps1`](../scripts/New-SoarPlaybook.ps1) | Creates `infra/workflows/respond-<name>/workflow.json` from the base workflow and prints every other edit, in order |
-| **Starter code** | [`templates/`](../templates/README.md) | Copy-ready plan method, automation rule, action, enrichment source, tests and a fixture. Not compiled where it sits |
+| **Starter code** | [`templates/`](../templates/README.md) | Copy-ready plan method, automation rule, action, enrichment source, tests and a fixture. The action and enrichment templates are built and run by the Core tests, so they stay current |
 | **Client template** | [`clients/_template/`](../clients/_template) | `soar.config.json` and the two bicepparam files to copy for a new client ([deployment.md](deployment.md#2-client-folder)) |
 | **Incident fixtures** | [`tests/fixtures/incidents/`](../tests/fixtures/incidents) | Sanitised Sentinel incident payloads. Copy the nearest one for a new scenario |
 | **Phishing starter** | [`samples/phishing-starter/`](../samples/phishing-starter/DESIGN.md) | A standalone, minimal Function + Logic App + approval email to learn the pattern. Not part of the kit's deployment |
@@ -156,7 +156,7 @@ If the incident only exists because of a detection you also want to ship, add a 
 |---|---|---|
 | `schemas/soar.config.schema.json` | `quickWins.properties`: `"mfaFatigue": { "type": "boolean" }` | `additionalProperties` is false, so a client config with the key fails validation until it's here. `ClientConfigTests` checks the schema keys match `QuickWins.All` |
 | `clients/_template/soar.config.json` | `"mfaFatigue": true` | `ClientConfigTests` requires every quick win in the template, all `true` |
-| Every existing `clients/<client>/soar.config.json` | `"mfaFatigue": false` until the client opts in | A **missing** key means on for Bicep and the responder, but `Grant-AppRoles.ps1` grants roles only for keys present and true. Leaving it out would enable the playbook without its permissions |
+| Every existing `clients/<client>/soar.config.json` | `"mfaFatigue": false` until the client opts in | A **missing** key means on, so leaving it out would switch the playbook on for that client at the next deployment |
 | `scripts/SoarPermissionMap.psd1` | `mfaFatigue = @{ Graph = @('User.RevokeSessions.All', 'User-PasswordProfile.ReadWrite.All') }`, or `@{}` if every action it uses is already granted | `Get-PermissionMap.ps1` warns about an unknown quick win and grants it nothing; `Test-AppRoles.ps1` checks drift against this |
 | `scripts/tests/TestHelpers.ps1` | Add `'mfaFatigue'` to `$all` in `New-TestConfig` | So Pester configs list it |
 
@@ -171,7 +171,7 @@ After merging, a client admin re-runs `Grant-AppRoles.ps1` through PIM for each 
 
 ### 1.7 Documentation
 
-List the new playbook type in `tools/replay/Program.cs` (usage), [development.md](development.md#api-contracts) (API contract), [architecture.md section 13](architecture.md#13-playbook-catalogue) and the diagram row in `docs/architecture/render.py`, and the README's flow description. Then regenerate the diagrams and PDFs (see the top of [architecture.md](architecture.md)).
+List the new playbook type in `tools/replay/ReplayApp.cs` (usage), [development.md](development.md#api-contracts) (API contract), [architecture.md section 13](architecture.md#13-playbook-catalogue) and the diagram row in `docs/architecture/render.py`, and the README's flow description. Then regenerate the diagrams and PDFs (see the top of [architecture.md](architecture.md)).
 
 ### 1.8 Check locally
 

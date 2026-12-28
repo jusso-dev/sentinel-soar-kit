@@ -73,14 +73,14 @@ $steps.Add("src/Soar.Core/Workflow/AlertRouting.cs    Scopes: the products and a
 if ($QuickWin) {
     $steps.Add("schemas/soar.config.schema.json           quickWins.properties: `"$QuickWin`": { `"type`": `"boolean`" }.")
     $steps.Add("clients/_template/soar.config.json        quickWins: `"$QuickWin`": true (ClientConfigTests requires every key, all true).")
-    $steps.Add("clients/<every existing client>/soar.config.json  quickWins: `"$QuickWin`" explicitly, false until the client opts in. A missing key means on for Bicep and the code, but Grant-AppRoles.ps1 grants nothing for it.")
+    $steps.Add("clients/<every existing client>/soar.config.json  quickWins: `"$QuickWin`" explicitly, false until the client opts in. A missing key means on, so the next deployment would switch it on for them.")
     $steps.Add("scripts/SoarPermissionMap.psd1            QuickWins: $QuickWin = @{ Graph = @(...) } with the API roles its actions need (@{} if none).")
     $steps.Add("scripts/tests/TestHelpers.ps1             New-TestConfig: add '$QuickWin' to `$all.")
 }
 $steps.Add('tests/fixtures/incidents/<scenario>.json    A sanitised Sentinel incident that should trigger it.')
 $steps.Add('tests/Soar.Core.Tests/Decisions/DecisionEngineTests.cs  Update Plan_snapshot_across_all_fixtures on purpose (every row gains the new playbook).')
 $steps.Add('tests/Soar.Core.Tests/Playbooks/            Plan tests from templates/playbook/PlaybookTests.cs; QuickWinToggleTests InlineData if it has a quick win.')
-$steps.Add('tools/replay/Program.cs, docs/development.md (API contracts), docs/architecture.md section 13, README.md  List the new playbook type.')
+$steps.Add('tools/replay/ReplayApp.cs, docs/development.md (API contracts), docs/architecture.md section 13, README.md  List the new playbook type.')
 $steps.Add('Check: dotnet build -c Release; dotnet test; pwsh scripts/Test-Workflows.ps1; Invoke-Pester scripts/tests; az bicep build --file infra/main.bicep.')
 
 Write-Host ''

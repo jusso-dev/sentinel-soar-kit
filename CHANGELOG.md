@@ -70,3 +70,5 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - The app role check could pass after reading only part of the list.
 - The operations workbook no longer counts an action that Defender accepted and then didn't carry out. The weekly report already left those out.
 - In the playbook builder, changing a step that asks when unsure into a Teams card no longer leaves an error the page couldn't clear.
+- `New-ProtectedGroups.ps1` and `New-ResponderAppRegistration.ps1` could stop halfway the first time, because Entra takes a moment to find a group or app that was just made. They now wait and try again.
+- The starter template for a new action's tests was empty. It has the three tests the guide describes.

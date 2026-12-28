@@ -83,6 +83,18 @@ Describe 'New-ResponderAppRegistration' {
         $global:SoarTestDir.Writes.Count | Should -Be $writes
     }
 
+    It 'tries again while Entra copies the application it just created' {
+        $global:SoarTestNotYet = 1
+        Mock Start-Sleep {}
+        Mock Invoke-MgGraphRequest { $global:SoarTestNotYet--; throw "The appId of the service principal does not reference a valid application object." } -ParameterFilter {
+            $Method -eq 'POST' -and $Uri -eq 'v1.0/servicePrincipals' -and $global:SoarTestNotYet -gt 0
+        }
+        $result = & $script:Script @script:P
+        $result.Actions | Should -Contain 'created service principal'
+        @($global:SoarTestDir.ServicePrincipals | Where-Object displayName -EQ 'soar-responder-contoso').Count | Should -Be 1
+        Should -Invoke Start-Sleep -Times 1 -Exactly
+    }
+
     It 'explains how to fall back when the tenant refuses the custom URI' {
         $global:SoarTestDir.FailIdentifierUri = $true
         { & $script:Script @script:P } | Should -Throw '*-UseDefaultIdentifierUri*'

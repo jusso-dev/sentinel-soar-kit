@@ -1,4 +1,4 @@
-// STARTER TEMPLATE, not compiled. Copy to src/Soar.Core/Enrichment/<Name>Source.cs, then rename every Example*/example-* name.
+// STARTER TEMPLATE. Copy to src/Soar.Core/Enrichment/<Name>Source.cs, then rename every Example*/example-* name.
 // Guide: docs/extending.md.
 using Microsoft.Extensions.Options;
 using Soar.Core.Abstractions;

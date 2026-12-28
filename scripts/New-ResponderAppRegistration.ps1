@@ -82,6 +82,7 @@ if ($apps.Count -gt 1) {
 
 $app = if ($apps.Count -eq 1) { $apps[0] } else { $null }
 $whatIfOnly = $false
+$created = $false
 
 if ($null -eq $app) {
     if ($PSCmdlet.ShouldProcess($DisplayName, 'Create single-tenant app registration')) {
@@ -91,6 +92,7 @@ if ($null -eq $app) {
             api            = @{ requestedAccessTokenVersion = 2 }
             notes          = "Sentinel SOAR kit responder for client '$Client'. Created by New-ResponderAppRegistration.ps1."
         }
+        $created = $true
         $actions.Add('created application')
     }
     else {
@@ -126,7 +128,7 @@ $appId = $app['appId']
 $api = if ($app.ContainsKey('api') -and $app['api']) { $app['api'] } else { @{} }
 if ($api['requestedAccessTokenVersion'] -ne 2) {
     if ($PSCmdlet.ShouldProcess($DisplayName, 'Set requestedAccessTokenVersion to 2')) {
-        $null = Invoke-SoarGraphWrite -Method PATCH -Uri "v1.0/applications/$appObjectId" -Body @{ api = @{ requestedAccessTokenVersion = 2 } }
+        $null = Invoke-SoarGraphWrite -Method PATCH -Uri "v1.0/applications/$appObjectId" -JustCreated:$created -Body @{ api = @{ requestedAccessTokenVersion = 2 } }
         $actions.Add('set requestedAccessTokenVersion 2')
     }
 }
@@ -154,7 +156,7 @@ else {
         isEnabled          = $true
     }
     if ($PSCmdlet.ShouldProcess($DisplayName, "Add app role $roleValue")) {
-        $null = Invoke-SoarGraphWrite -Method PATCH -Uri "v1.0/applications/$appObjectId" -Body @{ appRoles = @($roles + $newRole) }
+        $null = Invoke-SoarGraphWrite -Method PATCH -Uri "v1.0/applications/$appObjectId" -JustCreated:$created -Body @{ appRoles = @($roles + $newRole) }
         $actions.Add("added app role $roleValue")
     }
 }
@@ -165,7 +167,7 @@ $uris = @($app['identifierUris'] | Where-Object { $_ })
 if ($uri -notin $uris) {
     if ($PSCmdlet.ShouldProcess($DisplayName, "Add identifier URI $uri")) {
         try {
-            $null = Invoke-SoarGraphWrite -Method PATCH -Uri "v1.0/applications/$appObjectId" -Body @{ identifierUris = @($uris + $uri) }
+            $null = Invoke-SoarGraphWrite -Method PATCH -Uri "v1.0/applications/$appObjectId" -JustCreated:$created -Body @{ identifierUris = @($uris + $uri) }
         }
         catch {
             if (-not $UseDefaultIdentifierUri -and "$_" -match 'identifier.?uri|IdentifierUri|aka\.ms/identifier-uri') {
@@ -181,7 +183,7 @@ if ($uri -notin $uris) {
 $sp = Get-SoarServicePrincipal -AppId $appId
 if ($null -eq $sp) {
     if ($PSCmdlet.ShouldProcess($DisplayName, 'Create service principal (appRoleAssignmentRequired = true)')) {
-        $sp = Invoke-SoarGraphWrite -Method POST -Uri 'v1.0/servicePrincipals' -Body @{ appId = $appId; appRoleAssignmentRequired = $true }
+        $sp = Invoke-SoarGraphWrite -Method POST -Uri 'v1.0/servicePrincipals' -JustCreated:$created -Body @{ appId = $appId; appRoleAssignmentRequired = $true }
         $actions.Add('created service principal')
     }
 }

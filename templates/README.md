@@ -1,7 +1,7 @@
 # Starter templates
 
-Copy-ready starting points for extending the kit. Nothing in this folder is compiled, deployed or tested where it
-sits; each file says where it goes. The step-by-step guide, with a worked example, is
+Copy-ready starting points for extending the kit; each file says where it goes. Nothing in this folder is deployed.
+`tests/Soar.Core.Tests` builds and runs the action and enrichment templates, so they keep up with the code. The step-by-step guide, with a worked example, is
 [docs/extending.md](../docs/extending.md).
 
 | You want to | Start from | Goes to |

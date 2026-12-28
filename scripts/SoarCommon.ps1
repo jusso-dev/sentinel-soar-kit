@@ -93,12 +93,17 @@ function Invoke-SoarGraphWrite {
     <#
     .SYNOPSIS
         POST, PATCH or DELETE against Graph with a JSON body. Callers check ShouldProcess first.
+    .DESCRIPTION
+        Entra copies a new object to its other servers over the next seconds, sometimes minutes, and until then a write that
+        needs it can fail as if it didn't exist. Pass -JustCreated for a write to something this run created: that failure is
+        tried again for about two minutes. Any other failure is thrown straight away.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] [ValidateSet('POST', 'PATCH', 'DELETE')] [string] $Method,
         [Parameter(Mandatory)] [string] $Uri,
-        [object] $Body
+        [object] $Body,
+        [switch] $JustCreated
     )
 
     $request = @{ Method = $Method; Uri = $Uri; OutputType = 'HashTable' }
@@ -106,7 +111,18 @@ function Invoke-SoarGraphWrite {
         $request.Body = ConvertTo-Json -InputObject $Body -Depth 20 -Compress
         $request.ContentType = 'application/json'
     }
-    Invoke-MgGraphRequest @request
+    # Nothing was written when Graph says the object isn't there, so trying again can't do it twice.
+    $notThereYet = 'ResourceNotFound|NoBackingApplicationObject|does not exist or one of its queried|objects being referenced (don.t|do not) exist|does not reference a valid application object'
+    $wait = 2
+    while ($true) {
+        try { return Invoke-MgGraphRequest @request }
+        catch {
+            if (-not $JustCreated -or $wait -gt 64 -or "$_ $($_.ErrorDetails)" -notmatch $notThereYet) { throw }
+            Write-Verbose "Entra doesn't know the new object everywhere yet. Trying again in $wait seconds."
+            Start-Sleep -Seconds $wait
+            $wait *= 2
+        }
+    }
 }
 
 function Get-SoarServicePrincipal {

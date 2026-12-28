@@ -1,4 +1,4 @@
-// STARTER TEMPLATE, not compiled. Copy to src/Soar.Core/Actions/<Area>/<Name>Action.cs, then rename every Example*/example-* name.
+// STARTER TEMPLATE. Copy to src/Soar.Core/Actions/<Area>/<Name>Action.cs, then rename every Example*/example-* name.
 // Guide: docs/extending.md.
 using Soar.Core.Abstractions;
 using Soar.Core.Actions.Users;

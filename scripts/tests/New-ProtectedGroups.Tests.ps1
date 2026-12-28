@@ -95,6 +95,30 @@ Describe 'New-ProtectedGroups' {
         ($second | Where-Object Group -EQ "SOAR R&D's Protected").Actions | Should -Contain 'group exists'
     }
 
+    It 'tries again while Entra copies a group it just created: <Message>' -ForEach @(
+        @{ Message = "Resource '1' does not exist or one of its queried reference-property objects are not present." }
+        @{ Message = "The source resource object or one of the objects being referenced don't exist." }
+    ) {
+        $global:SoarTestNotYet = 2
+        $global:SoarTestMessage = $Message
+        Mock Start-Sleep {}
+        Mock Invoke-MgGraphRequest { $global:SoarTestNotYet--; throw $global:SoarTestMessage } -ParameterFilter { $Uri -like '*/members*' -and $global:SoarTestNotYet -gt 0 }
+        $null = & $script:Script @script:P -ProtectedMembers 'breakglass1@contoso.example'
+        $protected = $global:SoarTestDir.Groups | Where-Object displayName -EQ 'SOAR-Protected-Identities'
+        @($global:SoarTestDir.Members[$protected.id]).Count | Should -Be 1
+        $global:SoarTestNotYet | Should -Be 0
+        Should -Invoke Start-Sleep -Times 2 -Exactly
+    }
+
+    It 'does not try again for a group that was already there, or for another failure' {
+        Mock Start-Sleep {}
+        Mock Invoke-MgGraphRequest { throw 'Authorization_RequestDenied: Insufficient privileges.' } -ParameterFilter { $Uri -like '*/members/*' }
+        { & $script:Script @script:P -ProtectedMembers 'breakglass1@contoso.example' } | Should -Throw '*Insufficient privileges*'
+        Mock Invoke-MgGraphRequest { throw 'Request_ResourceNotFound' } -ParameterFilter { $Uri -like '*/members/*' }
+        { & $script:Script @script:P -ProtectedMembers 'breakglass1@contoso.example' } | Should -Throw '*Request_ResourceNotFound*'
+        Should -Invoke Start-Sleep -Times 0 -Exactly
+    }
+
     It 'refuses repeated Graph nextLink cycles' {
         Mock Invoke-MgGraphRequest { @{ value = @(); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/groups?$skiptoken=loop' } }
         { & $script:Script @script:P } | Should -Throw '*repeated Graph @odata.nextLink*'

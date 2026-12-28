@@ -20,6 +20,11 @@
   <ItemGroup>
     <ProjectReference Include="..\Soar.Testing\Soar.Testing.csproj" />
   </ItemGroup>
+  <!-- The starter templates people copy. Building and running them here keeps them working (docs/extending.md). -->
+  <ItemGroup>
+    <Compile Include="..\..\templates\action\*.cs;..\..\templates\enrichment\*.cs" LinkBase="Templates" />
+    <Using Include="Soar.Core.Tests.Templates" />
+  </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>

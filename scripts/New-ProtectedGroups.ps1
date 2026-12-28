@@ -106,6 +106,7 @@ foreach ($definition in $definitions) {
     }
 
     $group = $null
+    $created = $false
     if ($existing.Count -eq 1) {
         $group = $existing[0]
         if (-not $group['securityEnabled'] -or $group['mailEnabled'] -or @($group['groupTypes']).Count -gt 0) {
@@ -126,6 +127,7 @@ foreach ($definition in $definitions) {
             isAssignableToRole = $false
             groupTypes         = @()
         }
+        $created = $true
         $actions.Add('created group')
     }
     else {
@@ -135,7 +137,8 @@ foreach ($definition in $definitions) {
     $members = $resolved[$name]
     if ($members.Count -gt 0) {
         $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        if ($group) {
+        # A group made just now has no members, and Graph may not find it yet.
+        if ($group -and -not $created) {
             foreach ($memberId in @(Get-SoarGraphAll -Uri "v1.0/groups/$($group['id'])/members?`$select=id" | ForEach-Object { $_['id'] })) {
                 if ($memberId) { $null = $seen.Add($memberId) }
             }
@@ -146,7 +149,7 @@ foreach ($definition in $definitions) {
                 continue
             }
             if ($group -and $PSCmdlet.ShouldProcess($name, "Add member $($user['userPrincipalName'])")) {
-                $null = Invoke-SoarGraphWrite -Method POST -Uri "v1.0/groups/$($group['id'])/members/`$ref" -Body @{
+                $null = Invoke-SoarGraphWrite -Method POST -Uri "v1.0/groups/$($group['id'])/members/`$ref" -JustCreated:$created -Body @{
                     '@odata.id' = "https://graph.microsoft.com/v1.0/directoryObjects/$($user['id'])"
                 }
                 $actions.Add("added member: $($user['userPrincipalName'])")
