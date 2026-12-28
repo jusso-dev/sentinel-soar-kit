@@ -319,13 +319,13 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
     private static string HuntingRows(string query)
     {
         const string Id = "73ca4154-58d8-43d0-a890-08dc18c52e6d";
-        static JsonObject Copy(string to) => new()
+        static JsonObject Copy(string to, string folder = "Inbox/folder") => new()
         {
             ["NetworkMessageId"] = Id, ["RecipientEmailAddress"] = to, ["SenderFromAddress"] = "billing@evil-invoices.example", ["Subject"] = "Overdue invoice",
-            ["ThreatTypes"] = "Phish", ["LatestDeliveryLocation"] = "Inbox", ["IsNearCopy"] = false, ["SameSenderAndSubject"] = true,
+            ["ThreatTypes"] = "Phish", ["LatestDeliveryLocation"] = folder, ["IsNearCopy"] = false, ["SameSenderAndSubject"] = true,
         };
         JsonObject[] rows = query.Contains("\"unlisted\"", StringComparison.Ordinal) ? [new() { ["Kind"] = "domain", ["Value"] = "evil-invoices.example" }]
-            : query.Contains("EmailPostDeliveryEvents", StringComparison.Ordinal) ? [Copy("hannah.jarvis@contoso.com"), Copy("carol@contoso.com")]
+            : query.Contains("EmailPostDeliveryEvents", StringComparison.Ordinal) ? [Copy("hannah.jarvis@contoso.com", "Junk folder"), Copy("carol@contoso.com")]
             : query.Contains("UrlClickEvents", StringComparison.Ordinal) ? [new()
             {
                 ["AccountUpn"] = "carol@contoso.com", ["Url"] = "https://evil-invoices.example/pay", ["ActionType"] = "ClickAllowed", ["ThreatTypes"] = "Phish",

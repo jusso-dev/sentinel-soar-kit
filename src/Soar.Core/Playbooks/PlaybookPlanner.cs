@@ -300,13 +300,10 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
 
         var ask = covered.Count == 0 ? "Defender hasn't judged it malicious"
             : overCap ? string.Create(CultureInfo.InvariantCulture, $"more than {maxCopies} mailboxes") : null;
-        return [.. messages.GroupBy(m => m.NetworkMessageId, StringComparer.OrdinalIgnoreCase).Select(g => new Target(
+        return [.. messages.GroupBy(m => m.NetworkMessageId, StringComparer.OrdinalIgnoreCase).SelectMany(g => SoftDeleteEmailAction.ByFolder(g.Key, g.Select(m => m.Recipient), validCopies).Select(parameters => new Target(
             TargetKind.Email, g.Key.ToLowerInvariant(), g.First().Subject, context with { Mail = g.First() },
-            new Dictionary<string, string>
-            {
-                [SoftDeleteEmailAction.RecipientsParameter] = string.Join(',', g.Select(m => m.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)),
-            }, ask ?? (loose.Contains(g.Key) ? "it only shares a link domain or an attachment with the reported email"
-                : covered.Contains(g.Key) ? null : "Defender judged another email on this incident malicious, not this one")))];
+            parameters, ask ?? (loose.Contains(g.Key) ? "it only shares a link domain or an attachment with the reported email"
+                : covered.Contains(g.Key) ? null : "Defender judged another email on this incident malicious, not this one"))))];
     }
 
     private static List<Target> InboxRules(FactContext context, List<string> notes)

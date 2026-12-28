@@ -3,7 +3,7 @@ using System.Net;
 namespace Soar.Clients.Http;
 
 /// <summary>A non-success response from a Microsoft API. The body is truncated so it can't flood logs.</summary>
-public sealed class ApiException : Exception
+public sealed class ApiException : Exception, Soar.Core.Abstractions.IApiError
 {
     public ApiException() { }
     public ApiException(string message) : base(message) { }
@@ -16,6 +16,8 @@ public sealed class ApiException : Exception
     }
 
     public HttpStatusCode StatusCode { get; }
+
+    public bool Refused => (int)StatusCode is >= 400 and < 500 && StatusCode != HttpStatusCode.RequestTimeout;
 
     internal const int MaxBodyLength = 500;
 

@@ -157,6 +157,9 @@ public sealed class ForcePasswordChangeAction(ActionServices services, Protected
     public override string Name => ActionNames.ForcePasswordChange;
     public override TimeSpan? DoneFor => DoneForToday;
     public override bool CanUndo => true;
+
+    // It only clears the request for a new password.
+    protected override bool UndoIsHarmless => true;
     public override ActionMode DefaultMode => ActionMode.RequiresApproval;
 
     protected override async Task<ActionResult> ExecuteCoreAsync(ActionRequest request, CancellationToken ct)

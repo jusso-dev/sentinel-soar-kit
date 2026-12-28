@@ -105,6 +105,20 @@ public class UndoTests
         AssertUndone(world, done, result.Message, mayRepeat: change == "enable" && died); // switching it on again changes nothing
     }
 
+    /// <summary>Graph took the mail away and the answer got lost. The kit can't find out, so it says so, and undo still brings the mail back.</summary>
+    [Fact]
+    public async Task Mail_that_may_have_been_removed_can_be_put_back()
+    {
+        using var world = new World(Trouble.None);
+        world.Microsoft.LoseAnswerTo = "softDelete";
+        var done = await world.RunAsync("phish-malicious", PlaybookTypes.RespondEmail);
+        Assert.Contains(world.Microsoft.Comments, c => c.Contains("It may have been done anyway, so undo lists it", StringComparison.Ordinal));
+
+        var undo = await world.UndoAsync("phish-malicious");
+        Assert.Single(undo.Outcomes, o => o.Step.Reason.StartsWith("Its answer got lost", StringComparison.Ordinal));
+        AssertUndone(world, done, "undo");
+    }
+
     [Fact]
     public async Task A_block_somebody_removed_already_is_off_the_list()
     {
@@ -163,6 +177,7 @@ public class UndoTests
             ["disable", var who] => $"enable {who}",
             ["confirm", var who] => $"dismiss {who}",
             ["isolate", var device] => $"unisolate {device}",
+            ["softDelete", "hannah.jarvis@contoso.com"] => "moveToJunk hannah.jarvis@contoso.com", // where it was
             ["softDelete", var who] => $"moveToInbox {who}",
             ["block", var what] => $"unblock {what}",
             ["ungrant", var grant] => $"regrant {grant}",

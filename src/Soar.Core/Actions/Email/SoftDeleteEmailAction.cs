@@ -8,11 +8,34 @@ namespace Soar.Core.Actions.Email;
 /// Soft deletes a message for its recipients with Graph <c>analyzedEmails/remediate</c> (DESIGN.md 6.5, 7.1).
 /// Target is the network message ID; parameter <c>recipients</c> is a comma-separated list of addresses.
 /// Auto by default; the decision engine plans approval when Defender's verdict isn't malicious.
-/// Rollback moves the message back to the inbox.
+/// Rollback moves the message back to where it was: the inbox, or Junk when parameter <c>from</c> says so.
 /// </summary>
 public sealed class SoftDeleteEmailAction(ActionServices services, IEmailRemediationClient email) : ResponseActionBase(services)
 {
     public const string RecipientsParameter = "recipients";
+    public const string FromParameter = "from";
+    private const string Junk = "Junk";
+
+    /// <summary>
+    /// The parameters of the steps that remove one message: one step for the copies in Junk, if any, and one for the rest. Undo
+    /// then puts each back with a call of its own. A phish mustn't go from Junk to the inbox because somebody undid something.
+    /// </summary>
+    public static IEnumerable<Dictionary<string, string>> ByFolder(string messageId, IEnumerable<string> recipients, IEnumerable<EmailCopy> copies)
+    {
+        var junk = copies.Where(c => string.Equals(c.NetworkMessageId, messageId, StringComparison.OrdinalIgnoreCase)
+                && c.DeliveryLocation?.Contains(Junk, StringComparison.OrdinalIgnoreCase) == true)
+            .Select(c => c.Recipient).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var folder in recipients.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).GroupBy(junk.Contains).OrderBy(g => g.Key))
+        {
+            var parameters = new Dictionary<string, string> { [RecipientsParameter] = string.Join(',', folder) };
+            if (folder.Key)
+            {
+                parameters[FromParameter] = Junk;
+            }
+
+            yield return parameters;
+        }
+    }
 
     public override string Name => ActionNames.SoftDeleteEmail;
     public override bool CanUndo => true;
@@ -48,6 +71,9 @@ public sealed class SoftDeleteEmailAction(ActionServices services, IEmailRemedia
         return ActionResult.Succeeded($"Soft delete submitted for {recipients.Count} recipient(s).", tracking);
     }
 
+    // Moving mail back that never left changes nothing.
+    protected override bool UndoIsHarmless => true;
+
     protected override async Task<ActionResult> RollbackCoreAsync(ActionRecord record, CancellationToken ct)
     {
         if (!EntityValidator.IsNetworkMessageId(record.TargetId))
@@ -61,10 +87,11 @@ public sealed class SoftDeleteEmailAction(ActionServices services, IEmailRemedia
             return ActionResult.Skipped("No valid recipients recorded, so there's nothing to restore.", GuardCodes.InvalidTarget);
         }
 
+        var junk = record.Parameters?.GetValueOrDefault(FromParameter) == Junk;
         var tracking = await email.RemediateAsync(
-            record.TargetId, recipients, EmailRemediationAction.MoveToInbox,
+            record.TargetId, recipients, junk ? EmailRemediationAction.MoveToJunk : EmailRemediationAction.MoveToInbox,
             $"SOAR restore {record.TargetId}", "Rollback of SOAR soft delete", ct).ConfigureAwait(false);
-        return ActionResult.Succeeded($"Move to inbox submitted for {recipients.Count} recipient(s).", tracking);
+        return ActionResult.Succeeded($"Move to {(junk ? "Junk" : "inbox")} submitted for {recipients.Count} recipient(s).", tracking);
     }
 
     public static IReadOnlyList<string> ParseRecipients(string? value) =>

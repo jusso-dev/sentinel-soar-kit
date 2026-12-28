@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Soar.Core.Abstractions;
 using Soar.Core.Audit;
 using Soar.Core.Model;
 using Soar.Core.Options;
@@ -83,6 +84,12 @@ public abstract class ResponseActionBase : IResponseAction
 
     /// <summary>Override with <c>true</c> when <see cref="RollbackCoreAsync"/> is implemented.</summary>
     public virtual bool CanUndo => false;
+
+    /// <summary>
+    /// Override with <c>true</c> when undoing something that never happened changes nothing. When the API's answer gets lost and
+    /// the kit can't find out, undo then still lists it.
+    /// </summary>
+    protected virtual bool UndoIsHarmless => false;
 
     /// <summary>
     /// Looks before the action is asked for: a result when there's nothing to do, such as an account somebody disabled already.
@@ -252,7 +259,7 @@ public abstract class ResponseActionBase : IResponseAction
     private async Task<ActionResult> RunClaimedAsync(ActionRequest request, string key, CancellationToken ct)
     {
         var trying = CanFindOwnWork ? IdempotencyKey.Compute(request.IncidentArmId, Name + ":trying", IdempotencyTarget(request)) : null;
-        var asked = false;
+        var (asked, unsure) = (false, false);
         ActionResult result;
         try
         {
@@ -274,18 +281,25 @@ public abstract class ResponseActionBase : IResponseAction
             var hint = ex.GetType().Name.Contains("Timeout", StringComparison.Ordinal)
                 ? " The request timed out and may still have been processed; check before retrying."
                 : "";
+            unsure = asked && CanUndo && UndoIsHarmless && ex is not IApiError { Refused: true };
             result = (asked && CanFindOwnWork ? await OwnWorkAsync(request, ct).ConfigureAwait(false) : null)
                 ?? ActionResult.Failed($"{Name} failed: {ex.Message}{hint}", ex.GetType().Name);
         }
 
         // From here on it has happened or it hasn't, and either has to be written down even if the app is stopping.
         ct = CancellationToken.None;
+        if (unsure && result.Status == ActionStatus.Failed)
+        {
+            var listed = await RecordForUndoAsync(request, result, key, ct, unsure: true).ConfigureAwait(false);
+            result = result with { Message = $"{result.Message} It may have been done anyway{(listed ? ", so undo lists it" : "")}." };
+        }
+
         if (result.Status == ActionStatus.Succeeded)
         {
             // Undo first. Once it's on record as done, a run that was cut short here wouldn't come back to add this.
-            if (CanUndo)
+            if (CanUndo && !await RecordForUndoAsync(request, result, key, ct).ConfigureAwait(false))
             {
-                await RecordForUndoAsync(request, result, key, ct).ConfigureAwait(false);
+                result = result with { Message = $"{result.Message} This couldn't be noted for undo, so undo it by hand if it has to be." };
             }
 
             try
@@ -348,17 +362,19 @@ public abstract class ResponseActionBase : IResponseAction
         }
     }
 
-    private async Task RecordForUndoAsync(ActionRequest request, ActionResult result, string key, CancellationToken ct)
+    private async Task<bool> RecordForUndoAsync(ActionRequest request, ActionResult result, string key, CancellationToken ct, bool unsure = false)
     {
         try
         {
             await _services.History.AddAsync(new ActionRecord(request.IncidentArmId, Name, request.TargetId, result.ExternalId,
-                request.CorrelationId, request.Parameters, key, Time.GetUtcNow()), ct).ConfigureAwait(false);
+                request.CorrelationId, request.Parameters, key, Time.GetUtcNow()) { Unsure = unsure }, ct).ConfigureAwait(false);
+            return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // The action has happened. Without this record it can still be undone by hand (docs/runbook.md).
             Logger.LogError(ex, "Undo record failed for {Action} on {Target}", Name, request.TargetId);
+            return false;
         }
     }
 

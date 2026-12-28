@@ -37,7 +37,11 @@ public sealed record ActionRecord(
     string CorrelationId,
     IReadOnlyDictionary<string, string>? Parameters = null,
     string? Key = null,
-    DateTimeOffset? At = null);
+    DateTimeOffset? At = null)
+{
+    /// <summary>The API's answer got lost, so it may have been done or not. Undo offers it, and says so.</summary>
+    public bool Unsure { get; init; }
+}
 
 public sealed record GuardResult(bool Allowed, string? Code = null, string? Reason = null)
 {

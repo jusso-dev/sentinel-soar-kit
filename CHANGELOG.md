@@ -116,3 +116,6 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - A URL that threat intelligence knows is blocked on every device without an approval, and nothing kept Microsoft's own addresses out of that unless the client had listed them. The kit never blocks the sign-in hosts or Safe Links now, nor Microsoft 365, Azure, GitHub or Google as a whole. One page or one tenant's name there can still be blocked. A card tells people when a block was refused for this, tagged `soar-skipped:shared-service`.
 - The hash of an empty file is in some threat feeds. The kit would have blocked it without asking, for every empty file on every device. It's refused now, for quarantine too.
 - With two files to quarantine on one device, only the first was checked before asking. Approvers could be asked about one the kit then refused.
+- Undo moved every removed mail to the inbox, also the copies that had been in Junk. Each goes back to where it was now. Copies in Junk get a step of their own on the card.
+- When the answer to removing a mail, or to asking for a new password, got lost, undo didn't list it though it may have been done. It does now, and says it isn't sure.
+- When an action couldn't be noted for undo, only the log said so. The incident's comment says it now, so nobody relies on an undo list that misses something.

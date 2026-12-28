@@ -140,6 +140,14 @@ public enum EmailRemediationAction
 {
     SoftDelete,
     MoveToInbox,
+    MoveToJunk,
+}
+
+/// <summary>An API error that says whether anything can have happened.</summary>
+public interface IApiError
+{
+    /// <summary>The API refused, so nothing was done. After a 5xx, or an answer that can't be read, nobody knows.</summary>
+    bool Refused { get; }
 }
 
 /// <summary>Graph <c>security/collaboration/analyzedEmails/remediate</c>.</summary>

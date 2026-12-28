@@ -280,16 +280,15 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
 
         foreach (var group in byMessage)
         {
-            var recipients = string.Join(',', group.Select(x => x.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase));
             var near = group.All(x => x.Near);
             var shares = group.Any(x => x.Shares);
             var judged = covered.Contains(group.Key);
             var reason = !shares ? "Only shares a link domain or an attachment with the reported message"
                 : (judged ? "Defender verdict malicious" : malicious ? "Suspicious: Defender's malicious verdict is on another message of this incident" : tiMatch ? "Suspicious: threat intel match" : "Suspicious: no malicious Defender verdict")
                 + (near ? " (near copy)" : "");
-            steps.Add(new(ActionNames.SoftDeleteEmail, TargetKind.Email, group.Key.ToLowerInvariant(),
-                judged && !overCap ? ActionMode.Auto : ActionMode.RequiresApproval, reason,
-                new Dictionary<string, string> { [SoftDeleteEmailAction.RecipientsParameter] = recipients }));
+            steps.AddRange(SoftDeleteEmailAction.ByFolder(group.Key, group.Select(x => x.Recipient), copies).Select(parameters =>
+                new PlannedStep(ActionNames.SoftDeleteEmail, TargetKind.Email, group.Key.ToLowerInvariant(),
+                    judged && !overCap ? ActionMode.Auto : ActionMode.RequiresApproval, reason, parameters)));
         }
 
         // Users who reached a flagged URL: one approval each for revoke, confirm and (optionally) password change.

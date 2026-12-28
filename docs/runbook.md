@@ -103,7 +103,7 @@ SoarAudit_CL
 | `restrict-app-execution` | Undo. Or remove the app restriction on the device page in the Defender portal. |
 | `quarantine-file` | Restore it from quarantine: the file's page in the Defender portal, or `MpCmdRun.exe -Restore` on the device. |
 | `block-indicator` | Undo. Or delete the indicator in the Defender portal (the kit's comment on the incident has its ID), or let it expire (default 30 days). |
-| `soft-delete-email` | Undo. Or remediate again with `moveToInbox`. Also recoverable by the user and admin. |
+| `soft-delete-email` | Undo: the mail goes back to the inbox, or to Junk if it was there. Or remediate again with `moveToInbox`. Also recoverable by the user and admin. |
 | `force-password-change` | Undo, if the user hasn't changed it yet. |
 | `delete-inbox-rule` | Recreate it by hand. The deleted rule's definition is in the kit's comment on the incident. |
 | `revoke-oauth-grant` | Undo. Re-creates the grant. |

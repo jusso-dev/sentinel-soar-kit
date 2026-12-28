@@ -168,7 +168,17 @@ public class JsonPlaybookRunTests
     {
         var services = _kit.Services with { History = new Broken() };
         var action = new Soar.Core.Actions.Users.DisableUserAction(services, _kit.IdentityGuard, _kit.Identity, _kit.Directory);
-        Assert.Equal(ActionStatus.Succeeded, (await action.ExecuteAsync(Kit.Request(Kit.AliceId, Kit.ApproverUpn), default)).Status);
+        var done = await action.ExecuteAsync(Kit.Request(Kit.AliceId, Kit.ApproverUpn), default);
+        Assert.Equal(ActionStatus.Succeeded, done.Status);
+        // It won't be on the undo card, so somebody has to know.
+        Assert.Contains("couldn't be noted for undo", done.Message, StringComparison.Ordinal);
+
+        // Nor is it promised when nobody knows whether it was done.
+        _kit.Identity.ThrowOnCall = new HttpRequestException("The connection was closed.");
+        var unsure = await new Soar.Core.Actions.Users.ForcePasswordChangeAction(services, _kit.IdentityGuard, _kit.Identity).ExecuteAsync(Kit.Request(Kit.AliceId, Kit.ApproverUpn), default);
+        Assert.EndsWith("It may have been done anyway.", unsure.Message, StringComparison.Ordinal);
+        _kit.Identity.ThrowOnCall = null;
+
         Assert.Equal(ActionStatus.Succeeded, (await action.RollbackAsync(new ActionRecord(Kit.IncidentArmId, ActionNames.DisableUser, Kit.AliceId, null, "c", Key: "k"), default)).Status);
     }
 

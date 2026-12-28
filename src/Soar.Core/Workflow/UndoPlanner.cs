@@ -56,7 +56,7 @@ public sealed class UndoPlanner(
             if (actions.TryGet(record.ActionName, out var action) && action.CanUndo)
             {
                 steps.Add(new PlannedStep(record.ActionName, action.TargetKind, record.TargetId, ActionMode.RequiresApproval,
-                    $"Done {(record.At is { } at ? at.UtcDateTime.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " UTC" : "earlier")}",
+                    $"{(record.Unsure ? "Its answer got lost, so it may not have been done. Tried" : "Done")} {(record.At is { } at ? at.UtcDateTime.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " UTC" : "earlier")}",
                     record.Parameters, Undo: record));
             }
         }

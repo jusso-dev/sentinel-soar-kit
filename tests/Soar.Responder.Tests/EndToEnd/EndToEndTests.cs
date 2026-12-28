@@ -36,7 +36,7 @@ public class EndToEndTests
             data.Add("phish-malicious", PlaybookTypes.RespondEmail, trouble,
             [
                 "block https://evil-invoices.example/pay", "confirm carol@contoso.com", "revoke carol@contoso.com",
-                "softDelete carol@contoso.com,hannah.jarvis@contoso.com,preston.morales@contoso.com", "task look",
+                "softDelete carol@contoso.com,preston.morales@contoso.com", "softDelete hannah.jarvis@contoso.com", "task look",
             ]);
         }
 
@@ -230,7 +230,8 @@ public class EndToEndTests
             Assert.True(run.Outcomes.Count(o => o.Result.Status == ActionStatus.Succeeded) == world.Microsoft.Changes.Count, "Not reported: " + why);
             Assert.True(!world.Microsoft.Comments.IsEmpty, "No comment: " + why);
             var undo = await world.Get<IActionHistory>().ListAsync(run.Input.Incident.IncidentArmId, default);
-            Assert.True(undo.Count == world.Microsoft.Changes.Count(World.IsUndoable), $"Undo has {string.Join(", ", undo.Select(u => u.ActionName))}: {why}");
+            Assert.True(status == HttpStatusCode.InternalServerError || !undo.Any(u => u.Unsure), "Refused, so it wasn't done: " + why);
+            Assert.True(undo.Count(u => !u.Unsure) == world.Microsoft.Changes.Count(World.IsUndoable), $"Undo has {string.Join(", ", undo.Select(u => u.ActionName))}: {why}");
         });
     }
 
