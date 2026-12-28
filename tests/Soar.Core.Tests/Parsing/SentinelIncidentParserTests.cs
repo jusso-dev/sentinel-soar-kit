@@ -643,7 +643,7 @@ public class AlertParsingTests
                 { "kind": "Host", "properties": { "mdatpDeviceId": "{{Kit.Workstation}}" } },
                 { "kind": "Host", "properties": { "mdatpDeviceId": "{{Kit.Workstation}}", "hostName": "ws-bridge.corp.contoso.com" } },
                 { "kind": "DnsResolution", "properties": { "domainName": "evil.example" } },
-                { "kind": "FileHash", "properties": { "algorithm": "MD5", "hashValue": "D41D8CD98F00B204E9800998ECF8427E" } },
+                { "kind": "FileHash", "properties": { "algorithm": "MD5", "hashValue": "B9D6869418B6BF9FAC4479DDF4DBBF23" } },
                 { "kind": "FileHash", "properties": { "algorithm": "SHA512", "hashValue": "abcd" } },
                 "not-an-object",
                 { "kind": "Account" }
@@ -657,7 +657,7 @@ public class AlertParsingTests
         var host = Assert.Single(incident!.Hosts);
         Assert.Equal((Kit.Workstation, "ws-bridge.corp.contoso.com"), (host.MachineId, host.HostName));
         Assert.Contains(incident.Indicators, i => i == new IndicatorEntity(IndicatorType.DomainName, "evil.example"));
-        Assert.Contains(incident.Indicators, i => i == new IndicatorEntity(IndicatorType.FileMd5, "d41d8cd98f00b204e9800998ecf8427e"));
+        Assert.Contains(incident.Indicators, i => i == new IndicatorEntity(IndicatorType.FileMd5, "b9d6869418b6bf9fac4479ddf4dbbf23"));
         Assert.Contains(incident.RejectedEntities, r => r.Contains("unsupported algorithm", StringComparison.Ordinal));
         Assert.False(SentinelIncidentParser.IsIncidentArmId(Kit.IncidentArmId + new string('a', 500)));
         Assert.False(SentinelIncidentParser.IsWorkspaceResourceId(Kit.IncidentArmId[..120] + new string('a', 400)));

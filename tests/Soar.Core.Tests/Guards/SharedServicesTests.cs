@@ -24,6 +24,10 @@ public class SharedServicesTests
     [InlineData(IndicatorType.Url, "https://github.com/evil/payload/raw/main/a.exe", true)]
     [InlineData(IndicatorType.Url, "https://evil.blob.core.windows.net/", true)]
     [InlineData(IndicatorType.DomainName, "evil.sharepoint.com", true)]
+    // The hash of an empty file.
+    [InlineData(IndicatorType.FileSha1, "DA39A3EE5E6B4B0D3255BFEF95601890AFD80709", false)]
+    [InlineData(IndicatorType.FileSha256, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", false)]
+    [InlineData(IndicatorType.FileMd5, "d41d8cd98f00b204e9800998ecf8427e", false)]
     // Names that only look like them.
     [InlineData(IndicatorType.Url, "https://login.microsoftonline.com.evil.example/", true)]
     [InlineData(IndicatorType.DomainName, "login-microsoftonline.com", true)]

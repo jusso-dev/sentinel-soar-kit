@@ -84,7 +84,7 @@ public class DecisionEngineTests
         var incident = Fixtures.Incident("ioc-mixed");
         incident = incident with
         {
-            Indicators = [.. incident.Indicators.Select(i => i with { ThreatIntelMatch = i.Value is "198.51.100.23" or "da39a3ee5e6b4b0d3255bfef95601890afd80709" })],
+            Indicators = [.. incident.Indicators.Select(i => i with { ThreatIntelMatch = i.Value is "198.51.100.23" or "66ff8abe7238aa19d0c718e03096f23efc6dce95" })],
         };
 
         var plan = _kit.Decisions.Plan(incident, PlaybookTypes.RespondIoc);
@@ -92,7 +92,7 @@ public class DecisionEngineTests
         Assert.Equal(
         [
             "block-indicator:198.51.100.23:RequiresApproval",
-            "block-indicator:da39a3ee5e6b4b0d3255bfef95601890afd80709:Auto",
+            "block-indicator:66ff8abe7238aa19d0c718e03096f23efc6dce95:Auto",
         ], Summary(plan));
         Assert.Equal(2, plan.Notes.Count(n => n.Contains("no threat intel match", StringComparison.Ordinal)));
     }

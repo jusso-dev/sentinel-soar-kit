@@ -440,7 +440,7 @@ public class EmailEnrichmentTests
     }
 
     private const string BadFile = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f";
-    private const string Logo = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    private const string Logo = "389bd7e131f993ad41018c25bfadc86d4e12a12cb631663f31ba53ec00869233";
 
     private async Task<EmailEnrichment> WithAttachments(params (string Kind, string Value)[] artefacts)
     {

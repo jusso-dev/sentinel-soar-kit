@@ -16,6 +16,11 @@ public sealed class AllowlistGuard(IOptionsMonitor<SoarOptions> options)
             return GuardResult.Deny(GuardCodes.InvalidTarget, $"Value is not a valid {type}.");
         }
 
+        if (type is IndicatorType.FileSha1 or IndicatorType.FileSha256 or IndicatorType.FileMd5 && SharedServices.IsEmptyFile(value))
+        {
+            return GuardResult.Deny(GuardCodes.Allowlisted, "This is the hash of an empty file, which says nothing about what was in it.");
+        }
+
         var allow = options.CurrentValue.Allowlist;
         var listed = type switch
         {

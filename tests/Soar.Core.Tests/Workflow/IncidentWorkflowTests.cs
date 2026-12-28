@@ -769,13 +769,13 @@ public class IncidentWorkflowTests
     [Fact]
     public async Task Ioc_playbook_uses_threat_intel_to_decide()
     {
-        _kit.ThreatIntel.Known.Add("da39a3ee5e6b4b0d3255bfef95601890afd80709");
+        _kit.ThreatIntel.Known.Add("66ff8abe7238aa19d0c718e03096f23efc6dce95");
         _kit.ThreatIntel.Known.Add("10.0.0.5");
 
         var (outcomes, ops) = await Run("ioc-mixed", PlaybookTypes.RespondIoc, Approved);
 
         // The hash is blocked automatically. The internal IP matched TI but is allowlisted, so nobody is asked about it.
-        Assert.Equal(["indicator:FileSha1:da39a3ee5e6b4b0d3255bfef95601890afd80709"], _kit.Defender.Calls);
+        Assert.Equal(["indicator:FileSha1:66ff8abe7238aa19d0c718e03096f23efc6dce95"], _kit.Defender.Calls);
         Assert.Empty(ops.ApprovalRequests);
         Assert.Equal(GuardCodes.Allowlisted, Assert.Single(outcomes, o => o.Step.TargetId == "10.0.0.5").Result.ErrorCode);
     }

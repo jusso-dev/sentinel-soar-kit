@@ -296,7 +296,7 @@ public class AllowlistGuardTests
     [InlineData(IndicatorType.IpAddress, "192.0.2.10")]
     [InlineData(IndicatorType.Url, "http://10.1.1.1/admin")]
     [InlineData(IndicatorType.Url, "http://[::ffff:10.1.1.1]/admin")]
-    [InlineData(IndicatorType.FileSha256, "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855")]
+    [InlineData(IndicatorType.FileSha256, "389BD7E131F993AD41018C25BFADC86D4E12A12CB631663F31BA53EC00869233")]
     public void Allowlisted_values_are_refused(IndicatorType type, string value)
     {
         var result = _kit.AllowlistGuard.Check(type, value);
@@ -309,7 +309,7 @@ public class AllowlistGuardTests
     [InlineData(IndicatorType.Url, "https://evil.example/contoso.com")]
     [InlineData(IndicatorType.IpAddress, "198.51.100.23")]
     [InlineData(IndicatorType.IpAddress, "192.0.2.11")]
-    [InlineData(IndicatorType.FileSha1, "da39a3ee5e6b4b0d3255bfef95601890afd80709")]
+    [InlineData(IndicatorType.FileSha1, "66ff8abe7238aa19d0c718e03096f23efc6dce95")]
     public void Other_values_are_allowed(IndicatorType type, string value) =>
         Assert.True(_kit.AllowlistGuard.Check(type, value).Allowed);
 
@@ -322,11 +322,11 @@ public class AllowlistGuardTests
     {
         _kit.Config.Allowlist.Domains = [null!, "  ", ".", " .example.org. "];
         _kit.Config.Allowlist.IpRanges = [null!, "  ", "10.0.0.0/8"];
-        _kit.Config.Allowlist.FileHashes = [null!, "  e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  "];
+        _kit.Config.Allowlist.FileHashes = [null!, "  389bd7e131f993ad41018c25bfadc86d4e12a12cb631663f31ba53ec00869233  "];
 
         Assert.Equal(GuardCodes.Allowlisted, _kit.AllowlistGuard.Check(IndicatorType.DomainName, "example.org").Code);
         Assert.Equal(GuardCodes.Allowlisted, _kit.AllowlistGuard.Check(IndicatorType.DomainName, "sub.example.org").Code);
-        Assert.Equal(GuardCodes.Allowlisted, _kit.AllowlistGuard.Check(IndicatorType.FileSha256, "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855").Code);
+        Assert.Equal(GuardCodes.Allowlisted, _kit.AllowlistGuard.Check(IndicatorType.FileSha256, "389BD7E131F993AD41018C25BFADC86D4E12A12CB631663F31BA53EC00869233").Code);
         Assert.Equal(GuardCodes.InvalidTarget, _kit.AllowlistGuard.Check((IndicatorType)999, "x").Code);
 
         _kit.Config.Allowlist.Domains = null!;
@@ -334,7 +334,7 @@ public class AllowlistGuardTests
         _kit.Config.Allowlist.FileHashes = null!;
         Assert.True(_kit.AllowlistGuard.Check(IndicatorType.DomainName, "example.org").Allowed);
         Assert.True(_kit.AllowlistGuard.Check(IndicatorType.IpAddress, "10.0.0.1").Allowed);
-        Assert.True(_kit.AllowlistGuard.Check(IndicatorType.FileSha256, "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855").Allowed);
+        Assert.True(_kit.AllowlistGuard.Check(IndicatorType.FileSha256, "389BD7E131F993AD41018C25BFADC86D4E12A12CB631663F31BA53EC00869233").Allowed);
     }
 }
 

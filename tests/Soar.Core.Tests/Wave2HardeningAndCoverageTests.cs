@@ -229,7 +229,7 @@ public class PlaybookReaderAndBundleHardeningTests
                   "incident": {
                     "alertName": "Impossible travel",
                     "devices": ["-badhost", "badhost-", "ok-host"],
-                    "files": ["not-a-hash", "da39a3ee5e6b4b0d3255bfef95601890afd80709"],
+                    "files": ["not-a-hash", "66ff8abe7238aa19d0c718e03096f23efc6dce95"],
                     "emails": [{ "from": "a@b.com", "to": "c@d.com", "subject": "hi", "verdict": ["Phish"] }]
                   },
                   "expect": { "runs": false, "automatic": ["isolate-device"] }
@@ -759,8 +759,8 @@ public class ActionHardeningAndCoverageTests
     {
         var quarantine = _kit.Actions.Find(ActionNames.QuarantineFile);
         Assert.Equal(GuardCodes.InvalidTarget, (await quarantine.CheckGuardsAsync(Kit.Request(Kit.Workstation), default)).Code);
-        _kit.Config.Allowlist.FileHashes.Add("da39a3ee5e6b4b0d3255bfef95601890afd80709");
-        Assert.Equal(GuardCodes.Allowlisted, (await quarantine.CheckGuardsAsync(Kit.Request(Kit.Workstation, parameters: new Dictionary<string, string> { [QuarantineFileAction.Sha1Parameter] = "da39a3ee5e6b4b0d3255bfef95601890afd80709" }), default)).Code);
+        _kit.Config.Allowlist.FileHashes.Add("66ff8abe7238aa19d0c718e03096f23efc6dce95");
+        Assert.Equal(GuardCodes.Allowlisted, (await quarantine.CheckGuardsAsync(Kit.Request(Kit.Workstation, parameters: new Dictionary<string, string> { [QuarantineFileAction.Sha1Parameter] = "66ff8abe7238aa19d0c718e03096f23efc6dce95" }), default)).Code);
 
         var oauth = _kit.Actions.Find(ActionNames.RevokeOAuthGrant);
         Assert.Equal(GuardCodes.InvalidTarget, (await oauth.CheckGuardsAsync(Kit.Request("short"), default)).Code);

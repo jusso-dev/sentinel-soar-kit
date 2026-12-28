@@ -73,7 +73,7 @@ public sealed class Kit
             {
                 Domains = ["contoso.com", "microsoft.com"],
                 IpRanges = ["10.0.0.0/8", "192.0.2.10"],
-                FileHashes = ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+                FileHashes = ["389bd7e131f993ad41018c25bfadc86d4e12a12cb631663f31ba53ec00869233"],
             },
             Approvals = new ApprovalOptions { ApproverGroupId = ApproverGroupId },
             Callers = new CallerOptions { AllowedAppIds = [LogicAppId] },

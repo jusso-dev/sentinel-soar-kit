@@ -38,5 +38,16 @@ internal static class SharedServices
         SignIn.Contains(Normal(url.Host), StringComparer.OrdinalIgnoreCase)
         || (url.AbsolutePath.Trim('/').Length == 0 && Covers(url.Host));
 
+    /// <summary>
+    /// The hash of a file with nothing in it. It gets into threat feeds because malware leaves empty files behind, and a block
+    /// would go for every empty file on every device.
+    /// </summary>
+    public static bool IsEmptyFile(string hash) => EmptyFile.Contains(hash, StringComparer.OrdinalIgnoreCase);
+
+    private static readonly string[] EmptyFile =
+    [
+        "d41d8cd98f00b204e9800998ecf8427e", "da39a3ee5e6b4b0d3255bfef95601890afd80709", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    ];
+
     private static string Normal(string host) => host.Trim().Trim('.');
 }

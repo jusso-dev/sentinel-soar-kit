@@ -79,9 +79,9 @@ public class EntityValidatorTests
 
     [Theory]
     [InlineData(IndicatorType.FileSha256, "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f", true)]
-    [InlineData(IndicatorType.FileSha256, "da39a3ee5e6b4b0d3255bfef95601890afd80709", false)]
-    [InlineData(IndicatorType.FileSha1, "da39a3ee5e6b4b0d3255bfef95601890afd80709", true)]
-    [InlineData(IndicatorType.FileMd5, "d41d8cd98f00b204e9800998ecf8427e", true)]
+    [InlineData(IndicatorType.FileSha256, "66ff8abe7238aa19d0c718e03096f23efc6dce95", false)]
+    [InlineData(IndicatorType.FileSha1, "66ff8abe7238aa19d0c718e03096f23efc6dce95", true)]
+    [InlineData(IndicatorType.FileMd5, "b9d6869418b6bf9fac4479ddf4dbbf23", true)]
     [InlineData(IndicatorType.FileMd5, "zzzz", false)]
     [InlineData(IndicatorType.IpAddress, "bad.example", false)]
     public void IsValidIndicator(IndicatorType type, string value, bool expected) =>
