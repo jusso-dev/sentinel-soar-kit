@@ -11,7 +11,7 @@ What changes for the people who run the kit. The newest release comes first. A r
 - If the client has a full-tunnel VPN, list its ranges in `enrichment.vpnRanges`.
 - Run `scripts/Test-ClientConfig.ps1`. It now refuses an address range the kit can't read, such as `10.0.0` or `10.0.0.0/33`. Those used to be ignored, so the address wasn't on the allowlist.
 - Deploying a runner now needs `runnerRepoUrl`, the URL of your private deployment repository. It used to register to the kit's own repository, which is public now: a stranger's pull request could have run on a machine inside a client's network.
-- Have a client admin run `scripts/Grant-AppRoles.ps1` again. `enrichmentComment`, and JSON playbooks that look at the user, need one new Graph role, `IdentityRiskEvent.Read.All`. The pipeline's role check fails until it's granted.
+- Have a client admin run `scripts/Grant-AppRoles.ps1` again. `enrichmentComment`, `riskySignIn`, and JSON playbooks that look at the user, need one new Graph role, `IdentityRiskEvent.Read.All`. The pipeline's role check fails until it's granted.
 
 ### New messages in Teams
 
@@ -34,6 +34,7 @@ The last two go to the priority channel for a High incident and the SOC channel 
 
 ### Fixed
 
+- A quick win that a client's config doesn't mention is on, but `Grant-AppRoles.ps1` and the deployment's role check took it for off. Its actions then failed for lack of permission, and nothing said why. Run `Grant-AppRoles.ps1` again if a config leaves any out, or set those to `false`.
 - The deployment smoke test sent the SOC a Teams card about a High incident that didn't exist, the first time a client was deployed. It sends none now.
 - A deployment stops if a release's tag was moved to another commit after the release was built. It used to mix the two.
 - In JSON playbooks, a lookup's row count stopped at 50, so "at most 100 rows" was true however many there were. Rows are counted up to 1,000 now, and a playbook that compares with more is refused.

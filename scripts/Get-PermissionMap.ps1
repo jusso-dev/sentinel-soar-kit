@@ -101,7 +101,10 @@ foreach ($resource in $map.Always.Keys | Sort-Object) {
 }
 
 $quickWins = if ($config.Contains('quickWins') -and $config['quickWins'] -is [System.Collections.IDictionary]) { $config['quickWins'] } else { @{} }
-$enabled = @($quickWins.Keys | Where-Object { Test-QuickWinEnabled $quickWins[$_] } | Sort-Object)
+# One the config doesn't mention is on, as it is for the responder and Bicep. A client whose config is older than a quick
+# win would otherwise have it running with no permission, and the drift check would call that right.
+$enabled = @(@($quickWins.Keys) + @($map.QuickWins.Keys | Where-Object { -not $quickWins.Contains($_) }) |
+        Where-Object { -not $quickWins.Contains($_) -or (Test-QuickWinEnabled $quickWins[$_]) } | Sort-Object)
 
 foreach ($name in $enabled) {
     if (-not $map.QuickWins.ContainsKey($name)) {

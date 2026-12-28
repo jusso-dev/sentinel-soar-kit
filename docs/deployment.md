@@ -175,7 +175,7 @@ Then authorise the `teams` and `office365` API connections once, in the portal, 
 |---|---|---|
 | always | User.Read.All, GroupMember.Read.All, RoleManagement.Read.Directory, ThreatHunting.Read.All | Ti.ReadWrite.All |
 | phishing | SecurityAnalyzedMessage.ReadWrite.All, User.RevokeSessions.All, IdentityRiskyUser.ReadWrite.All (+ User-PasswordProfile.ReadWrite.All if `phishing.forcePasswordChangeWithoutRiskPolicy`) | |
-| riskySignIn | User.RevokeSessions.All, User.EnableDisableAccount.All, IdentityRiskyUser.ReadWrite.All | |
+| riskySignIn | User.RevokeSessions.All, User.EnableDisableAccount.All, IdentityRiskyUser.ReadWrite.All, IdentityRiskEvent.Read.All | |
 | deviceMalware | | Machine.Read.All, Machine.Scan, Machine.CollectForensics, Machine.Isolate, Machine.RestrictExecution, Ti.ReadWrite.All |
 | inboxRules | MailboxSettings.ReadWrite | |
 | riskyOAuthConsent | DelegatedPermissionGrant.ReadWrite.All, Application.Read.All, User.RevokeSessions.All | |

@@ -56,6 +56,7 @@
                 'User.RevokeSessions.All'
                 'User.EnableDisableAccount.All'    # PATCH users/{id} accountEnabled (with User.Read.All)
                 'IdentityRiskyUser.ReadWrite.All'  # confirmCompromised / dismiss
+                'IdentityRiskEvent.Read.All'       # identityProtection/riskDetections, on the approval card
             )
         }
         inboxRules               = @{

@@ -18,7 +18,7 @@ Describe 'Get-PermissionMap' {
 
     It 'adds only the roles for the enabled quick win (<Name>)' -ForEach @(
         @{ Name = 'phishing'; Graph = @('IdentityRiskyUser.ReadWrite.All', 'SecurityAnalyzedMessage.ReadWrite.All', 'User.RevokeSessions.All'); Mde = @() }
-        @{ Name = 'riskySignIn'; Graph = @('IdentityRiskyUser.ReadWrite.All', 'User.EnableDisableAccount.All', 'User.RevokeSessions.All'); Mde = @() }
+        @{ Name = 'riskySignIn'; Graph = @('IdentityRiskEvent.Read.All', 'IdentityRiskyUser.ReadWrite.All', 'User.EnableDisableAccount.All', 'User.RevokeSessions.All'); Mde = @() }
         @{ Name = 'inboxRules'; Graph = @('MailboxSettings.ReadWrite'); Mde = @() }
         @{ Name = 'riskyOAuthConsent'; Graph = @('Application.Read.All', 'DelegatedPermissionGrant.ReadWrite.All', 'User.RevokeSessions.All'); Mde = @() }
         @{ Name = 'deviceMalware'; Graph = @(); Mde = @('Machine.CollectForensics', 'Machine.Isolate', 'Machine.Read.All', 'Machine.RestrictExecution', 'Machine.Scan') }
@@ -41,6 +41,20 @@ Describe 'Get-PermissionMap' {
         $roles = & $script:Script -ConfigPath (New-TestConfig -QuickWins 'phishing', 'riskySignIn')
         ($roles | Where-Object Value -EQ 'User.RevokeSessions.All').Reasons | Should -Be @('quickWins.phishing', 'quickWins.riskySignIn')
         ($roles | Where-Object Value -EQ 'Ti.ReadWrite.All').Reasons | Should -Be @('always')
+    }
+
+    It 'counts a quick win the config does not mention as on, like the responder does' {
+        $path = New-TestConfig
+        $config = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
+        $config.quickWins.Remove('inboxRules')
+        $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $path
+        $roles = & $script:Script -ConfigPath $path
+        ($roles | Where-Object Value -EQ 'MailboxSettings.ReadWrite').Reasons | Should -Be @('quickWins.inboxRules')
+
+        $config.Remove('quickWins')
+        $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $path
+        $all = 'phishing', 'enrichmentComment', 'severityNotify', 'deviceMalware', 'riskySignIn', 'inboxRules', 'riskyOAuthConsent'
+        Get-RoleValue (& $script:Script -ConfigPath $path) 'Graph' | Should -Be (Get-RoleValue (& $script:Script -ConfigPath (New-TestConfig -QuickWins $all)) 'Graph')
     }
 
     Context 'password change without a risk policy' {
