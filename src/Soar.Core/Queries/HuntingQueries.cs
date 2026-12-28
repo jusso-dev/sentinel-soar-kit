@@ -209,7 +209,7 @@ public static class SentinelQueries
     /// as an action taken.
     /// </summary>
     private static string NotApplied(TimeSpan window) =>
-        $"""let notApplied = SoarAudit_CL | where TimeGenerated > ago({Kql.Minutes(window)}) and ErrorCode == "not-applied" | project CorrelationId, IdempotencyKey, Result = "Succeeded" | distinct CorrelationId, IdempotencyKey, Result;""";
+        $"""let notApplied = SoarAudit_CL | where TimeGenerated > ago({Kql.Minutes(window)}) and ErrorCode == "{GuardCodes.NotApplied}" | project CorrelationId, IdempotencyKey, Result = "Succeeded" | distinct CorrelationId, IdempotencyKey, Result;""";
 
     /// <summary>Audit rows for the weekly report (DESIGN.md 7.11). Columns as in DESIGN.md 9.5.</summary>
     public static string AuditSummary(TimeSpan window) =>

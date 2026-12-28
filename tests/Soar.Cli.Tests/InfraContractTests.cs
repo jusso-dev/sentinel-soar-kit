@@ -93,6 +93,19 @@ public sealed partial class InfraContractTests
     }
 
     [Fact]
+    public void Workbook_does_not_count_an_action_Defender_never_applied()
+    {
+        var workbook = JsonNode.Parse(ReadRepoFile("infra", "workbooks", "soar-operations.json"))!;
+        var counting = workbook["items"]!.AsArray()
+            .Select(i => (Name: (string?)i?["name"] ?? "?", Query: (string?)i?["content"]?["query"]))
+            .Where(x => x.Query?.Contains("Result == \"Succeeded\"", StringComparison.Ordinal) == true)
+            .ToList();
+
+        Assert.Equal(5, counting.Count);
+        Assert.All(counting, x => Assert.Contains("| join kind=leftanti notApplied on CorrelationId, IdempotencyKey, Result", x.Query, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Workbook_not_a_response_action_filters_match_ActionNames()
     {
         var workbook = JsonNode.Parse(ReadRepoFile("infra", "workbooks", "soar-operations.json"))!;

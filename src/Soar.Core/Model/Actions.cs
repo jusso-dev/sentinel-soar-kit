@@ -71,6 +71,9 @@ public static class GuardCodes
     /// <summary>The API accepted the action but hasn't carried it out, for example because the device is offline.</summary>
     public const string NotConfirmed = "not-confirmed";
 
+    /// <summary>The API accepted the action and then didn't carry it out. Its earlier "Succeeded" row doesn't count.</summary>
+    public const string NotApplied = "not-applied";
+
     /// <summary>The incident isn't what it was when the decision was made.</summary>
     public const string IncidentChanged = "incident-changed";
 }

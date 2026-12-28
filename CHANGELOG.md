@@ -68,3 +68,5 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - Disabling a user could be skipped as "already disabled" when Graph left out whether the account was enabled.
 - Switching off the automation rules stopped at the first one that failed. It now tries them all and says which are still on.
 - The app role check could pass after reading only part of the list.
+- The operations workbook no longer counts an action that Defender accepted and then didn't carry out. The weekly report already left those out.
+- In the playbook builder, changing a step that asks when unsure into a Teams card no longer leaves an error the page couldn't clear.

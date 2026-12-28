@@ -281,6 +281,15 @@ test('studio/catalog.js stays exactly in sync with playbooks/catalog.json', () =
   assert.deepEqual(globalThis.SOAR_CATALOG, catalogJson);
 });
 
+test('changing a step to a notification drops the "ask" that the page would no longer show', () => {
+  const step = () => ({ do: 'revoke-sessions', approval: 'required', ifUnknown: 'ask', when: { fact: 'user.isAdmin', is: false } });
+  const [card, other] = [step(), step()];
+  logic.changeAction(card, 'notify-teams');
+  logic.changeAction(other, 'disable-user');
+  assert.deepEqual(card, { do: 'notify-teams', when: { fact: 'user.isAdmin', is: false } });
+  assert.deepEqual(other, { do: 'disable-user', ifUnknown: 'ask', when: { fact: 'user.isAdmin', is: false } });
+});
+
 test('clean, helpers, explainStep, and writeTest cover remaining UI logic edge cases', () => {
   // clean strips default target, orphan ifUnknown, and everyIncident: false.
   const cleaned = logic.clean({

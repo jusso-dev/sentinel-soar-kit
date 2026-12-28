@@ -144,9 +144,7 @@
       const key = name => `s${i}-${name}`;
       return el('li', { className: 'step' }, head(`Step ${i + 1}`, playbook.steps, i, 's'),
         field('Do this', select(key('do'), s.do, action || !s.do ? actionOptions : [...actionOptions, { value: s.do, text: s.do }], v => {
-          s.do = v;
-          // Settings belong to an action, so they don't carry over to another one.
-          delete s.with; delete s.to; delete s.approval;
+          L.changeAction(s, v);
         }), action?.description),
         ...(action ? stepDetails(s, action, key) : []),
         errors(`step-${i}`));

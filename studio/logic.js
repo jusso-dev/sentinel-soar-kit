@@ -186,6 +186,13 @@
     return lines;
   }
 
+  /** Gives a step another action. The old action's settings go. So does "ask", when the new action never asks anyone. */
+  function changeAction(step, name) {
+    step.do = name;
+    delete step.with; delete step.to; delete step.approval;
+    if (step.ifUnknown === 'ask' && actions.get(name)?.notifyOnly) delete step.ifUnknown;
+  }
+
   const isAutomatic = step => {
     const action = isPlainObject(step) ? actions.get(step.do) : null;
     return !!action && action.canBeAutomatic && step.approval !== 'required';
@@ -608,6 +615,6 @@
 
   return {
     catalog, actions, facts, OPERATORS, blank, slug, factInfo, operatorsFor, operatorOf, readWhen, writeWhen, parseValue, showValue,
-    clean, toJson, explainTrigger, explainStep, problems, isAutomatic, writeTest, newFileUrl, label,
+    clean, toJson, explainTrigger, explainStep, problems, isAutomatic, changeAction, writeTest, newFileUrl, label,
   };
 });

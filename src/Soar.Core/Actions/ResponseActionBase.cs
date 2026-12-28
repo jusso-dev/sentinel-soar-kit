@@ -303,7 +303,7 @@ public abstract class ResponseActionBase : IResponseAction
         var started = Stopwatch.GetTimestamp();
         var key = KeyFor(request);
         await ForgetAsync(new ActionRecord(request.IncidentArmId, Name, request.TargetId, null, request.CorrelationId, request.Parameters, key), ct).ConfigureAwait(false);
-        var result = ActionResult.Failed(message, "not-applied");
+        var result = ActionResult.Failed(message, GuardCodes.NotApplied);
         await WriteAuditAsync(request.IncidentArmId, request.Playbook, Name, request.TargetId, ModePolicy.Cap(Options.Mode, request.ModeCap), "confirm",
             request.ApprovedBy, result, request.CorrelationId, key, started, ct).ConfigureAwait(false);
         return result;
@@ -329,7 +329,7 @@ public abstract class ResponseActionBase : IResponseAction
         }
 
         var rollbackName = Name + ":rollback";
-        var result = ActionResult.Failed(message, "not-applied");
+        var result = ActionResult.Failed(message, GuardCodes.NotApplied);
         await WriteAuditAsync(record.IncidentArmId, "rollback", rollbackName, record.TargetId, Options.Mode, "confirm", approvedBy, result,
             record.CorrelationId, IdempotencyKey.Compute(record.IncidentArmId, rollbackName, record.TargetId), started, ct).ConfigureAwait(false);
         return result;
