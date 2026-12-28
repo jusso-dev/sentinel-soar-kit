@@ -72,3 +72,4 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - In the playbook builder, changing a step that asks when unsure into a Teams card no longer leaves an error the page couldn't clear.
 - `New-ProtectedGroups.ps1` and `New-ResponderAppRegistration.ps1` could stop halfway the first time, because Entra takes a moment to find a group or app that was just made. They now wait and try again.
 - The starter template for a new action's tests was empty. It has the three tests the guide describes.
+- The playbook builder said "Nothing to fix" about a playbook with a misspelt setting, such as `whne` for `when`, and showed the step as one that always runs. It now names the setting, as the pull request check does.

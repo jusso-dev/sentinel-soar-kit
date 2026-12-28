@@ -4,11 +4,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 
 require('./catalog.js');
 const logic = require('./logic.js')(globalThis.SOAR_CATALOG);
 const root = path.join(__dirname, '..');
+const soarDll = path.join(root, 'tools/soar/bin/Release/net10.0/soar.dll');
+const dotnet = process.env.DOTNET_ROOT ? path.join(process.env.DOTNET_ROOT, 'dotnet') : 'dotnet';
+const noEngine = !fs.existsSync(soarDll) && 'build tools/soar in Release first';
 const library = fs.readdirSync(path.join(root, 'playbooks')).filter(f => f.endsWith('.json') && f !== 'catalog.json')
   .map(f => [f, JSON.parse(fs.readFileSync(path.join(root, 'playbooks', f), 'utf8'))]);
 
@@ -335,8 +338,46 @@ test('clean, helpers, explainStep, and writeTest cover remaining UI logic edge c
   assert.deepEqual(t1.expect.automatic, ['revoke-sessions']);
 });
 
+// Each of these is refused by the responder, so the page mustn't say there's nothing to fix.
+test('the page and the real engine refuse the same mistakes', { skip: noEngine }, () => {
+  const step = { do: 'revoke-sessions' };
+  const q = { name: 'q', source: 'sentinel', query: 'SigninLogs' };
+  const when = c => ({ steps: [{ ...step, when: c }] });
+  const wrong = {
+    'top-setting': { extra: 1 },
+    'step-setting': { steps: [{ ...step, whne: { fact: 'user.isAdmin', is: false } }] },
+    'action-setting': { steps: [{ ...step, with: { force: true } }] },
+    'card-setting': { steps: [{ do: 'notify-teams', with: { message: 'm', mesage: 'm' } }] },
+    'condition-setting': when({ fact: 'user.isAdmin', is: false, isnt: true }),
+    'inner-condition': when({ anyOf: [{ fact: 'user.isAdmin', is: false, or: 1 }] }),
+    'condition-value': when({ fact: 'user.name', is: { a: 1 } }),
+    'lookup-setting': { lookups: [{ ...q, lookback: 5 }] },
+    'lookup-show': { lookups: [{ ...q, show: 'yes' }] },
+    'limit-setting': { limits: { maxRuns: 5 } },
+    'reason-type': { steps: [{ ...step, because: 5 }] },
+    'trigger-list': { trigger: { severity: 'High' } },
+    'trigger-blank': { trigger: { severity: ['High'], tagged: ['x', ' '] } },
+    'trigger-blank-not': { trigger: { severity: ['High'], notTagged: [' '] } },
+  };
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'studio-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'playbooks'));
+    const make = (id, change) => ({ id, name: 'A', description: 'd', owner: 'o', trigger: { everyIncident: true }, steps: [step], ...change });
+    const all = { ...wrong, fine: { lookups: [q] } };
+    for (const [id, change] of Object.entries(all)) fs.writeFileSync(path.join(dir, 'playbooks', `${id}.json`), logic.toJson(make(id, change)));
+    const { playbooks } = JSON.parse(spawnSync(dotnet, [soarDll, 'check', '--root', dir, '--json'], { encoding: 'utf8' }).stdout);
+    assert.equal(playbooks.length, Object.keys(all).length);
+    for (const { id, ok } of playbooks) {
+      assert.equal(ok, id === 'fine', `engine: ${id}`);
+      assert.equal(logic.problems(make(id, all[id])).length === 0, ok, `page: ${id}`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
 // The page's own idea of what will happen, checked against the real engine.
-test('the tests it writes pass in the real engine', { skip: !fs.existsSync(path.join(root, 'tools/soar/bin/Release/net10.0/soar.dll')) && 'build tools/soar in Release first' }, () => {
+test('the tests it writes pass in the real engine', { skip: noEngine }, () => {
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'studio-'));
   try {
     fs.mkdirSync(path.join(dir, 'playbooks'));
@@ -361,7 +402,7 @@ test('the tests it writes pass in the real engine', { skip: !fs.existsSync(path.
     }
     assert.ok(written > 60, `only ${written}`);
     try {
-      execFileSync(process.env.DOTNET_ROOT ? path.join(process.env.DOTNET_ROOT, 'dotnet') : 'dotnet', [path.join(root, 'tools/soar/bin/Release/net10.0/soar.dll'), 'check', '--root', dir], { encoding: 'utf8' });
+      execFileSync(dotnet, [soarDll, 'check', '--root', dir], { encoding: 'utf8' });
     } catch (e) {
       assert.fail(e.stdout.split('\n').filter(l => !l.startsWith('ok')).join('\n'));
     }

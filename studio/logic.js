@@ -22,6 +22,9 @@
   const KEY_ORDER = ['$schema', 'id', 'name', 'description', 'owner', 'trigger', 'lookups', 'steps', 'limits', 'tests'];
   const STEP_ORDER = ['do', 'to', 'when', 'ifUnknown', 'approval', 'because', 'with'];
   const TRIGGER_KEYS = new Set(['everyIncident', 'alertNameContains', 'severity', 'products', 'tactics', 'mustHave', 'tagged', 'notTagged']);
+  const LOOKUP_KEYS = ['name', 'source', 'query', 'lookbackHours', 'show'];
+  const LIMIT_KEYS = ['maxRunsPerHour', 'approvalMinutes'];
+  const CONDITION_KEYS = ['fact', 'anyOf', 'allOf', 'not', ...OPERATOR_NAMES];
   const RESERVED_IDS = new Set(['notify', 'rollback', 'catalog']);
   const INDICATOR_TYPES = new Set(['ip', 'domain', 'url', 'file']);
   const MAX_STEPS = 20;
@@ -217,7 +220,10 @@
     const p = clean(playbook);
     const found = [];
     const add = (where, message) => found.push({ where, message });
+    // The responder refuses a setting it doesn't know. A misspelt "when" would otherwise read as a step that always runs.
+    const checkKeys = (where, o, allowed) => { for (const k of Object.keys(o)) if (!allowed.includes(k)) add(where, `${quote(k)} isn't a setting here.`); };
 
+    checkKeys('about', p, KEY_ORDER);
     if (!p.name || typeof p.name !== 'string' || !p.name.trim()) add('about', 'Give it a name.');
     else if (p.name.trim().length > 100) add('about', `Name is ${p.name.trim().length} characters. The most is 100.`);
     if ((p.name || p.id) && (typeof p.id !== 'string' || !/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(p.id))) {
@@ -240,6 +246,10 @@
       if (rest.titleContains !== undefined) add('trigger', 'titleContains is now alertNameContains. Defender renames incidents, so a title can\'t be relied on.');
       for (const k of Object.keys(p.trigger)) {
         if (k !== 'titleContains' && !TRIGGER_KEYS.has(k)) add('trigger', `${quote(k)} isn't a trigger setting.`);
+      }
+      for (const k of Object.keys(p.trigger).filter(x => x !== 'everyIncident' && TRIGGER_KEYS.has(x))) {
+        if (!Array.isArray(p.trigger[k])) add('trigger', `${quote(k)} must be a list.`);
+        else if (['products', 'tagged', 'notTagged'].includes(k) && p.trigger[k].some(v => typeof v !== 'string' || !v.trim())) add('trigger', `Everything in ${quote(k)} must be text, and not empty.`);
       }
       const narrowingKeys = Object.keys(rest).filter(k => TRIGGER_KEYS.has(k));
       if (everyIncident !== undefined && typeof everyIncident !== 'boolean') add('trigger', '"everyIncident" must be true or false.');
@@ -348,6 +358,8 @@
       if ((p.lookups || []).length > MAX_LOOKUPS) add('lookups', `At most ${MAX_LOOKUPS} lookups.`);
       (p.lookups || []).forEach((l, i) => {
         if (!isPlainObject(l)) { add(`lookup-${i}`, 'A lookup must be an object.'); return; }
+        checkKeys(`lookup-${i}`, l, LOOKUP_KEYS);
+        if (l.show !== undefined && typeof l.show !== 'boolean') add(`lookup-${i}`, '"show" must be true or false.');
         if (typeof l.name !== 'string' || !/^[a-z][A-Za-z0-9]{0,29}$/.test(l.name)) {
           add(`lookup-${i}`, 'The lookup needs a name: letters and numbers, starting with a small letter.');
         } else if (lookups.has(l.name)) {
@@ -368,6 +380,7 @@
     if (playbook.limits !== undefined && !isPlainObject(playbook.limits)) {
       add('limits', 'limits must be an object.');
     } else if (p.limits) {
+      checkKeys('limits', p.limits, LIMIT_KEYS);
       if (p.limits.maxRunsPerHour !== undefined && (!Number.isInteger(p.limits.maxRunsPerHour) || p.limits.maxRunsPerHour < 1 || p.limits.maxRunsPerHour > 500)) {
         add('limits', 'maxRunsPerHour must be a whole number between 1 and 500.');
       }
@@ -395,6 +408,7 @@
     };
     const checkCondition = (where, c, depth, targetName) => {
       if (!isPlainObject(c)) { add(where, 'A condition must be an object.'); return; }
+      checkKeys(where, c, CONDITION_KEYS);
       const kinds = ['fact', 'anyOf', 'allOf', 'not'].filter(k => k in c);
       if (kinds.length !== 1) {
         add(where, kinds.length === 0 ? 'A condition needs "fact", "anyOf", "allOf" or "not".' : `Use only one of ${or(kinds)} in a condition.`);
@@ -427,6 +441,7 @@
         return;
       }
       const vals = [].concat(rawVal);
+      if (vals.some(v => v === null || typeof v === 'object')) { add(where, `Compare ${c.fact} with text, a number, true or false, or a list of them.`); return; }
       if ((op === 'atLeast' || op === 'atMost') && vals.length !== 1) {
         add(where, `${quote(op)} takes one value.`);
         return;
@@ -453,6 +468,7 @@
     p.steps.forEach((s, i) => {
       const where = `step-${i}`;
       if (!isPlainObject(s)) { add(where, `Step ${i + 1} must be an object.`); return; }
+      checkKeys(where, s, STEP_ORDER);
       const action = actions.get(s.do);
       if (!action) { add(where, `Choose what step ${i + 1} does.`); return; }
       const targetName = s.to || action.targets[0].name;
@@ -471,6 +487,7 @@
       if (s.with !== undefined && !isPlainObject(s.with)) {
         add(where, '"with" must be an object.');
       } else {
+        checkKeys(where, s.with || {}, action.parameters.map(x => x.name));
         for (const param of action.parameters) {
           const value = s.with?.[param.name];
           if (param.required && (value === undefined || showValue(value).trim() === '')) {
@@ -510,6 +527,7 @@
       }
       if (s.when !== undefined) checkConditions(where, s.when, 1, targetName);
       else if (isPlainObject(playbook.steps?.[i]?.when)) add(where, 'A condition needs "fact", "anyOf", "allOf" or "not".');
+      if (s.because !== undefined && typeof s.because !== 'string') add(where, 'The reason must be text.');
       if (typeof s.because === 'string' && s.because.trim().length > 500) add(where, `Reason is ${s.because.trim().length} characters. The most is 500.`);
       checkText(where, s.because);
     });
