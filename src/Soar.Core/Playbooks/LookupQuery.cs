@@ -13,7 +13,13 @@ namespace Soar.Core.Playbooks;
 public static partial class LookupQuery
 {
     public const int MaxLength = 8000;
-    public const int MaxRows = 50;
+
+    /// <summary>
+    /// The highest count a condition on a lookup's rows may use, and how many values of each kind a query gets. One more row
+    /// than this is read, so "at most 1000" is false when there are more. The reader refuses to compare with a higher number,
+    /// which could never be told apart.
+    /// </summary>
+    public const int MaxRows = 1000;
 
     /// <summary>Names a query can use, each a list of values from the incident.</summary>
     public static IReadOnlyList<(string Name, string Description, Func<IncidentContext, IEnumerable<string?>> Read)> Variables { get; } =
@@ -243,6 +249,9 @@ public static partial class LookupQuery
         return [.. Variables.Select(v => v.Name).Where(n => Regex.IsMatch(query, $@"\b{n}\b", RegexOptions.CultureInvariant))];
     }
 
+    /// <summary>Goes on its own line after the author's text.</summary>
+    public static string RowCap { get; } = $"| take {(MaxRows + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+
     /// <summary>The query to run: a let for each variable it mentions, the author's text, and a row cap.</summary>
     public static string Build(string query, IncidentContext incident)
     {
@@ -250,8 +259,8 @@ public static partial class LookupQuery
         ArgumentNullException.ThrowIfNull(incident);
         var used = VariablesIn(query);
         var lets = Variables.Where(v => used.Contains(v.Name))
-            .Select(v => Kql.Let(v.Name, v.Read(incident).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToArray()));
+            .Select(v => Kql.Let(v.Name, v.Read(incident).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxRows).ToArray()));
         // On its own line, so a trailing comment in the author's text can't swallow the cap.
-        return $"{string.Join('\n', lets)}\n{query}\n| take {MaxRows}";
+        return $"{string.Join('\n', lets)}\n{query}\n{RowCap}";
     }
 }

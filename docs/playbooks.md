@@ -165,7 +165,7 @@ If you know KQL, a playbook can run its own read-only queries first and use the 
 ]
 ```
 
-Then check `lookup.refused.rows` (how many rows came back) or `lookup.refused.Prompts` (a column from the first row). `source` is `sentinel` or `defender` (Advanced Hunting). The first rows are shown in the incident comment unless you set `"show": false`.
+Then check `lookup.refused.rows` (how many rows came back, counted up to 1000; for more, count in the query with `summarize`) or `lookup.refused.Prompts` (a column from the first row). `source` is `sentinel` or `defender` (Advanced Hunting). The first rows are shown in the incident comment unless you set `"show": false`.
 
 These names are filled in from the incident. Each is a list, so use `in (accounts)` or `has_any (domains)`:
 
@@ -182,7 +182,7 @@ These names are filled in from the incident. Each is a list, so use `in (account
 | `senders` | Email sender addresses, lower case. |
 | `messageIds` | Network message IDs of the emails, lower case. |
 
-GitHub checks the KQL for mistakes. A lookup must be a single read-only query (only `let` statements may precede a semicolon; dot management commands, control statements such as `set`/`alias`/`declare`/`restrict`, operators reaching outside this tenant, and `evaluate` plugins outside `bag_unpack`, `pivot`, `narrow`, `autocluster`, `basket` and `diffpatterns` are refused). Each query returns at most 50 rows, can look back at most 30 days (720 hours), and a playbook can have at most 5 lookups and 20 steps.
+GitHub checks the KQL for mistakes. A lookup must be a single read-only query (only `let` statements may precede a semicolon; dot management commands, control statements such as `set`/`alias`/`declare`/`restrict`, operators reaching outside this tenant, and `evaluate` plugins outside `bag_unpack`, `pivot`, `narrow`, `autocluster`, `basket` and `diffpatterns` are refused). Each query can look back at most 30 days (720 hours), and a playbook can have at most 5 lookups and 20 steps.
 
 ### limits
 

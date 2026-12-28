@@ -113,7 +113,7 @@ public class LookupQueryHardeningTests
         var built = LookupQuery.Build(q, incident);
         Assert.Contains("let accounts =", built, StringComparison.Ordinal);
         Assert.Contains("let messageIds =", built, StringComparison.Ordinal);
-        Assert.EndsWith($"| take {LookupQuery.MaxRows}", built, StringComparison.Ordinal);
+        Assert.EndsWith("| take 1001", built, StringComparison.Ordinal);
     }
 }
 
@@ -215,7 +215,7 @@ public class PlaybookReaderAndBundleHardeningTests
                 { "name": "blankArr", "source": "sentinel", "query": ["   "], "show": false }
               ],
               "steps": [
-                { "do": "revoke-sessions", "when": { "fact": "lookup.emptyArr.rows", "atLeast": 9007199254740993 } }
+                { "do": "revoke-sessions", "when": { "fact": "lookup.emptyArr.rows", "atLeast": 1 } }
               ],
               "tests": [
                 {
@@ -265,7 +265,7 @@ public class PlaybookReaderAndBundleHardeningTests
               "owner": "SOC",
               "trigger": { "everyIncident": true },
               "lookups": [{ "name": "q", "source": "sentinel", "query": ["SecurityEvent"], "show": false }],
-              "steps": [{ "do": "revoke-sessions", "when": { "fact": "lookup.q.rows", "is": 9007199254740993 } }]
+              "steps": [{ "do": "revoke-sessions", "when": { "fact": "incident.number", "is": 9007199254740993 } }]
             }
             """;
         var read = PlaybookReader.Read(json);

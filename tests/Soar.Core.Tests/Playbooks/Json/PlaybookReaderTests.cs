@@ -137,7 +137,7 @@ public class PlaybookReaderTests
         Assert.DoesNotContain("SecurityIncident", query, StringComparison.Ordinal);
         Assert.StartsWith("let urls = parse_json(base64_decode_tostring(\"", query, StringComparison.Ordinal);
         // The trailing comment must not comment out the row cap.
-        Assert.EndsWith("// note\n| take 50", query, StringComparison.Ordinal);
+        Assert.EndsWith("// note\n| take 1001", query, StringComparison.Ordinal);
         Assert.DoesNotContain("let accounts", query, StringComparison.Ordinal);
     }
 
@@ -221,5 +221,16 @@ public class PlaybookReaderTests
         Assert.DoesNotContain(rendered, char.IsHighSurrogate);
         Assert.EndsWith("…", rendered, StringComparison.Ordinal);
         Assert.Equal("…", PlaybookText.Render("hello", context, max: 1));
+    }
+
+    [Theory]
+    [InlineData(1000, true)]
+    [InlineData(1001, false)]
+    public void Rows_cant_be_compared_with_more_than_are_counted(int most, bool valid)
+    {
+        var read = PlaybookReader.Read(Playbook(step: $$"""{ "do": "revoke-sessions", "when": { "fact": "lookup.x.rows", "atMost": {{most}} } }""",
+            extra: """, "lookups": [ { "name": "x", "source": "defender", "query": "DeviceEvents" } ]"""));
+        Assert.Equal(valid, read.Valid);
+        Assert.Equal(!valid, read.Errors.Any(e => e.Message.Contains("only counted up to 1000", StringComparison.Ordinal)));
     }
 }

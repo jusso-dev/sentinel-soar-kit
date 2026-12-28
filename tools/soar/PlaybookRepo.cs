@@ -181,7 +181,7 @@ internal sealed class PlaybookRepo
         var query = LookupQuery.Build(lookup.Query, NoIncident);
         var code = KustoCode.Parse(query);
         // LookupQuery.Build appends "\n| take {MaxRows}" directly after the author's query.
-        var suffixLength = $"\n| take {LookupQuery.MaxRows}".Length;
+        var suffixLength = $"\n{LookupQuery.RowCap}".Length;
         var expectedStart = query.Length - lookup.Query.Length - suffixLength;
         var start = expectedStart >= 0 && query.AsSpan(expectedStart, lookup.Query.Length).SequenceEqual(lookup.Query)
             ? expectedStart

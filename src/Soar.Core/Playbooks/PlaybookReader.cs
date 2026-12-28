@@ -604,6 +604,10 @@ public static partial class PlaybookReader
                 {
                     Error(where, $"{name} is one of {List(levels)}, not \"{v}\".");
                 }
+                else if (isLookup && kind == FactKind.Number && FactCondition.TryNumber(v, out var rows) && rows > LookupQuery.MaxRows)
+                {
+                    Error(where, $"Rows are only counted up to {LookupQuery.MaxRows}, so {name} can't be compared with {v}. Count them in the query with summarize, and check that column.");
+                }
                 else if (name == "indicator.type" && v is not ("ip" or "domain" or "url" or "file"))
                 {
                     Error(where, $"indicator.type is one of ip, domain, url or file, not \"{v}\".");

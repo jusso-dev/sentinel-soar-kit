@@ -184,6 +184,21 @@ public class JsonPlaybookRunTests
         Assert.Contains("Lookup x failed", Assert.Single(_kit.Incidents.Comments).Message, StringComparison.Ordinal);
     }
 
+    /// <summary>The count used to stop at 50, so "at most 100 rows" was true of any number of them.</summary>
+    [Theory]
+    [InlineData(100, 1)]
+    [InlineData(101, 0)]
+    [InlineData(5000, 0)]
+    public async Task At_most_so_many_rows_is_false_when_there_are_more(int rows, int revoked)
+    {
+        _kit.Hunting.Respond = q => !q.Contains("DeviceEvents", StringComparison.Ordinal) ? []
+            : [.. Enumerable.Range(0, Math.Min(rows, int.Parse(q[(q.LastIndexOf(' ') + 1)..], System.Globalization.CultureInfo.InvariantCulture))).Select(i => new JsonObject { ["n"] = i })];
+        _kit.Use(Playbook("""{ "do": "revoke-sessions", "when": { "fact": "lookup.x.rows", "atMost": 100 } }""",
+            """, "lookups": [ { "name": "x", "source": "defender", "query": "DeviceEvents" } ]"""));
+        await Run("identity-high", "travel");
+        Assert.Equal(revoked, _kit.Identity.Calls.Count);
+    }
+
     [Fact]
     public async Task Facts_are_looked_up_even_with_the_enrichment_comment_off()
     {

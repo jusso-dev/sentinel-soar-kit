@@ -26,6 +26,7 @@
   const INDICATOR_TYPES = new Set(['ip', 'domain', 'url', 'file']);
   const MAX_STEPS = 20;
   const MAX_LOOKUPS = 5;
+  const MAX_ROWS = 1000;
   const MAX_CONDITION_DEPTH = 4;
 
   const isPlainObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -428,6 +429,8 @@
           add(where, `${c.fact} is yes or no, so compare it with true or false (no quotes), not ${quote(String(v))}.`);
         } else if (info.kind === 'Number' && (typeof v !== 'number' || !Number.isFinite(v))) {
           add(where, `${c.fact} is a number, not ${quote(String(v))}.`);
+        } else if (/^lookup\.[^.]+\.rows$/.test(c.fact) && v > MAX_ROWS) {
+          add(where, `Rows are only counted up to ${MAX_ROWS}, so ${c.fact} can't be compared with ${v}. Count them in the query with summarize, and check that column.`);
         } else if (info.kind === 'Column' && (op === 'atLeast' || op === 'atMost') && !isFiniteNumber(v)) {
           add(where, `${c.fact} is a number, not ${quote(String(v))}.`);
         } else if (info.levels.length && !info.levels.some(l => l.toLowerCase() === String(v).toLowerCase())) {
