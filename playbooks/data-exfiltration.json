@@ -5,7 +5,7 @@
   "description": "A large or unusual download or share. It can be a compromised account, someone leaving, or a normal project, so a person decides before anything happens to the account.",
   "owner": "SOC team",
   "trigger": {
-    "alertNameContains": ["mass download", "mass file", "exfiltration", "unusual volume", "mass share"],
+    "alertNameContains": ["mass download", "mass file", "exfiltration", "unusual volume", "mass share", "unusual file download", "unusual file access", "unusual file share", "unusual multiple file download", "mass access"],
     "mustHave": ["account"]
   },
   "steps": [

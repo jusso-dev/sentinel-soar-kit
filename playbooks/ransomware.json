@@ -5,7 +5,7 @@
   "description": "Minutes matter. Collects evidence straight away, asks to isolate the device and restrict what it can run, pages the priority channel, and lists what to do next.",
   "owner": "SOC team",
   "trigger": {
-    "alertNameContains": ["ransomware", "file encryption", "shadow copies", "backup deletion"],
+    "alertNameContains": ["ransomware", "file encryption", "shadow copies", "backup deletion", "file backups were deleted"],
     "severity": ["Medium", "High"],
     "mustHave": ["device"]
   },

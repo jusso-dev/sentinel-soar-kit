@@ -5,7 +5,7 @@
   "description": "Someone who already has the password is sending sign-in prompts until the user gives in. Signs the user out, counts the refused prompts, and asks to reset the password.",
   "owner": "SOC team",
   "trigger": {
-    "alertNameContains": ["MFA fatigue", "MFA spam", "MFA prompt", "reported suspicious activity", "denied MFA"],
+    "alertNameContains": ["MFA fatigue", "MFA spam", "MFA prompt", "reported suspicious activity", "denied MFA", "MFA authentication approval"],
     "mustHave": ["account"]
   },
   "lookups": [

@@ -5,7 +5,7 @@
   "description": "An attacker is using a copied session, often after an adversary-in-the-middle phishing page. Changing the password isn't enough, so this signs the user out first, then looks for what the attacker usually does next.",
   "owner": "SOC team",
   "trigger": {
-    "alertNameContains": ["anomalous token", "token theft", "stolen session", "session cookie", "AiTM", "adversary-in-the-middle", "token issuer anomaly"],
+    "alertNameContains": ["anomalous token", "token theft", "stolen session", "session cookie", "AiTM", "adversary-in-the-middle", "token issuer anomaly", "attacker in the middle", "adversary in the middle", "primary refresh token"],
     "mustHave": ["account"]
   },
   "steps": [
@@ -34,6 +34,11 @@
   ],
   "limits": { "approvalMinutes": 30 },
   "tests": [
+    {
+      "name": "Entra ID Protection's own name for a stolen session",
+      "incident": { "alertName": "Attacker in the Middle", "severity": "High", "accounts": ["alice@contoso.com"] },
+      "expect": { "automatic": ["revoke-sessions", "confirm-compromised", "add-incident-task", "notify-teams"], "approval": ["disable-user", "delete-inbox-rule"] }
+    },
     {
       "name": "High severity asks to disable the account",
       "incident": { "alertName": "Anomalous Token involving one user", "severity": "High", "accounts": ["alice@contoso.com"] },
