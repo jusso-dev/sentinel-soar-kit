@@ -304,6 +304,13 @@ public static class DefaultProtectedRoles
         ApplicationAdministrator, CloudApplicationAdministrator, ConditionalAccessAdministrator,
         AuthenticationAdministrator, IntuneAdministrator,
     ];
+
+    /// <summary>
+    /// Held by the account Entra Connect syncs the directory with. It isn't an administrator, so it's not in <see cref="All"/>,
+    /// which the alert on role assignments uses too. But the admin centre shows it as an ordinary user, and disabling it, or
+    /// asking it for a new password, stops sync for everybody.
+    /// </summary>
+    public const string DirectorySynchronizationAccounts = "d29b2b05-8046-44ba-8758-1e26182fcf32";
 }
 
 public sealed class ProtectedDeviceOptions

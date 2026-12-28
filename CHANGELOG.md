@@ -112,3 +112,4 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - When two incidents about one device wanted the same scan, isolation or evidence at the same moment, Defender refused the second and the kit called it failed, with a card to on-call. It says "already pending" now. Undoing both at once had the same problem.
 - `confirm-compromised` recorded a user as its own work when an administrator had already confirmed them, so undo dismissed the administrator's verdict. It leaves them alone now.
 - The comment on a pull request didn't say that a change to a library playbook misses a client with its own copy, nor that removing a client's copy puts that client on the library's version at once.
+- The account Entra Connect syncs the directory with is protected now. It looks like an ordinary user, and an approved `disable-user` or `force-password-change` on it would have stopped sync for the whole organisation.

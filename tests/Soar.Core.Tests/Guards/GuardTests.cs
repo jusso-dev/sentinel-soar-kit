@@ -123,6 +123,19 @@ public class ProtectedIdentityGuardTests
         Assert.Contains(DefaultProtectedRoles.PrivilegedRoleAdministrator, options.RoleTemplateIds);
     }
 
+    /// <summary>It looks like any user, and disabling it stops sync for the whole organisation.</summary>
+    [Fact]
+    public async Task The_account_that_syncs_the_directory_is_protected_whatever_the_configuration()
+    {
+        _kit.Directory.AddRole(Kit.AliceId, DefaultProtectedRoles.DirectorySynchronizationAccounts.ToUpperInvariant());
+        _kit.Config.ProtectedIdentities.RoleTemplateIds = [];
+        var result = await _kit.IdentityGuard.CheckAsync(Kit.AliceId, default);
+        Assert.Equal(GuardCodes.Protected, result.Code);
+        Assert.Contains("syncs the directory", result.Reason, StringComparison.Ordinal);
+        // The alert on role assignments uses the other list, and this one isn't an administrator.
+        Assert.DoesNotContain(DefaultProtectedRoles.DirectorySynchronizationAccounts, DefaultProtectedRoles.All);
+    }
+
     [Fact]
     public async Task Built_in_protected_roles_stay_protected_even_when_configuration_overwrites_role_list()
     {

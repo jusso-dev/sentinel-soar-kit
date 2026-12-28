@@ -61,6 +61,11 @@ public sealed class ProtectedIdentityGuard(
             }
 
             var roles = await directory.GetDirectoryRoleTemplateIdsAsync(user.Id, ct).ConfigureAwait(false);
+            if (roles.Any(r => string.Equals(r?.Trim(), DefaultProtectedRoles.DirectorySynchronizationAccounts, StringComparison.OrdinalIgnoreCase)))
+            {
+                return GuardResult.Deny(GuardCodes.Protected, "This account syncs the directory (Entra Connect). Containing it stops sync for everybody.");
+            }
+
             // Configured IDs are added to the built-in protected roles, never replace them.
             var protectedRoles = new HashSet<string>(DefaultProtectedRoles.All, StringComparer.OrdinalIgnoreCase);
             if (config.RoleTemplateIds is not null)

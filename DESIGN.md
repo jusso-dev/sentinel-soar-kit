@@ -570,6 +570,7 @@ A user is protected if **any** of these are true:
 
 - Member (direct or transitive) of the Entra group `SOAR-Protected-Identities` (break-glass accounts, MSP admin accounts, service accounts such as `svc-soar-teams`).
 - Holds any active or eligible directory role on the protected roles list (Global Administrator, Privileged Role Administrator, Security Administrator, Exchange Administrator and so on). Checked live through Graph, not cached for more than 5 minutes.
+- Is the account Entra Connect syncs the directory with (role Directory Synchronization Accounts). The admin centre shows it as an ordinary user, and disabling it, or asking it for a new password, stops sync for everybody.
 - UPN matches a configured pattern, for example `breakglass*@` or `*-admin@`.
 
 A device is protected if it has the MDE tag `soar-no-isolate`, sits in a protected device group (domain controllers, servers running business-critical apps), or is on the configured list.
@@ -1009,6 +1010,7 @@ As built, two steps moved: the fan-out cap is applied by the decision engine whe
 | C24 | Device playbook (7.4) | Also blocks file hashes with a TI match automatically. | 7.4 text. |
 | C25 | No Entra ID P2 | `confirm-compromised` isn't planned and user risk isn't looked up. | Licence flags (12). |
 | C26 | Protected roles in config | `roleTemplateIds` adds to the 12 defaults and can't remove them. | .NET config binding appends to list defaults; also safer. |
+| C27 | Which roles are protected | Not all 35 that Microsoft marks as privileged (Dec 2026). Helpdesk, Password Administrator, Security Operator and the reader roles aren't. | A protected account is one the kit never contains, and a client can't take a default off. Those accounts are often attacked. A client that wants them protected adds them to `roleTemplateIds`. |
 
 **Deviations from this design**, made during the build. Each needs Justin's sign-off.
 

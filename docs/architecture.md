@@ -277,7 +277,7 @@ The Aspire AppHost (`src/Soar.AppHost`) is a local development harness only. It 
 | Layer | Control | Where |
 |---|---|---|
 | Kill switch | `Soar__Mode` = `Enforce`, `ApprovalOnly`, `DryRun` (default if missing) or `Off`, re-read on every action; per-action `Enabled` switches; disable automation rules; disable the Logic App. While it's on, deployments are refused, so an automatic one can't undo it | `SoarOptions`, `Set-KillSwitch.ps1`, runbook |
-| Protected identities | Group `SOAR-Protected-Identities`, 12 default protected directory roles plus any configured (active or eligible), UPN patterns. Checked inside every action; a failed lookup refuses the action (`guard-error`) | `Core/Guards` |
+| Protected identities | Group `SOAR-Protected-Identities`, 12 default protected directory roles plus any configured (active or eligible), the account Entra Connect syncs with, UPN patterns. Checked inside every action; a failed lookup refuses the action (`guard-error`) | `Core/Guards` |
 | Protected devices | MDE tag `soar-no-isolate`, protected device groups, named list | `Core/Guards` |
 | Runaway limit | A JSON playbook that runs more than 25 times in an hour (configurable) needs approval for everything. A count that fails means the same | `JsonPlaybookService` |
 | Fan-out caps | 5 users, 10 devices, 20 indicators per incident; above that, approval is forced | `DecisionEngine` |

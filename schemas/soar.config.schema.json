@@ -93,7 +93,7 @@
           "items": {
             "$ref": "#/$defs/guid"
           },
-          "description": "Added to the default protected role list (12 privileged built-in roles). Can't remove defaults."
+          "description": "Added to the default protected role list (12 privileged built-in roles, and the account Entra Connect syncs with). Can't remove defaults."
         },
         "upnPatterns": {
           "type": "array",

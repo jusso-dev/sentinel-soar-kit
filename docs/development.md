@@ -200,7 +200,7 @@ All settings are app settings with `__` as the separator. Client values come fro
 | `Soar__Callers__AllowUnauthenticatedLocal` | `false` | Skip the caller check. Development only. |
 | `Soar__Actions__<Key>__Enabled` | `true` | Per-action switch, for example `IsolateDevice` |
 | `Soar__ProtectedIdentities__GroupId` | none | `SOAR-Protected-Identities`. User actions refuse without it. |
-| `Soar__ProtectedIdentities__RoleTemplateIds__n` | 12 privileged roles | Protected directory roles |
+| `Soar__ProtectedIdentities__RoleTemplateIds__n` | 12 privileged roles | Protected directory roles. The account Entra Connect syncs with is always protected too |
 | `Soar__ProtectedIdentities__UpnPatterns__n` | none | Globs, for example `breakglass*@*` |
 | `Soar__ProtectedDevices__Tags__n` | `soar-no-isolate` | MDE tags |
 | `Soar__ProtectedDevices__DeviceGroups__n` | none | MDE device groups |
