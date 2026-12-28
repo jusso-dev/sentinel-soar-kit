@@ -350,6 +350,8 @@ test('the page and the real engine refuse the same mistakes', { skip: noEngine }
     'card-setting': { steps: [{ do: 'notify-teams', with: { message: 'm', mesage: 'm' } }] },
     'condition-setting': when({ fact: 'user.isAdmin', is: false, isnt: true }),
     'inner-condition': when({ anyOf: [{ fact: 'user.isAdmin', is: false, or: 1 }] }),
+    'condition-blank': when({ fact: 'user.jobTitle', contains: [''] }),
+    'condition-one-blank': when({ fact: 'user.jobTitle', contains: ['Chief', ' '] }),
     'condition-value': when({ fact: 'user.name', is: { a: 1 } }),
     'lookup-setting': { lookups: [{ ...q, lookback: 5 }] },
     'lookup-show': { lookups: [{ ...q, show: 'yes' }] },

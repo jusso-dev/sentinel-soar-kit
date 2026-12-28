@@ -125,7 +125,7 @@ internal static class Generated
         root["definitions"] = new JsonObject
         {
             ["fact"] = Fact(),
-            ["value"] = new JsonObject { ["type"] = Array(["string", "number", "boolean"]) },
+            ["value"] = new JsonObject { ["type"] = Array(["string", "number", "boolean"]), ["pattern"] = @"\S" },
             ["valueOrList"] = new JsonObject { ["anyOf"] = new JsonArray(Ref("value"), new JsonObject { ["type"] = "array", ["minItems"] = 1, ["items"] = Ref("value") }) },
             ["condition"] = Condition(),
             ["conditions"] = new JsonObject { ["anyOf"] = new JsonArray(Ref("condition"), new JsonObject { ["type"] = "array", ["minItems"] = 1, ["items"] = Ref("condition") }) },

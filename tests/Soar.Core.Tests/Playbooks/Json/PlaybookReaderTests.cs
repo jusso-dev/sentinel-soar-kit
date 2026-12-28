@@ -33,6 +33,8 @@ public class PlaybookReaderTests
     [InlineData("""{ "do": "revoke-sessions", "when": { "fact": "user.enabled", "is": "yes" } }""", "true or false")]
     [InlineData("""{ "do": "revoke-sessions", "when": { "fact": "signIns.count", "atLeast": "many" } }""", "is a number")]
     [InlineData("""{ "do": "revoke-sessions", "when": { "fact": "user.department", "atLeast": 3 } }""", "neither")]
+    [InlineData("""{ "do": "revoke-sessions", "when": { "fact": "user.jobTitle", "contains": ["Chief", ""] } }""", "is empty")]
+    [InlineData("""{ "do": "revoke-sessions", "when": { "fact": "user.jobTitle", "is": " " } }""", "is empty")]
     [InlineData("""{ "do": "revoke-sessions", "when": { "fact": "signIns.count", "contains": 3 } }""", "works on text and lists")]
     [InlineData("""{ "do": "revoke-sessions", "when": { "anyOf": { "fact": "user.enabled", "is": true } } }""", "square brackets")]
     [InlineData("""{ "do": "revoke-sessions", "when": { "fact": "lookup.nope.rows", "atLeast": 1 } }""", "no lookup called \"nope\"")]

@@ -592,7 +592,12 @@ public static partial class PlaybookReader
 
             foreach (var v in values)
             {
-                if (kind == FactKind.YesNo && v is not ("true" or "false"))
+                if (string.IsNullOrWhiteSpace(v))
+                {
+                    // Every text contains the empty one, so "contains" would be true for everybody.
+                    Error(where, $"One of the values for {name} is empty. Remove it.");
+                }
+                else if (kind == FactKind.YesNo && v is not ("true" or "false"))
                 {
                     Error(where, $"{name} is yes or no, so compare it with true or false (no quotes), not \"{v}\".");
                 }

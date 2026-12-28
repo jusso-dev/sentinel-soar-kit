@@ -597,7 +597,8 @@
         "string",
         "number",
         "boolean"
-      ]
+      ],
+      "pattern": "\\S"
     },
     "valueOrList": {
       "anyOf": [

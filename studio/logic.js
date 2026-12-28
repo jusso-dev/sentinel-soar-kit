@@ -465,7 +465,10 @@
       }
       checkVisible(where, vals);
       for (const v of vals) {
-        if (info.kind === 'YesNo' && typeof v !== 'boolean') {
+        // Every text contains the empty one, so "contains" would be true for everybody.
+        if (typeof v === 'string' && !v.trim()) {
+          add(where, `One of the values for ${c.fact} is empty. Remove it.`);
+        } else if (info.kind === 'YesNo' && typeof v !== 'boolean') {
           add(where, `${c.fact} is yes or no, so compare it with true or false (no quotes), not ${quote(String(v))}.`);
         } else if (info.kind === 'Number' && (typeof v !== 'number' || !Number.isFinite(v))) {
           add(where, `${c.fact} is a number, not ${quote(String(v))}.`);
