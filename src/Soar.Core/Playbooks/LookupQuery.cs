@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Soar.Core.Model;
@@ -39,11 +40,15 @@ public static partial class LookupQuery
     private static IEnumerable<string> Values(IncidentContext incident, string type) =>
         incident.Indicators.Where(i => PlaybookFacts.IndicatorTypeName(i.Type) == type).Select(i => i.Value);
 
-    [GeneratedRegex(@"\b(externaldata|external_data|external_table|stored_query_result|http_request|http_request_post|cluster|workspace|database|app|adx|arg)\s*\(|\b(externaldata|external_data|macro-expand)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(externaldata|external_data|external_table|stored_query_result|http_request|http_request_post|cluster|workspace|resource|database|app|adx|arg)\s*\(|\b(externaldata|external_data|macro-expand)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Outside();
 
     [GeneratedRegex(@"\bevaluate\b(?:\s+hint\.[\w.]+\s*=\s*(?:""[^""]*""|[^\s(,)]+))*\s*(\w+)?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Evaluate();
+
+    /// <summary>KQL also lets a function be called by a quoted name: <c>['workspace']('x')</c>.</summary>
+    [GeneratedRegex(@"\]\s*\(", RegexOptions.CultureInvariant)]
+    private static partial Regex QuotedCall();
 
     [GeneratedRegex(@"\blet\s+(\w+)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex LetName();
@@ -67,6 +72,13 @@ public static partial class LookupQuery
         if (query.Length > MaxLength)
         {
             yield return $"The query is {query.Length} characters. The most is {MaxLength}.";
+        }
+
+        // To the KQL parser some of these are a space, or the end of a line and of the comment on it. Nobody would see it, and
+        // neither would the checks below.
+        foreach (var odd in query.EnumerateRunes().Where(IsInvisible).Take(1))
+        {
+            yield return $"The query has an invisible character in it (U+{odd.Value:X4}). Delete it, or type the line again.";
         }
 
         var cleaned = StripCommentsAndStrings(query);
@@ -102,6 +114,11 @@ public static partial class LookupQuery
             yield return $"The query can't use {outside.Value.TrimEnd('(').Trim()}: lookups only read this tenant's own Defender and Sentinel tables.";
         }
 
+        if (QuotedCall().IsMatch(cleaned))
+        {
+            yield return "The query can't call a function by a name in [brackets]. Write the name by itself.";
+        }
+
         foreach (Match match in Evaluate().Matches(cleaned))
         {
             var plugin = match.Groups[1].Value;
@@ -120,6 +137,11 @@ public static partial class LookupQuery
             yield return $"\"{name}\" is filled in from the incident, so the query can't define it with let.";
         }
     }
+
+    private static bool IsInvisible(Rune c) =>
+        c.Value is not ('\t' or '\r' or '\n')
+        && Rune.GetUnicodeCategory(c) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator
+            or UnicodeCategory.ParagraphSeparator;
 
     /// <summary>
     /// Removes KQL <c>//</c> line comments (preserving newlines) and masks closed string literals as <c>""</c> so

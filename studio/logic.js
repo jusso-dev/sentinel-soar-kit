@@ -332,6 +332,9 @@
       const query = Array.isArray(raw) ? raw.join('\n') : String(raw ?? '');
       if (!query.trim()) { add(where, 'The lookup needs a query.'); return; }
       if (query.length > 8000) add(where, `The query is ${query.length} characters. The most is 8000.`);
+      // To the KQL parser some of these are a space, or the end of a line and of the comment on it.
+      const odd = /(?![\t\r\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.exec(query);
+      if (odd) add(where, `The query has an invisible character in it (U+${odd[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}). Delete it, or type the line again.`);
       const cleaned = stripKql(query);
       if (!cleaned.trim()) { add(where, 'The query has nothing to run.'); return; }
       if (cleaned.trimEnd().endsWith(';')) add(where, 'Remove the semicolon at the end of the query.');
@@ -339,8 +342,9 @@
       if (statements.some(s => s.startsWith('.'))) add(where, "The query can't be a management command (starting with a dot).");
       if (statements.length > 1 && statements.slice(0, -1).some(s => !/^let\s/i.test(s))) add(where, 'Only let statements can come before a semicolon; the lookup must be a single query.');
       if (statements.some(s => /^(set|alias|declare|restrict)\b/i.test(s))) add(where, "The query can't use set, alias, declare, or restrict statements.");
-      const outside = /\b(externaldata|external_data|external_table|stored_query_result|http_request|http_request_post|cluster|workspace|database|app|adx|arg)\s*\(|\b(externaldata|external_data|macro-expand)\b/i.exec(cleaned);
+      const outside = /\b(externaldata|external_data|external_table|stored_query_result|http_request|http_request_post|cluster|workspace|resource|database|app|adx|arg)\s*\(|\b(externaldata|external_data|macro-expand)\b/i.exec(cleaned);
       if (outside) add(where, `The query can't use ${outside[0].replace(/\($/, '').trim()}: lookups only read this tenant's own Defender and Sentinel tables.`);
+      if (/\]\s*\(/.test(cleaned)) add(where, "The query can't call a function by a name in [brackets]. Write the name by itself.");
       for (const m of cleaned.matchAll(/\bevaluate\b(?:\s+hint\.[\w.]+\s*=\s*(?:""|[^\s(,)]+))*\s*(\w+)?/gi)) {
         const plugin = m[1] || '';
         if (!plugin) add(where, "The query can't use evaluate without one of the allowed plugins.");

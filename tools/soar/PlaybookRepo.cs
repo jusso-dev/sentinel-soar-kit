@@ -179,7 +179,22 @@ internal sealed class PlaybookRepo
         }
 
         var query = LookupQuery.Build(lookup.Query, NoIncident);
-        var code = KustoCode.Parse(query);
+        KustoCode? code = null;
+        try
+        {
+            code = KustoCode.Parse(query);
+        }
+        catch (ArgumentException)
+        {
+            // The parser falls over on a few kinds of broken query, such as h{x}( with a line break before the }.
+        }
+
+        if (code is null)
+        {
+            yield return "The KQL can't be read. Look for a bracket or a quote that's missing or in the wrong place.";
+            yield break;
+        }
+
         // LookupQuery.Build appends "\n| take {MaxRows}" directly after the author's query.
         var suffixLength = $"\n{LookupQuery.RowCap}".Length;
         var expectedStart = query.Length - lookup.Query.Length - suffixLength;
