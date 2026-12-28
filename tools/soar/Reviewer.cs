@@ -120,6 +120,15 @@ internal static class Reviewer
         if (file is null)
         {
             body.AppendLine(CultureInfo.InvariantCulture, $"### Removed: {before?.Name ?? path}").AppendLine();
+            // Without its own copy, a client runs the library's playbook of that name. That's a change, not an end.
+            if (path.Split('/') is ["clients", var owner, _, var removed]
+                && repo.Clients.FirstOrDefault(c => c.Path.Split('/') is [_, var folder, ..] && folder == owner) is { } was
+                && Path.GetFileNameWithoutExtension(removed) is var id
+                && Runs(was, id) && repo.For(was, id) is { } library)
+            {
+                warnings.Add($"**{was.Name}** loses its own copy of `{id}` and runs the library's instead ({ModePolicy.Cap(was.Mode, was.Playbooks[id])}). Read `{library.Path}` before approving.");
+            }
+
             return;
         }
 
@@ -137,8 +146,16 @@ internal static class Reviewer
             return;
         }
 
-        var clients = repo.Clients.Where(c => c.Playbooks.TryGetValue(file.Id, out var m) && m != SoarMode.Off && repo.For(c, file.Id)?.Path == path).ToList();
+        var clients = repo.Clients.Where(c => Runs(c, file.Id) && repo.For(c, file.Id)?.Path == path).ToList();
         body.AppendLine(clients.Count == 0 ? "No client runs it yet." : $"Runs for: {string.Join(", ", clients.Select(c => $"**{c.Name}** ({ModePolicy.Cap(c.Mode, c.Playbooks[file.Id])})"))}.").AppendLine();
+
+        // A fix to the library, such as a new name for an alert, never gets to a client that has its own copy.
+        var keepTheirs = path.StartsWith("playbooks/", StringComparison.Ordinal) && beforeJson is not null
+            ? repo.Clients.Where(c => Runs(c, file.Id) && c.Own.Any(p => p.Id == file.Id)).Select(c => c.Name).ToList() : [];
+        if (keepTheirs.Count > 0)
+        {
+            warnings.Add($"**{name}** changes in the library only. {string.Join(", ", keepTheirs)} run{(keepTheirs.Count == 1 ? "s its own copy" : " their own copies")} in `clients/<client>/playbooks/{file.Id}.json`, so make the same change there if it's wanted.");
+        }
 
         body.AppendLine(Explainer.Explain(playbook));
 
@@ -184,6 +201,8 @@ internal static class Reviewer
             }
         }
     }
+
+    private static bool Runs(ClientFile client, string id) => client.Playbooks.TryGetValue(id, out var mode) && mode != SoarMode.Off;
 
     private static IEnumerable<PlaybookStep> AutomaticSteps(PlaybookDefinition? p) => (p?.Steps ?? []).Where(s => s.Approval == StepApproval.Automatic
         && PlaybookActions.TryGet(s.Do, out var a) && !a.NotifyOnly && (s.To.Scope != FactScope.Incident || s.Do == ActionNames.CloseIncident));

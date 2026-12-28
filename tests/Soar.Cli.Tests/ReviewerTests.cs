@@ -77,6 +77,26 @@ public sealed class ReviewerTests : IDisposable
         Assert.Throws<CliException>(() => Reviewer.FileAt(_root, "HEAD", "a\nb"));
     }
 
+    /// <summary>A client's own copy hides the library's, in both directions, and nothing else would say so.</summary>
+    [Theory]
+    [InlineData("Enforce", true)]
+    [InlineData("Off", false)] // it doesn't run there, so it makes no difference
+    public void Review_says_when_a_clients_own_copy_stands_in_the_way(string mode, bool says)
+    {
+        const string Library = "playbooks/a-a.json", Own = "clients/acme/playbooks/a-a.json";
+        var client = Client($$"""  "a-a": "{{mode}}" """, "Enforce");
+        var repo = SetupRepo(new() { [Library] = Playbook("a-a", """{ "alertNameContains": ["travel", "new name"] }"""), [Own] = Playbook("a-a"), ["clients/acme/soar.config.json"] = client });
+
+        var changed = Reviewer.Review(repo, [Library], _ => Playbook("a-a"), new PlaybookTester(_root));
+        Assert.Equal(says, changed.Contains("acme runs its own copy in `clients/<client>/playbooks/a-a.json`", StringComparison.Ordinal));
+        // Changing the client's copy is an ordinary change.
+        Assert.DoesNotContain("own copy", Reviewer.Review(repo, [Own], _ => Playbook("a-a"), new PlaybookTester(_root)), StringComparison.Ordinal);
+
+        File.Delete(Path.Combine(_root, Own));
+        var removed = Reviewer.Review(PlaybookRepo.Load(_root), [Own], _ => Playbook("a-a"), new PlaybookTester(_root));
+        Assert.Equal(says, removed.Contains("**acme** loses its own copy of `a-a` and runs the library's instead (Enforce)", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Review_handles_no_relevant_changes_and_every_incident_warning_and_failing_tests()
     {

@@ -51,7 +51,7 @@ A playbook can only be stricter than the client. If the client is in `DryRun`, s
 
 Either way, open a pull request. GitHub then checks the playbook and comments with what it does, which clients it affects, and anything to look at before approving.
 
-To give one client its own version, put a file with the same name in `clients/<client>/playbooks/`. It replaces the shared one for that client only.
+To give one client its own version, put a file with the same name in `clients/<client>/playbooks/`. It replaces the shared one for that client only. Later changes to the shared one don't reach that client; the comment on a pull request says so when one is made.
 
 ## The library
 
