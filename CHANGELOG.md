@@ -34,6 +34,7 @@ The last two go to the priority channel for a High incident and the SOC channel 
 
 ### Fixed
 
+- The runaway automation alarm looked at separate one-hour blocks, and counted disables and isolations apart. It could miss a burst, or raise it up to an hour late. It now looks at the last hour every 15 minutes, and counts both together. Deploy the analytics rules for this to take effect.
 - In JSON playbooks, `email.isMalicious` and `email.threats` read only the alert, which has no verdict when a person reported the email. They now use Defender's mail tables too, and are unknown rather than "no" when neither has a verdict. A playbook that uses them looks up the email first.
 - In JSON playbooks, an account past the lookup limit read as having no sign-ins and no failures. Its `signIns` facts are unknown now, so a condition on them asks a person, or skips the step, as it says in the playbook.
 - Somebody who chose "Continue anyway" on the Safe Links warning was counted as blocked, so nobody followed them up. They're now treated like anyone else who reached the page, and the comment says they went past the warning.

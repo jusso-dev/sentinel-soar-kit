@@ -498,7 +498,7 @@ The kit is watched the same way it watches the tenant: from Sentinel.
 | `alert-<prefix>-playbook-rejected` | Log search on the Sentinel workspace | Function app logged a rejected JSON playbook or unreadable bundle, hourly, severity 2, no auto-mitigate | Same |
 | `alert-<prefix>-lock-removed` | Activity log on the SOAR resource group | Any succeeded `Microsoft.Authorization/locks/delete` operation | Same |
 | SOAR: automation attempted an action on a protected target | `SoarAudit_CL`, `ErrorCode == "protected"` | 15 minutes, High | Sentinel incident |
-| SOAR: runaway automation | `SoarAudit_CL`, more than 5 `disable-user` or `isolate-device` in an hour | 1 hour, High | Sentinel incident |
+| SOAR: runaway automation | `SoarAudit_CL`, more than 5 `disable-user` and `isolate-device`, together, in the last hour | 15 minutes, High | Sentinel incident |
 | SOAR: automated action failed | `SoarAudit_CL`, `Result == "Failed"` | 1 hour, Medium | Sentinel incident |
 | SOAR: break-glass account sign-in | Sign-in logs | 5 minutes, High | Incident, label, priority card |
 | SOAR: privileged role assigned outside PIM | Audit logs, initiator not `MS-PIM` | 15 minutes, High | Incident, label, priority card |

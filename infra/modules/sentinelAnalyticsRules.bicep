@@ -35,7 +35,7 @@ param enablePrivilegedRole bool
 param enableOAuthConsent bool
 param enableAuditAlerts bool
 
-@description('Disables plus isolations in one hour that count as runaway automation (9.5).')
+@description('Disables plus isolations, together, in one hour that count as runaway automation (9.5).')
 @minValue(1)
 @maxValue(1000)
 param auditRunawayThreshold int = 5
@@ -350,19 +350,22 @@ resource auditRunaway 'Microsoft.SecurityInsights/alertRules@2025-09-01' = {
   kind: 'Scheduled'
   properties: {
     displayName: '${displayPrefix}: runaway automation (disables or isolations)'
-    description: '${uncorrelated}More than ${auditRunawayThreshold} account disables or device isolations in an hour (DESIGN.md 9.5). Consider the kill switch (9.3).'
+    description: '${uncorrelated}More than ${auditRunawayThreshold} account disables and device isolations, together, in an hour (DESIGN.md 9.5). Consider the kill switch (9.3).'
     severity: 'High'
     enabled: enableAuditAlerts
     query: replace('''
+// The last hour, looked at every 15 minutes: separate one-hour blocks would split a burst in two, and see it up to an hour late.
 SoarAudit_CL
-| where ingestion_time() > ago(1h)
+| extend Arrived = ingestion_time()
+| where Arrived > ago(1h)
 | where Action in ("disable-user", "isolate-device")
 | where Result in ("Succeeded", "DryRun")
-| summarize Count = count(), Targets = make_set(Target, 50), Incidents = make_set(IncidentId, 50) by Action, Mode
-| where Count > __THRESHOLD__
-| extend TargetList = strcat_array(Targets, ", ")
+| summarize Count = count(), LastArrived = max(Arrived), Actions = make_set(Action), Targets = make_set(Target, 50) by Mode
+// Only when there's something new since the last look, or one burst would be raised four times.
+| where Count > __THRESHOLD__ and LastArrived > ago(15m)
+| project TimeGenerated = LastArrived, Mode, Count, ActionList = strcat_array(Actions, ", "), TargetList = strcat_array(Targets, ", ")
 ''', '__THRESHOLD__', string(auditRunawayThreshold))
-    queryFrequency: 'PT1H'
+    queryFrequency: 'PT15M'
     queryPeriod: 'PT4H'
     triggerOperator: 'GreaterThan'
     triggerThreshold: 0
@@ -370,11 +373,23 @@ SoarAudit_CL
     techniques: []
     suppressionEnabled: false
     suppressionDuration: 'PT1H'
-    incidentConfiguration: noGrouping
+    // While it goes on, each look adds an alert to the one incident.
+    incidentConfiguration: {
+      createIncident: true
+      groupingConfiguration: {
+        enabled: true
+        reopenClosedIncident: false
+        lookbackDuration: 'PT5H'
+        matchingMethod: 'Selected'
+        groupByEntities: []
+        groupByAlertDetails: []
+        groupByCustomDetails: [ 'Mode' ]
+      }
+    }
     eventGroupingSettings: { aggregationKind: 'AlertPerResult' }
     // No entity mapping: the alert is about volume. Targets are in the custom details.
     customDetails: {
-      Action: 'Action'
+      Actions: 'ActionList'
       Mode: 'Mode'
       Count: 'Count'
       Targets: 'TargetList'

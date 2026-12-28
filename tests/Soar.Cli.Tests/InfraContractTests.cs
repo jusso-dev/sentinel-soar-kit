@@ -360,6 +360,13 @@ public sealed partial class InfraContractTests
                 $"Analytics rule '{resourceName}' displayName '{displayMatch.Groups[1].Value}' disagreed with KitAuditRules.Raised (expected {expectedIsKitAudit}).");
         }
 
+        // Runaway automation: the last hour as it is now, disables and isolations together, seen within 15 minutes and raised once.
+        var runaway = rules["auditRunaway"];
+        Assert.Contains("queryFrequency: 'PT15M'", runaway, StringComparison.Ordinal);
+        Assert.Contains("Arrived > ago(1h)", runaway, StringComparison.Ordinal);
+        Assert.Contains("LastArrived > ago(15m)", runaway, StringComparison.Ordinal);
+        Assert.Contains("by Mode\n", runaway, StringComparison.Ordinal);
+
         // Action names in audit queries must exist in ActionNames.All.
         var validActions = ActionNames.All.ToHashSet(StringComparer.Ordinal);
         var checkedActions = 0;

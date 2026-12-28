@@ -604,7 +604,7 @@ Each action writes one row to a custom table `SoarAudit_CL` in the client's Sent
 
 The same correlation ID flows into Application Insights traces, so a failed action can be traced end to end. Also keep Entra audit logs and Defender action centre history as independent records of what the identity did.
 
-A Sentinel analytics rule on `SoarAudit_CL` alerts on: any action against a protected target (should be zero), more than N disables or isolations an hour (runaway automation), and failures.
+A Sentinel analytics rule on `SoarAudit_CL` alerts on: any action against a protected target (should be zero), more than N disables and isolations, together, in the last hour (runaway automation, looked at every 15 minutes), and failures.
 
 ### 9.6 Input handling
 
