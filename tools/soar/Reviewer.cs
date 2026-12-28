@@ -40,6 +40,26 @@ internal static class Reviewer
             Release(repo, path, readBase(path), body, warnings);
         }
 
+        foreach (var path in distinctChanged.Where(IsParameters).Order(StringComparer.Ordinal))
+        {
+            Parameters(repo, path, readBase(path), body, warnings);
+        }
+
+        // Anything else about a client, so that nothing in the pull request goes without a word.
+        var clientPaths = repo.Clients.Select(c => c.Path).ToHashSet(StringComparer.Ordinal);
+        var others = distinctChanged.Where(p => p.StartsWith("clients/", StringComparison.Ordinal) && !IsPlaybook(p) && !IsRelease(p) && !IsParameters(p) && !clientPaths.Contains(p))
+            .Order(StringComparer.Ordinal).ToList();
+        if (others.Count > 0)
+        {
+            body.AppendLine("### Other client files").AppendLine();
+            foreach (var path in others)
+            {
+                body.AppendLine(CultureInfo.InvariantCulture, $"- {Code(path)}{(File.Exists(Path.Combine(repo.Root, path)) ? "" : " (removed)")}");
+            }
+
+            body.AppendLine();
+        }
+
         if (body.Length == 0)
         {
             return sb.AppendLine("No playbooks or client settings.").ToString();
@@ -85,6 +105,12 @@ internal static class Reviewer
         !string.IsNullOrEmpty(path) && !path.Contains('\\', StringComparison.Ordinal)
         && path.Split('/') is ["clients", var client, "release.json"]
         && IsSafeSegment(client) && client != "_template";
+
+    /// <summary>A client's infrastructure parameters: <c>clients/acme/params.prod.bicepparam</c>.</summary>
+    public static bool IsParameters(string path) =>
+        !string.IsNullOrEmpty(path) && !path.Contains('\\', StringComparison.Ordinal)
+        && path.Split('/') is ["clients", var client, var file] && IsSafeSegment(client) && client != "_template"
+        && file.StartsWith("params.", StringComparison.Ordinal) && file.EndsWith(".bicepparam", StringComparison.Ordinal);
 
     private static void Playbook(PlaybookRepo repo, string path, Func<string, string?> readBase, PlaybookTester tester, StringBuilder body, List<string> warnings)
     {
@@ -195,6 +221,15 @@ internal static class Reviewer
             {
                 warnings.Add($"**{client.Name}** goes from {old?.Mode ?? SoarMode.DryRun} to {client.Mode}. This applies to everything the kit does there, not just JSON playbooks.");
             }
+            else if (old is not null)
+            {
+                warnings.Add($"**{client.Name}** goes from {old.Mode} to {client.Mode}, so " + client.Mode switch
+                {
+                    SoarMode.Off => "the kit stops responding there altogether.",
+                    SoarMode.DryRun => "the kit only says there what it would have done.",
+                    _ => "every action there waits for a person.",
+                });
+            }
         }
 
         foreach (var id in client.Playbooks.Keys.Concat(old?.Playbooks.Keys ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
@@ -217,8 +252,17 @@ internal static class Reviewer
             : PlaybookRepo.TryReadTextSafe(Path.Combine(repo.Root, client.Path), out var read, out _) ? read : "";
         foreach (var key in ChangedSettings(oldJson, currentJson))
         {
-            lines.Add($"Setting `{key}` changed");
-            if (key is "protectedIdentities" or "protectedDevices" or "allowlist" or "approvals" or "fanOut" or "callers" or "pilot" or "actions" or "noiseReduction")
+            var details = Differences(oldJson, currentJson, key);
+            lines.Add($"Setting `{key}` changed" + (details.Count == 0 ? "" : ":" + string.Concat(details.Take(MaxDetails).Select(d => $"\n  - {d}"))
+                + (details.Count > MaxDetails ? $"\n  - and {details.Count - MaxDetails} more changes. Read the diff." : "")));
+            if (key == "quickWins")
+            {
+                warnings.AddRange(SwitchedOff(oldJson, currentJson).Select(q => $"**{client.Name}**: quick win `{q}` is switched off, so the kit stops doing that there."));
+            }
+
+            if (key is "protectedIdentities" or "protectedDevices" or "allowlist" or "approvals" or "fanOut" or "callers" or "pilot" or "actions" or "noiseReduction"
+                // Who's told, which accounts are watched as break-glass, and how closed the network is.
+                or "deployment" or "onCall" or "network")
             {
                 warnings.Add($"**{client.Name}**: `{key}` changed. It's one of the kit's safety settings, so read the diff.");
             }
@@ -229,6 +273,113 @@ internal static class Reviewer
         {
             body.AppendLine(CultureInfo.InvariantCulture, $"- {(i.IsWarning ? "" : "❌ ")}{i}");
         }
+    }
+
+    private const int MaxDetails = 20;
+
+    private static void Parameters(PlaybookRepo repo, string path, string? oldText, StringBuilder body, List<string> warnings)
+    {
+        var parts = path.Split('/');
+        body.AppendLine(CultureInfo.InvariantCulture, $"### {(oldText is null ? "New infrastructure parameters" : "Infrastructure parameters")}: {parts[1]}, {Code(parts[2])}").AppendLine();
+        if (!File.Exists(Path.Combine(repo.Root, path)))
+        {
+            body.AppendLine("Removed.").AppendLine();
+            return;
+        }
+
+        if (oldText is null)
+        {
+            return;
+        }
+
+        var (before, after) = (Assignments(oldText), PlaybookRepo.TryReadTextSafe(Path.Combine(repo.Root, path), out var text, out _) ? Assignments(text) : []);
+        var lines = before.Keys.Union(after.Keys).Where(k => before.GetValueOrDefault(k) != after.GetValueOrDefault(k)).Order(StringComparer.Ordinal)
+            .Select(k => $"- {Code(k)}: {(before.TryGetValue(k, out var was) ? Code(was) : "(not set)")} → {(after.TryGetValue(k, out var now) ? Code(now) : "(not set)")}").ToList();
+        body.AppendLine(lines.Count == 0 ? "Nothing on a line that sets a parameter. Read the diff." : string.Join("\n", lines)).AppendLine();
+        warnings.Add($"**{parts[1]}**: {Code(parts[2])} changed. It decides the network, locks, policies and roles, so read the diff.");
+    }
+
+    /// <summary>The first line of each <c>param name = value</c> and <c>var name = value</c>.</summary>
+    private static Dictionary<string, string> Assignments(string bicepparam)
+    {
+        var found = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var line in bicepparam.Split('\n').Select(l => l.Trim()))
+        {
+            if ((line.StartsWith("param ", StringComparison.Ordinal) || line.StartsWith("var ", StringComparison.Ordinal))
+                && line.IndexOf('=', StringComparison.Ordinal) is > 0 and var at)
+            {
+                found[line[..at].Split(' ', StringSplitOptions.RemoveEmptyEntries)[^1]] = line[(at + 1)..].Trim();
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>What changed inside one setting, a line for each: the old and new value, or what a list gained and lost.</summary>
+    private static List<string> Differences(string? before, string after, string key)
+    {
+        try
+        {
+            return before is null ? [] : [.. Walk(JsonNode.Parse(before)?[key], JsonNode.Parse(after)?[key], "")];
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException)
+        {
+            return [];
+        }
+
+        static IEnumerable<string> Walk(JsonNode? a, JsonNode? b, string path)
+        {
+            if (JsonNode.DeepEquals(a, b))
+            {
+                return [];
+            }
+
+            if (a is null or JsonObject && b is null or JsonObject && (a ?? b) is JsonObject)
+            {
+                var (x, y) = (a as JsonObject, b as JsonObject);
+                return (x?.Select(p => p.Key) ?? []).Concat(y?.Select(p => p.Key) ?? []).Distinct(StringComparer.Ordinal)
+                    .SelectMany(k => Walk(x?[k], y?[k], path.Length == 0 ? k : $"{path}.{k}"));
+            }
+
+            var label = path.Length == 0 ? "" : $"{Code(path)}: ";
+            if (a is null or JsonArray && b is null or JsonArray)
+            {
+                static List<string> Items(JsonNode? n) => [.. (n as JsonArray ?? []).Select(Text)];
+                var (had, has) = (Items(a), Items(b));
+                var (added, removed) = (has.Except(had, StringComparer.Ordinal).ToList(), had.Except(has, StringComparer.Ordinal).ToList());
+                static string Named(List<string> items) => string.Join(", ", items.Take(5).Select(Code)) + (items.Count > 5 ? $" and {items.Count - 5} more" : "");
+                return [label + (added.Count == 0 && removed.Count == 0 ? "the order or the number of repeats changed"
+                    : string.Join("; ", new[] { added.Count > 0 ? $"added {Named(added)}" : null, removed.Count > 0 ? $"**removed** {Named(removed)}" : null }.OfType<string>()))];
+            }
+
+            return [$"{label}{(a is null ? "(not set)" : Code(Text(a)))} → {(b is null ? "(not set)" : Code(Text(b)))}"];
+        }
+
+        static string Text(JsonNode? n) => TryString(n) ?? n?.ToJsonString(Plain) ?? "null";
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions Plain = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>Quick wins that were on, which includes not being mentioned, and are off now.</summary>
+    private static List<string> SwitchedOff(string? before, string after)
+    {
+        try
+        {
+            var (a, b) = (before is null ? null : JsonNode.Parse(before)?["quickWins"] as JsonObject, JsonNode.Parse(after)?["quickWins"] as JsonObject);
+            static bool Off(JsonNode? n) => n is JsonValue v && v.TryGetValue<bool>(out var on) && !on;
+            return [.. (b ?? []).Where(p => Off(p.Value) && !Off(a?[p.Key])).Select(p => p.Key.Replace("`", "", StringComparison.Ordinal))];
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>A value from the pull request, as code: no Markdown, mentions or line breaks of its own.</summary>
+    private static string Code(string value)
+    {
+        var text = string.Concat(value.Where(c => c != '`').Select(c => char.IsControl(c) ? ' ' : c)).Trim();
+        return $"`{(text.Length == 0 ? " " : text.Length > 120 ? text[..(char.IsHighSurrogate(text[119]) ? 119 : 120)] + "…" : text)}`";
     }
 
     private static void Release(PlaybookRepo repo, string path, string? oldJson, StringBuilder body, List<string> warnings)

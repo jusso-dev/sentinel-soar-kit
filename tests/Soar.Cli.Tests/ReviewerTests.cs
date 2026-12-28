@@ -98,6 +98,56 @@ public sealed class ReviewerTests : IDisposable
     }
 
     [Fact]
+    public void Review_says_what_changed_inside_a_setting_and_warns_when_something_is_switched_off()
+    {
+        const string Path = "clients/acme/soar.config.json";
+        static string With(string mode, string rest) => $$"""{ "client": "acme", "tenantId": "11111111-1111-1111-1111-111111111111", "mode": "{{mode}}", {{rest}} }""";
+        var before = With("Enforce", """
+            "quickWins": { "phishing": true }, "approvals": { "defaultTimeout": "04:00:00" }, "allowlist": { "domains": ["a.example", "b.example"] },
+            "deployment": { "breakGlassAccounts": ["bg1@contoso.com", "bg2@contoso.com"] }
+            """);
+        var repo = SetupRepo(new()
+        {
+            [Path] = With("Off", """
+                "quickWins": { "phishing": false, "inboxRules": false, "weeklyReport": true }, "approvals": { "defaultTimeout": "`08:00:00`\n# x" }, "allowlist": { "domains": ["b.example", "c.example"] },
+                "deployment": { "breakGlassAccounts": ["bg1@contoso.com"] }
+                """),
+        });
+
+        var text = Reviewer.Review(repo, [Path], _ => before, new PlaybookTester(_root)).ReplaceLineEndings("\n");
+
+        Assert.Contains("goes from Enforce to Off, so the kit stops responding there altogether.", text, StringComparison.Ordinal);
+        Assert.Contains("quick win `phishing` is switched off", text, StringComparison.Ordinal);
+        // Not mentioned before, and that means it was on.
+        Assert.Contains("quick win `inboxRules` is switched off", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("quick win `weeklyReport`", text, StringComparison.Ordinal);
+        Assert.Contains("  - `phishing`: `true` → `false`\n", text, StringComparison.Ordinal);
+        Assert.Contains("  - `domains`: added `c.example`; **removed** `a.example`\n", text, StringComparison.Ordinal);
+        Assert.Contains("  - `breakGlassAccounts`: **removed** `bg2@contoso.com`\n", text, StringComparison.Ordinal);
+        Assert.Contains("`deployment` changed. It's one of the kit's safety settings", text, StringComparison.Ordinal);
+        // A value can't close its code span or start a heading.
+        Assert.Contains("  - `defaultTimeout`: `04:00:00` → `08:00:00 # x`\n", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Review_mentions_every_file_of_a_client()
+    {
+        const string Params = "clients/acme/params.prod.bicepparam";
+        var repo = SetupRepo(new() { [Params] = "param deployLocks = false\nparam tier = 'none'\n", ["clients/acme/notes.md"] = "x", ["clients/new/params.pilot.bicepparam"] = "param tier = 'strict'" });
+        var text = Reviewer.Review(repo, [Params, "clients/acme/notes.md", "clients/old/soar.config.json", "clients/new/params.pilot.bicepparam", "clients/gone/params.prod.bicepparam"],
+            p => p == Params ? "param tier = 'standard'\n" : p.Contains("/new/", StringComparison.Ordinal) ? null : "old", new PlaybookTester(_root));
+
+        Assert.Contains("- `deployLocks`: (not set) → `false`", text, StringComparison.Ordinal);
+        Assert.Contains("- `tier`: `'standard'` → `'none'`", text, StringComparison.Ordinal);
+        Assert.Contains("**acme**: `params.prod.bicepparam` changed. It decides the network, locks, policies and roles", text, StringComparison.Ordinal);
+        Assert.Contains("- `clients/acme/notes.md`", text, StringComparison.Ordinal);
+        Assert.Contains("- `clients/old/soar.config.json` (removed)", text, StringComparison.Ordinal);
+        Assert.Contains("### New infrastructure parameters: new, `params.pilot.bicepparam`", text, StringComparison.Ordinal);
+        Assert.Contains("Removed.", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("No playbooks or client settings.", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Review_handles_removed_broken_non_object_and_unchanged_release_files()
     {
         var repo = SetupRepo(new()

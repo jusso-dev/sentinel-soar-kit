@@ -34,6 +34,7 @@ The last two go to the priority channel for a High incident and the SOC channel 
 
 ### Fixed
 
+- The plain-English comment on a pull request said nothing about a client's infrastructure parameters, and only that a setting changed. It now lists each value that changed, and warns when a client's mode is lowered, a quick win is switched off, or the network, on-call or break-glass settings change.
 - A card could be too big for Teams when names on it were long and not in Latin letters, and whoever took over a mailbox chooses the names of its inbox rules. The approval was then never asked for. Cards leave out background details to fit, and say so. The actions are always all there, on more cards if need be.
 - Teams cards and emails name the first five accounts and devices, and now say how many more there are.
 - A change request could protect `*@contoso.com`, which is everyone, or stop blocking a domain where anyone can get a site, such as `azurewebsites.net`. Both are refused now. Someone who does mean it can still edit `soar.config.json`.
