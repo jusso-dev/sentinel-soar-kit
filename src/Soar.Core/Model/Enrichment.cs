@@ -11,6 +11,9 @@ public sealed record IncidentEnrichment
 
     public IReadOnlyList<UserEnrichment> Users { get; init; } = [];
     public IReadOnlyList<SignInSummary> SignIns { get; init; } = [];
+
+    /// <summary>The sign-in names that were looked up. Somebody else having no summary means nobody asked, not that they didn't sign in. Null when not recorded.</summary>
+    public IReadOnlyList<string>? SignInsFor { get; init; }
     public IReadOnlyList<DeviceEnrichment> Devices { get; init; } = [];
     public IReadOnlyList<RelatedIncident> RelatedIncidents { get; init; } = [];
     public EmailEnrichment? Email { get; init; }

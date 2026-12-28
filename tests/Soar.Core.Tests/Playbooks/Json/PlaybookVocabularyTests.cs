@@ -127,6 +127,37 @@ public class PlaybookVocabularyTests
     }
 
     [Fact]
+    public async Task Sign_ins_of_an_account_past_the_limit_are_unknown_and_not_zero()
+    {
+        _kit.Config.Enrichment.MaxEntities = 2;
+        var incident = Fixtures.Incident("identity-high") with { Accounts = [.. Enumerable.Range(0, 3).Select(i => new AccountEntity($"user{i}@contoso.com", null))] };
+        incident = await new SignInEnrichmentSource(_kit.Hunting, _kit.Options).EnrichAsync(incident, default);
+        incident = incident with { Enrichment = incident.Enrichment! with { Sources = [SourceNames.SignIns] } };
+
+        string Failures(int user) => PlaybookFacts.Read("signIns.failures", new FactContext(incident, _kit.Config) { Account = incident.Accounts[user] }).Display;
+        Assert.Equal(["0", "0", "unknown"], [Failures(0), Failures(1), Failures(2)]);
+        Assert.Contains("Only the first 2 of 3 accounts had their sign-ins looked up.", incident.Enrichment!.Notes);
+    }
+
+    /// <summary>The alert for a reported phish has no verdict. Defender's mail tables may, for that message and no other.</summary>
+    [Theory]
+    [InlineData(null, null, null, "unknown")]
+    [InlineData(null, "m1", "Phish", "true")]
+    [InlineData(null, "M1", null, "false")]
+    [InlineData(null, "m2", "Phish", "unknown")]
+    [InlineData("Spam", null, null, "false")]
+    [InlineData("Phish", "m1", null, "true")]
+    public void An_emails_verdict_comes_from_the_alert_and_the_mail_tables(string? onAlert, string? copyId, string? onCopy, string expected)
+    {
+        static string[] Threats(string? t) => t is null ? [] : [t];
+        var mail = new MailMessageEntity("m1", Kit.AliceUpn, null, "s", Threats(onAlert), null);
+        EmailCopy[] copies = copyId is null ? [] : [new(copyId, Kit.BobUpn, null, "s", Threats(onCopy), null, new EmailAuthResult(null, null, null, null), null, false)];
+        var incident = Fixtures.Incident("phish-user-reported") with { MailMessages = [mail], Enrichment = new IncidentEnrichment { Email = new EmailEnrichment { Copies = copies } } };
+
+        Assert.Equal(expected, PlaybookFacts.Read("email.isMalicious", new FactContext(incident, new SoarOptions()) { Mail = mail }).Display);
+    }
+
+    [Fact]
     public void A_user_with_no_sign_ins_has_zero_but_only_if_we_looked()
     {
         var context = new FactContext(new IncidentContext { IncidentArmId = "x", Accounts = [new(Kit.BobUpn, null)], Enrichment = new IncidentEnrichment { Sources = [SourceNames.SignIns] } }, new SoarOptions())

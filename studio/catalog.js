@@ -940,7 +940,7 @@ globalThis.SOAR_CATALOG = {
       "name": "email.threats",
       "kind": "List",
       "scope": "Email",
-      "source": null,
+      "source": "email",
       "description": "Defender's verdicts on the email, for example Phish or Malware.",
       "example": "Phish",
       "levels": []
@@ -949,7 +949,7 @@ globalThis.SOAR_CATALOG = {
       "name": "email.isMalicious",
       "kind": "YesNo",
       "scope": "Email",
-      "source": null,
+      "source": "email",
       "description": "Defender says the email is phishing or malware.",
       "example": "true",
       "levels": []

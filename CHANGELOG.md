@@ -34,6 +34,8 @@ The last two go to the priority channel for a High incident and the SOC channel 
 
 ### Fixed
 
+- In JSON playbooks, `email.isMalicious` and `email.threats` read only the alert, which has no verdict when a person reported the email. They now use Defender's mail tables too, and are unknown rather than "no" when neither has a verdict. A playbook that uses them looks up the email first.
+- In JSON playbooks, an account past the lookup limit read as having no sign-ins and no failures. Its `signIns` facts are unknown now, so a condition on them asks a person, or skips the step, as it says in the playbook.
 - Somebody who chose "Continue anyway" on the Safe Links warning was counted as blocked, so nobody followed them up. They're now treated like anyone else who reached the page, and the comment says they went past the warning.
 - In a large phishing campaign, people who clicked could be left out without a word: only the first 200 messages and 500 clicks were looked at. Every copy is now looked at, whoever reached the page comes first, and it says so if there are too many to list.
 - A mailbox Graph can't see, such as an on-premises one, was reported as having no suspicious inbox rules. It's now named as not checked. One mailbox that can't be read also no longer hides what was found in the others.

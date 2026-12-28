@@ -175,14 +175,21 @@ public sealed class SignInEnrichmentSource(IHuntingClient hunting, Microsoft.Ext
     public async Task<IncidentContext> EnrichAsync(IncidentContext incident, CancellationToken ct)
     {
         var config = options.CurrentValue.Enrichment;
-        var query = HuntingQueries.SignIns(config.SignInTable, Upns(incident, config.MaxEntities), config.SignInLookback);
+        var all = Upns(incident, int.MaxValue);
+        var upns = all.Take(Math.Max(1, config.MaxEntities)).ToList();
+        var query = HuntingQueries.SignIns(config.SignInTable, upns, config.SignInLookback);
         var rows = await hunting.QueryAsync(query, config.SignInLookback, ct).ConfigureAwait(false);
         var summaries = rows.Select(r => new SignInSummary(
             r.Str("upn") ?? "", r.Int("SignIns"), r.Int("Failures"),
             r.Strings("Countries"), r.Strings("IpAddresses"), r.Strings("Applications"), r.Date("LastSignIn")))
             .Where(s => EntityValidator.IsUpn(s.UserPrincipalName))
             .ToList();
-        return incident.With(e => e with { SignIns = summaries });
+        return incident.With(e => e with
+        {
+            SignIns = summaries,
+            SignInsFor = upns,
+            Notes = all.Count > upns.Count ? [.. e.Notes, $"Only the first {upns.Count} of {all.Count} accounts had their sign-ins looked up."] : e.Notes,
+        });
     }
 
     private static List<string> Upns(IncidentContext incident, int max) =>

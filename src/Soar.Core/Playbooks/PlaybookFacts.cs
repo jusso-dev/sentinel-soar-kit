@@ -231,10 +231,10 @@ public static class PlaybookFacts
             c => FactValue.TextOrUnknown(SenderDomain(c.Mail?.Sender))),
         Text("email.subject", FactScope.Email, null, "The email's subject.", "Overdue invoice",
             c => c.Mail is { } m ? FactValue.Text(m.Subject) : FactValue.Unknown),
-        List("email.threats", FactScope.Email, null, "Defender's verdicts on the email, for example Phish or Malware.", "Phish",
-            c => c.Mail is { } m ? FactValue.List(m.Threats) : FactValue.Unknown),
-        YesNo("email.isMalicious", FactScope.Email, null, "Defender says the email is phishing or malware.",
-            c => c.Mail is { } m ? FactValue.YesNo(m.Threats.Any(DecisionEngine.MaliciousThreats.Contains)) : FactValue.Unknown),
+        List("email.threats", FactScope.Email, SourceNames.Email, "Defender's verdicts on the email, for example Phish or Malware.", "Phish",
+            c => Threats(c) is { } threats ? FactValue.List(threats) : FactValue.Unknown),
+        YesNo("email.isMalicious", FactScope.Email, SourceNames.Email, "Defender says the email is phishing or malware.",
+            c => Threats(c) is { } threats ? FactValue.YesNo(threats.Any(DecisionEngine.MaliciousThreats.Contains)) : FactValue.Unknown),
     ];
 
     private static readonly Dictionary<string, PlaybookFact> ByName = All.ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -314,10 +314,31 @@ public static class PlaybookFacts
         }
 
         var upn = c.Upn;
+        if (c.Enrichment!.SignInsFor is { } asked && !asked.Contains(upn, StringComparer.OrdinalIgnoreCase))
+        {
+            return FactValue.Unknown;
+        }
+
         var summary = c.Enrichment!.SignIns.FirstOrDefault(s =>
             !string.IsNullOrWhiteSpace(s.UserPrincipalName)
             && string.Equals(s.UserPrincipalName, upn, StringComparison.OrdinalIgnoreCase));
         return summary is null ? none : read(summary);
+    }
+
+    /// <summary>
+    /// Defender's verdicts on an email, from the alert and from its mail tables. When somebody reports a phish, the alert says
+    /// nothing about it and the tables do. Null when neither does: an alert with no verdict isn't a verdict of "clean".
+    /// </summary>
+    private static List<string>? Threats(FactContext c)
+    {
+        if (c.Mail is not { } mail)
+        {
+            return null;
+        }
+
+        var rows = (c.Enrichment?.Email?.Copies ?? []).Where(x => string.Equals(x.NetworkMessageId, mail.NetworkMessageId, StringComparison.OrdinalIgnoreCase)).ToList();
+        return mail.Threats.Count == 0 && rows.Count == 0 ? null
+            : [.. mail.Threats.Concat(rows.SelectMany(x => x.Threats)).Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
     private static string? SenderDomain(string? sender)
