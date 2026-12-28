@@ -51,7 +51,8 @@ public static class HuntingQueries
     /// <summary>
     /// Copies of the reported messages and near copies (DESIGN.md 7.1 step 3): the same NetworkMessageId,
     /// or the same sender and subject, or a shared URL domain or attachment hash, within the window.
-    /// Anything already removed (EmailPostDeliveryEvents) is excluded.
+    /// Anything already removed (EmailPostDeliveryEvents) is excluded, going by the last thing that happened to it: mail that
+    /// was put back in the inbox, by an undo or by an administrator, is there again.
     /// </summary>
     public static string EmailCopies(
         IReadOnlyCollection<string> networkMessageIds,
@@ -69,9 +70,10 @@ public static class HuntingQueries
         let byUrl = EmailUrlInfo | where Timestamp > since | where tolower(UrlDomain) in (domains) | project _msgId = tolower(NetworkMessageId) | distinct _msgId;
         let byFile = EmailAttachmentInfo | where Timestamp > since | where tolower(SHA256) in (hashes) | project _msgId = tolower(NetworkMessageId) | distinct _msgId;
         let removed = EmailPostDeliveryEvents | where Timestamp > since
-            | where ActionResult == "Success" and ActionType in ("Phish ZAP", "Malware ZAP", "Manual Remediation", "Moved to deleted items", "Soft delete", "Hard delete")
-            | project _msgId = tolower(NetworkMessageId), _rcpt = tolower(RecipientEmailAddress)
-            | distinct _msgId, _rcpt;
+            | where ActionResult =~ "Success" and ActionType in~ ("Phish ZAP", "Malware ZAP", "Manual remediation", "Moved to deleted items", "Soft delete", "Hard delete")
+            | summarize arg_max(Timestamp, Action, ActionType) by _msgId = tolower(NetworkMessageId), _rcpt = tolower(RecipientEmailAddress)
+            | where not(Action has "inbox" or ActionType has "inbox")
+            | project _msgId, _rcpt;
         EmailEvents
         | where Timestamp > since
         | extend _msgId = tolower(NetworkMessageId), _rcpt = tolower(RecipientEmailAddress), pair = strcat(tolower(SenderFromAddress), "\n", Subject)
@@ -96,7 +98,7 @@ public static class HuntingQueries
     /// <summary>
     /// Links, their domains, attachment hashes and sender IP addresses of the reported messages, and the hashes of attachments
     /// Defender flagged. A message that has links or attachments, and none listed, says so: the tables don't fill at the same
-    /// moment. Links come last, because there can be hundreds, and what's past the limit is cut off.
+    /// moment. So does an attachment without a hash, or a link without an address. Links come last, because there can be hundreds, and what's past the limit is cut off.
     /// </summary>
     public static string MessageArtefacts(IReadOnlyCollection<string> networkMessageIds, TimeSpan window) =>
         $"""
@@ -112,7 +114,9 @@ public static class HuntingQueries
             (files | where isnotempty(ThreatTypes) | project Kind = "flagged", Value = iff(isempty(SHA256), "no hash", tolower(SHA256))),
             (mail | project Kind = "ip", Value = iff(isnotempty(SenderIPv4), SenderIPv4, SenderIPv6)),
             (mail | where UrlCount > 0 and _msgId !in ((links | project _msgId)) | project Kind = "unlisted", Value = "links"),
-            (mail | where AttachmentCount > 0 and _msgId !in ((files | project _msgId)) | project Kind = "unlisted", Value = "attachments")
+            (mail | where AttachmentCount > 0 and _msgId !in ((files | project _msgId)) | project Kind = "unlisted", Value = "attachments"),
+            (links | where isempty(Url) | project Kind = "unlisted", Value = "links"),
+            (files | where isempty(SHA256) | project Kind = "unlisted", Value = "attachments")
         | where isnotempty(Value)
         | distinct Kind, Value
         | order by Kind asc

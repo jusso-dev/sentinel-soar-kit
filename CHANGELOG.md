@@ -93,3 +93,6 @@ The last two go to the priority channel for a High incident and the SOC channel 
 - Undo called a block that had expired, or that somebody had deleted, a failure, and offered it again every time. It's off the list now.
 - If the answer to an undo got lost, it was called failed, and for a device a second try was refused too. The kit now looks whether it was done.
 - When Defender won't release a device because it's off and hasn't been isolated yet, undo cancels the waiting isolation or app restriction. Before, it failed, and the device was isolated when it came back.
+- A phishing report could be closed as clean when Defender listed an attachment without its hash, or a link without its address. It counts as not checked now.
+- Mail that was put back in the inbox, by undo or by an administrator, counted as removed. If the same phish was reported again, that copy was left where it was and nobody was told.
+- Hunting results are read whichever way Microsoft writes the column names. Its documentation shows both `Timestamp` and `timestamp`.

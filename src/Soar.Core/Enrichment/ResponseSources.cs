@@ -67,7 +67,7 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
         if (unlisted.Count > 0)
         {
             notAllChecked = true;
-            notes.Add($"Defender says the reported mail has {string.Join(" and ", unlisted)} but hasn't listed them, so they weren't checked.");
+            notes.Add($"Defender says the reported mail has {string.Join(" and ", unlisted)} but hasn't said what they all are, so they weren't all checked.");
         }
 
         var unread = artefacts.Count(r => !IsReadable(r.Str("Kind"), r.Str("Value")));

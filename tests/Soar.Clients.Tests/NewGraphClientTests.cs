@@ -32,6 +32,7 @@ public class NewGraphClientTests
         var body = JsonNode.Parse(_stub.Requests[0].Body!)!;
         Assert.Equal(("EmailEvents | take 1", "P7D"), ((string?)body["query"], (string?)body["timespan"]));
         Assert.Equal("a@contoso.com", (string?)Assert.Single(rows)["upn"]);
+        Assert.Equal(3, (int?)rows[0]["signIns"]); // Microsoft's pages show both cases
     }
 
     [Fact]

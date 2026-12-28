@@ -394,8 +394,8 @@ public class EmailEnrichmentTests
     }
 
     [Theory]
-    [InlineData("unlisted", "links", "has links but hasn't listed them")]
-    [InlineData("unlisted", "attachments", "has attachments but hasn't listed them")]
+    [InlineData("unlisted", "links", "has links but hasn't said what they all are")]
+    [InlineData("unlisted", "attachments", "has attachments but hasn't said what they all are")]
     [InlineData("sha256", "zz", "1 link(s), attachment(s) or sender address(es)")]
     [InlineData("ip", "somewhere", "1 link(s), attachment(s) or sender address(es)")]
     [InlineData("domain", " ", "1 link(s), attachment(s) or sender address(es)")]

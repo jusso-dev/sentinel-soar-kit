@@ -97,7 +97,7 @@ public partial class KqlTests
     {
         var emailQuery = HuntingQueries.EmailCopies(["73CA4154-58D8-43D0-A890-08DC18C52E6D"], [], ["evil.example"], [], TimeSpan.FromHours(24), 0);
         Assert.Contains("project _msgId = tolower(NetworkMessageId) | distinct _msgId", emailQuery, StringComparison.Ordinal);
-        Assert.Contains("project _msgId = tolower(NetworkMessageId), _rcpt = tolower(RecipientEmailAddress)", emailQuery, StringComparison.Ordinal);
+        Assert.Contains("by _msgId = tolower(NetworkMessageId), _rcpt = tolower(RecipientEmailAddress)", emailQuery, StringComparison.Ordinal);
         Assert.Contains("join kind=leftanti removed on _msgId, _rcpt", emailQuery, StringComparison.Ordinal);
         Assert.Contains("| take 1", emailQuery, StringComparison.Ordinal);
 
@@ -105,6 +105,24 @@ public partial class KqlTests
         Assert.Contains("tolower(IncidentName) != tolower(tostring(self))", relatedQuery, StringComparison.Ordinal);
         Assert.Contains("join kind=leftouter sharing on _alertId", relatedQuery, StringComparison.Ordinal);
         Assert.Contains("join kind=leftouter sameKind on _alertId", relatedQuery, StringComparison.Ordinal);
+    }
+
+    /// <summary>Undo is a "Manual remediation" too, and after it the mail is in the inbox again.</summary>
+    [Fact]
+    public void Mail_put_back_in_the_inbox_isnt_removed()
+    {
+        var query = HuntingQueries.EmailCopies(["73CA4154-58D8-43D0-A890-08DC18C52E6D"], [], [], [], TimeSpan.FromHours(24), 5);
+        var removed = query[query.IndexOf("let removed", StringComparison.Ordinal)..query.IndexOf("EmailEvents\n", StringComparison.Ordinal)];
+        Assert.Contains("ActionType in~ (", removed, StringComparison.Ordinal);
+        Assert.Matches(@"summarize arg_max\(Timestamp, Action, ActionType\)[^|]*\| where not\(Action has ""inbox""", removed);
+    }
+
+    [Fact]
+    public void An_attachment_without_a_hash_counts_as_not_checked()
+    {
+        var query = HuntingQueries.MessageArtefacts(["73CA4154-58D8-43D0-A890-08DC18C52E6D"], TimeSpan.FromHours(24));
+        Assert.Contains("""(files | where isempty(SHA256) | project Kind = "unlisted", Value = "attachments")""", query, StringComparison.Ordinal);
+        Assert.Contains("""(links | where isempty(Url) | project Kind = "unlisted", Value = "links")""", query, StringComparison.Ordinal);
     }
 
     [Fact]
