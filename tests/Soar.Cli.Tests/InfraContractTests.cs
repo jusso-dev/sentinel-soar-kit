@@ -553,7 +553,10 @@ public sealed partial class InfraContractTests
         var respondBlock = RespondRulesArrayRx().Match(autoBicep);
         Assert.True(respondBlock.Success, "Could not locate var respondRules in infra/modules/sentinelAutomationRules.bicep.");
         var ruleItems = IndentedObjectBlockRx().Matches(respondBlock.Groups[1].Value);
-        Assert.Equal(7, ruleItems.Count);
+        // Notify has a rule of its own. Every other playbook is in this list.
+        Assert.Equal(
+            expectedPlaybooks.Except([PlaybookTypes.Notify]).Order(StringComparer.Ordinal),
+            ruleItems.Select(item => RulePropStringRx("name").Match(item.Groups[1].Value).Groups[1].Value).Order(StringComparer.Ordinal));
 
         foreach (Match item in ruleItems)
         {

@@ -46,6 +46,7 @@ Describe 'Get-PermissionMap' {
     It 'counts a quick win the config does not mention as on, like the responder does' {
         $path = New-TestConfig
         $config = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
+        $all = @($config.quickWins.Keys)
         $config.quickWins.Remove('inboxRules')
         $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $path
         $roles = & $script:Script -ConfigPath $path
@@ -53,7 +54,6 @@ Describe 'Get-PermissionMap' {
 
         $config.Remove('quickWins')
         $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $path
-        $all = 'phishing', 'enrichmentComment', 'severityNotify', 'deviceMalware', 'riskySignIn', 'inboxRules', 'riskyOAuthConsent'
         Get-RoleValue (& $script:Script -ConfigPath $path) 'Graph' | Should -Be (Get-RoleValue (& $script:Script -ConfigPath (New-TestConfig -QuickWins $all)) 'Graph')
     }
 

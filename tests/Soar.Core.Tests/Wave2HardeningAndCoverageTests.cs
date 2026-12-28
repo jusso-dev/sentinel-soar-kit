@@ -989,7 +989,9 @@ public class WorkflowAndReportsHardeningTests
         var services = new TestServiceCollection();
         services.AddSoarCore();
         Assert.Equal(ActionNames.All.Count, services.Count(d => d.ServiceType == typeof(IResponseAction)));
-        Assert.Equal(10, services.Count(d => d.ServiceType == typeof(IEnrichmentSource)));
+        Assert.Equal(
+            typeof(IEnrichmentSource).Assembly.GetTypes().Where(t => t.IsClass && !t.IsAbstract && t.IsAssignableTo(typeof(IEnrichmentSource))).Select(t => t.Name).Order(StringComparer.Ordinal),
+            services.Where(d => d.ServiceType == typeof(IEnrichmentSource)).Select(d => d.ImplementationType!.Name).Order(StringComparer.Ordinal));
     }
 
     [Fact]

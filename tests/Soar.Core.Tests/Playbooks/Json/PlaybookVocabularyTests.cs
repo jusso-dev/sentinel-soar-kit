@@ -45,15 +45,7 @@ public class PlaybookVocabularyTests
     [Fact]
     public void Every_fact_and_target_names_a_real_enrichment_source()
     {
-        IEnrichmentSource[] sources =
-        [
-            new ProtectedAccountSource(_kit.IdentityGuard, _kit.Options), new ThreatIntelEnrichmentSource(_kit.ThreatIntel),
-            new UserEnrichmentSource(_kit.Profiles, _kit.Directory, _kit.Options, _kit.Time), new SignInEnrichmentSource(_kit.Hunting, _kit.Options),
-            new DeviceEnrichmentSource(_kit.Defender, _kit.Options), new FileEnrichmentSource(_kit.Hunting), new RelatedIncidentSource(_kit.SentinelLogs, _kit.Options),
-            new EmailEnrichmentSource(_kit.Hunting, _kit.ThreatIntel, _kit.Options), new InboxRuleEnrichmentSource(_kit.MailboxRules, _kit.Options),
-            new OAuthGrantEnrichmentSource(_kit.OAuthGrants, _kit.Directory, _kit.Options),
-        ];
-        var names = sources.Select(s => s.Name).ToHashSet();
+        var names = _kit.Sources.Select(s => s.Name).ToHashSet();
         var used = PlaybookFacts.All.Select(f => f.Source).OfType<string>()
             .Concat(PlaybookActions.All.SelectMany(a => a.Sources.Concat(a.Targets.SelectMany(t => t.Sources)))).Distinct();
         Assert.All(used, s => Assert.Contains(s, names));

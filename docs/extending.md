@@ -167,7 +167,7 @@ After merging, a client admin re-runs `Grant-AppRoles.ps1` through PIM for each 
 1. Copy [`templates/playbook/fixture.json`](../templates/playbook/fixture.json) (or the nearest existing fixture) to `tests/fixtures/incidents/mfa-fatigue.json`. Give it a new `eventUniqueId` and incident ID, an alert with a name and product your `Scopes` entry matches, and the entities your plan needs. Keep it sanitised: `contoso.com` users, RFC 5737 IPs, `.example` domains.
 2. Copy [`templates/playbook/PlaybookTests.cs`](../templates/playbook/PlaybookTests.cs) to `tests/Soar.Core.Tests/Playbooks/MfaFatigueTests.cs` and assert your plan.
 3. Add an `InlineData` row for the new quick win to `QuickWinToggleTests` in `tests/Soar.Core.Tests/Playbooks/QuickWinDecisionTests.cs`.
-4. Update `Plan_snapshot_across_all_fixtures` in `tests/Soar.Core.Tests/Decisions/DecisionEngineTests.cs`. Every fixture's row gains a `respond-mfa-fatigue=…` entry and there is a row for your new fixture. The test is meant to fail until you update it deliberately: read the diff, check each count is what you intended, then paste the new values.
+4. Update `Plan_snapshot_across_all_fixtures` in `tests/Soar.Core.Tests/Decisions/DecisionEngineTests.cs`. Every fixture's row gains a `respond-mfa-fatigue=…` entry and there is a row for your new fixture. The test is meant to fail until you update it deliberately: read the diff, check each count is what you intended, then paste in the rows it prints.
 
 ### 1.7 Documentation
 
@@ -176,7 +176,6 @@ List the new playbook type in `tools/replay/ReplayApp.cs` (usage), [development.
 ### 1.8 Check locally
 
 ```sh
-export DOTNET_ROOT=$HOME/.dotnet
 dotnet build SentinelSoarKit.slnx -c Release -warnaserror
 dotnet test --project tests/Soar.Core.Tests -c Release
 dotnet test --project tests/Soar.Clients.Tests -c Release
@@ -235,7 +234,7 @@ Use this when a plan needs data the incident doesn't carry (a Graph lookup, a KQ
 3. Put what you find on `IncidentEnrichment` in `src/Soar.Core/Model/Enrichment.cs` (add a property if `Notes` isn't enough), so the plan, the card (`SoarCards`) and the comment (`IncidentCommentBuilder`) can use it.
 4. Register it with `services.AddTransient<IEnrichmentSource, YourSource>()` in `src/Soar.Core/ServiceCollectionExtensions.cs` and in the enrichment source list in `tests/Soar.Testing/Kit.cs`.
 5. Sources fail soft: an exception becomes a note and the playbook continues. Plan for missing data, and say so in a note rather than acting on a guess.
-6. To let JSON playbooks use what it finds, override `CanRun`, add the source to `SourceNames` and its facts to `PlaybookFacts.All`, list its permissions under `Sources` in `SoarPermissionMap.psd1`, and run `soar catalog`. A fact the source couldn't supply must read as unknown, never as empty or false.
+6. To let JSON playbooks use what it finds, override `CanRun`, add the source to `SourceNames` and its facts to `PlaybookFacts.All`, list its permissions under `Sources` in `SoarPermissionMap.psd1`, and run `soar catalog`. Add each fact to the table in `playbooks.md`, and its value to `Every_fact_reads_the_right_value` in `PlaybookVocabularyTests`. A fact the source couldn't supply must read as unknown, never as empty or false.
 7. KQL goes in `src/Soar.Core/Queries` and must use the escaping helpers in `Kql`; never concatenate entity values into a query.
 
 ## Checklist

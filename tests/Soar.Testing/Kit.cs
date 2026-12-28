@@ -134,7 +134,7 @@ public sealed class Kit
 
         Decisions = new DecisionEngine(Options);
         Approvals = new ApprovalValidator(Directory, Options, NullLogger<ApprovalValidator>.Instance);
-        Enrichment = new EnrichmentService(
+        Sources =
         [
             new ProtectedAccountSource(IdentityGuard, Options),
             new ThreatIntelEnrichmentSource(ThreatIntel),
@@ -146,7 +146,8 @@ public sealed class Kit
             new EmailEnrichmentSource(Hunting, ThreatIntel, Options),
             new InboxRuleEnrichmentSource(MailboxRules, Options),
             new OAuthGrantEnrichmentSource(OAuthGrants, Directory, Options),
-        ], Options, Time, NullLogger<EnrichmentService>.Instance);
+        ];
+        Enrichment = new EnrichmentService(Sources, Options, Time, NullLogger<EnrichmentService>.Instance);
         Planner = new PlaybookPlanner(Options);
         JsonPlaybooks = new JsonPlaybookService(Playbooks, Enrichment, new PlaybookLookupRunner(Hunting, SentinelLogs, NullLogger<PlaybookLookupRunner>.Instance),
             Planner, History, Options, Time, NullLogger<JsonPlaybookService>.Instance);
@@ -173,6 +174,7 @@ public sealed class Kit
     public FakeOAuthGrants OAuthGrants { get; } = new();
     public FakeNotifications Notifications { get; } = new();
     public FakeApprovalRequester ApprovalRequester { get; } = new();
+    public IReadOnlyList<IEnrichmentSource> Sources { get; }
     public EnrichmentService Enrichment { get; }
     public WeeklyReportService Reports { get; }
     public InMemoryIdempotencyStore Idempotency { get; } = new();

@@ -160,7 +160,7 @@ public class DecisionEngineTests
 
         var snapshot = Fixtures.Names.ToDictionary(n => n, n => string.Join(" | ", PlaybookTypes.All.Order(StringComparer.Ordinal).Select(p => Summary(n, p))));
 
-        Assert.Equal(new Dictionary<string, string>
+        var expected = new Dictionary<string, string>
         {
             ["breakglass"] = "notify=0a/0r/1n | respond-device=0a/0r | respond-email=0a/0r | respond-inbox-rule=0a/0r | respond-ioc=0a/0r | respond-oauth-consent=0a/0r | respond-user=2a/1r",
             ["breakglass-signin"] = "notify=0a/0r/1n | respond-device=0a/0r | respond-email=0a/0r | respond-inbox-rule=0a/0r | respond-ioc=0a/0r | respond-oauth-consent=0a/0r | respond-user=2a/1r",
@@ -178,7 +178,11 @@ public class DecisionEngineTests
             ["phish-malicious"] = "notify=0a/0r/1n | respond-device=0a/0r | respond-email=1a/0r | respond-inbox-rule=0a/0r | respond-ioc=0a/0r | respond-oauth-consent=0a/0r | respond-user=0a/0r",
             ["phish-user-reported"] = "notify=0a/0r | respond-device=0a/0r | respond-email=0a/1r | respond-inbox-rule=0a/0r | respond-ioc=0a/0r | respond-oauth-consent=0a/0r | respond-user=0a/0r",
             ["privileged-role"] = "notify=0a/0r/1n | respond-device=0a/0r | respond-email=0a/0r | respond-inbox-rule=0a/0r | respond-ioc=0a/0r | respond-oauth-consent=0a/0r | respond-user=2a/1r",
-        }, snapshot);
+        };
+
+        // In full, because xunit cuts long values short and these are meant to be read and pasted in above.
+        var changed = snapshot.Where(row => expected.GetValueOrDefault(row.Key) != row.Value).Select(row => $"            [\"{row.Key}\"] = \"{row.Value}\",");
+        Assert.True(snapshot.Count == expected.Count && !changed.Any(), $"The plans changed. If that's what you meant, these are the new rows:\n{string.Join('\n', changed)}");
     }
 }
 
