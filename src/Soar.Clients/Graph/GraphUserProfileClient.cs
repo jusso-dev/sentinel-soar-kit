@@ -30,7 +30,7 @@ public sealed class GraphUserProfileClient(HttpClient http) : JsonApiClient(http
             Str(node, "displayName"),
             Str(node, "department"),
             Str(node, "jobTitle"),
-            Bool(node, "accountEnabled") ?? false);
+            Bool(node, "accountEnabled") ?? throw new ApiException("Graph user has no accountEnabled."));
     }
 
     public async Task<string?> GetRiskLevelAsync(string userId, CancellationToken ct)

@@ -49,7 +49,7 @@ public sealed class GraphOAuthGrantClient(HttpClient http) : JsonApiClient(http,
         for (var pageNumber = 0; next is not null; pageNumber++)
         {
             var page = await GetAsync(next, ct).ConfigureAwait(false);
-            grants.AddRange(Items(page, "value").OfType<JsonObject>().Select(g => new OAuthGrant(
+            grants.AddRange(RequiredRows(page, "value").Select(g => new OAuthGrant(
                 Str(g, "id") ?? "",
                 Str(g, "clientId") ?? "",
                 Str(g, "consentType") ?? "",

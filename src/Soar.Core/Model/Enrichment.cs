@@ -142,7 +142,10 @@ public sealed record EmailEnrichment
     /// <summary>True when the search found more copies than the cap, so <see cref="Copies"/> is incomplete.</summary>
     public bool CopiesTruncated { get; init; }
 
-    /// <summary>True when the reported messages had too many links and attachments to check them all.</summary>
+    /// <summary>Emails the search found and couldn't read, so they aren't in <see cref="Copies"/>.</summary>
+    public int UnreadCopies { get; init; }
+
+    /// <summary>True when not every link and attachment on the reported messages was checked: too many, not listed yet, or unreadable.</summary>
     public bool ArtefactsTruncated { get; init; }
 
     /// <summary>Attachments on the reported messages that Defender or threat intelligence flagged.</summary>

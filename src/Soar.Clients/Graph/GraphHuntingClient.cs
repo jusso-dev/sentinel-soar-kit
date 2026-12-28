@@ -21,6 +21,7 @@ public sealed class GraphHuntingClient(HttpClient http) : JsonApiClient(http, "G
             Query = query,
             Timespan = XmlConvert.ToString(timespan),
         }, ct).ConfigureAwait(false);
-        return [.. Items(node, "results").OfType<JsonObject>()];
+        // No rows is an empty list. Without the list, "nothing found" isn't known, and a phishing report could be called clean on it.
+        return [.. RequiredRows(node, "results")];
     }
 }

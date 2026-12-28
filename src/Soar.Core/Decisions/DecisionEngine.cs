@@ -250,7 +250,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         }
 
         // Clean: no malicious verdict, no TI match, authentication passed on every reported message, no flagged clicks, and copy search wasn't truncated.
-        if (!malicious && !tiMatch && tiChecked && authPassed && clicksKnownClean && email is { CopiesTruncated: false, ArtefactsTruncated: false, FlaggedAttachments: 0 })
+        if (!malicious && !tiMatch && tiChecked && authPassed && clicksKnownClean && email is { CopiesTruncated: false, UnreadCopies: 0, ArtefactsTruncated: false, FlaggedAttachments: 0 })
         {
             ctx.Labels.Add(IncidentLabels.Clean);
             ctx.Notes.Add("Clean: no malicious Defender verdict, no threat intel match, authentication passed, no flagged clicks.");

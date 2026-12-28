@@ -328,7 +328,7 @@ public class EmailEnrichmentTests
         Assert.True(email.Copies[1].IsNearCopy);
         Assert.True(email.ClicksChecked);
         Assert.True(Assert.Single(email.Clicks).Reached);
-        Assert.Equal(0, email.UnattributedClicks);
+        Assert.Equal((0, 1), (email.UnattributedClicks, email.UnreadCopies));
         Assert.Contains(incident.Enrichment.Notes, n => n.StartsWith("1 email(s) had a recipient or message ID", StringComparison.Ordinal));
 
         var copyQuery = _kit.Hunting.Queries.Single(q => q.Query.Contains("EmailEvents\n", StringComparison.Ordinal) || q.Query.Contains("\nEmailEvents", StringComparison.Ordinal)).Query;
@@ -378,6 +378,34 @@ public class EmailEnrichmentTests
         _kit.ThreatIntel.Known.Add(host);
         var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
         Assert.Contains(host, incident.Enrichment!.ThreatIntelMatches);
+    }
+
+    [Theory]
+    [InlineData("https://contoso.com/sites/x/invoice.aspx?id=1", "https://contoso.com/sites/x/invoice.aspx?id=1")]
+    [InlineData("https://files.example/pay/", "https://files.example/pay")]
+    public async Task One_bad_page_is_found_on_a_host_that_isnt_bad(string link, string known)
+    {
+        // The first is on the client's own domain, which is on the allowlist.
+        Artefacts(("domain", new Uri(link).Host), ("url", link), ("url", "mailto:someone@files.example"));
+        _kit.ThreatIntel.Known.Add(known);
+        var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
+        Assert.Equal([known], incident.Enrichment!.ThreatIntelMatches);
+        Assert.False(incident.Enrichment.Email!.ArtefactsTruncated);
+    }
+
+    [Theory]
+    [InlineData("unlisted", "links", "has links but hasn't listed them")]
+    [InlineData("unlisted", "attachments", "has attachments but hasn't listed them")]
+    [InlineData("sha256", "zz", "1 link(s), attachment(s) or sender address(es)")]
+    [InlineData("ip", "somewhere", "1 link(s), attachment(s) or sender address(es)")]
+    [InlineData("domain", " ", "1 link(s), attachment(s) or sender address(es)")]
+    [InlineData("new kind", "x", "1 link(s), attachment(s) or sender address(es)")]
+    public async Task What_couldnt_be_checked_is_noted_and_counts(string kind, string value, string note)
+    {
+        Artefacts(("domain", "files.example"), (kind, value));
+        var incident = await _kit.Enrichment.EnrichAsync(Fixtures.Incident("phish-malicious"), PlaybookTypes.RespondEmail, default);
+        Assert.True(incident.Enrichment!.Email!.ArtefactsTruncated);
+        Assert.Contains(incident.Enrichment.Notes, n => n.Contains(note, StringComparison.Ordinal));
     }
 
     [Fact]

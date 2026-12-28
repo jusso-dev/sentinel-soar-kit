@@ -397,7 +397,8 @@ Justin rates phishing as the biggest win: it comes up often and the response is 
 2. **Enrich** (all Microsoft data, section 5.4), through `runHuntingQuery`:
    - `EmailEvents`: sender address and domain, sender IP, authentication results (SPF, DKIM, DMARC), delivery action and location, `ThreatTypes`, `DetectionMethods`.
    - `EmailUrlInfo` and `EmailAttachmentInfo`: URLs, domains, file names, hashes, and their threat verdicts. Detonation results come through Defender's own verdicts (Safe Links and Safe Attachments), not our own sandboxing.
-   - `ThreatIntelIndicators`: matches on sender domain, sender IP, URL domains and attachment hashes.
+   - `ThreatIntelIndicators`: matches on sender address and domain, sender IP, full URLs, URL domains and attachment hashes.
+   - `UrlCount` and `AttachmentCount` in `EmailEvents`: a message that has links or attachments, and none listed yet, is never clean.
    - The AIR investigation for the reported message, if one exists, and its verdict.
 3. **Find every copy.** Query `EmailEvents` for the same `NetworkMessageId`, and for "near copies" (same sender and subject, or a URL domain or attachment hash in common) across the last 7 days. Exclude anything already removed, using `EmailPostDeliveryEvents` to spot ZAP and manual removals.
 4. **Decide:**

@@ -4,7 +4,9 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Soar.Clients.Defender;
 using Soar.Clients.Graph;
+using Soar.Clients.Http;
 using Soar.Core.Approvals;
+using Soar.Core.Enrichment;
 using Soar.Core.Guards;
 using Soar.Core.Model;
 using Soar.Core.Options;
@@ -95,6 +97,70 @@ public class DamagedReplyTests
         }
     }
 
+    private const string Reported = "5f1c0e2a-7b3d-4c8e-9a10-2b3c4d5e6f70";
+
+    /// <summary>What's wrong with a mail somebody reported, and the replies that say so.</summary>
+    public static TheoryData<string, string[]> BadMail() => new()
+    {
+        { "nothing", [] },
+        { "a link to a known bad host", ["\"unlisted\"", """{"results":[{"Kind":"domain","Value":"evil.example"},{"Kind":"ip","Value":"203.0.113.9"}]}"""] },
+        { "a known bad page on an ordinary host", ["\"unlisted\"", """{"results":[{"Kind":"domain","Value":"files.example"},{"Kind":"url","Value":"https://files.example/evil"}]}"""] },
+        { "an attachment Defender flagged", ["\"unlisted\"", """{"results":[{"Kind":"flagged","Value":"no hash"}]}"""] },
+        { "links that aren't listed yet", ["\"unlisted\"", """{"results":[{"Kind":"unlisted","Value":"links"}]}"""] },
+        { "somebody clicked a flagged link", ["UrlClickEvents", """{"results":[{"AccountUpn":"","Url":"https://x.example/","ActionType":"ClickAllowed","ThreatTypes":"Phish"}]}"""] },
+        { "failed authentication", ["EmailPostDeliveryEvents", Copies("fail")] },
+    };
+
+    private static string Copies(string auth) => $$"""
+        {"results":[{"NetworkMessageId":"{{Reported}}","RecipientEmailAddress":"carol@contoso.com","SenderFromAddress":"newsletter@marketing.example","Subject":"Your account","ThreatTypes":"","LatestDeliveryLocation":"Inbox","Spf":"{{auth}}","Dkim":"{{auth}}","Dmarc":"{{auth}}","CompAuth":"{{auth}}","IsNearCopy":false}]}
+        """;
+
+    /// <summary>A clean report is closed without anybody looking at it, so nothing that's missing may read as clean.</summary>
+    [Theory]
+    [MemberData(nameof(BadMail))]
+    public async Task Bad_mail_is_never_called_clean_when_a_reply_is_damaged(string what, string[] answers)
+    {
+        var replies = Replies([.. answers, "\"unlisted\"", """{"results":[{"Kind":"domain","Value":"marketing.example"}]}""", "EmailPostDeliveryEvents", Copies("pass"), "UrlClickEvents", """{"results":[]}"""]);
+        Assert.Equal(what == "nothing", await IsCleanAsync(replies));
+        if (what == "nothing")
+        {
+            return;
+        }
+
+        foreach (var (damage, damaged) in Damage(replies))
+        {
+            // A number is read as its text, so this is another link rather than a damaged one.
+            if (!damage.EndsWith("Value = 7", StringComparison.Ordinal))
+            {
+                Assert.False(await IsCleanAsync(damaged), $"{what}: {damage}");
+            }
+        }
+    }
+
+    private static async Task<bool> IsCleanAsync(List<(string Url, JsonNode Answer)> replies)
+    {
+        var kit = new Kit();
+        kit.ThreatIntel.Known.UnionWith(["evil.example", "https://files.example/evil"]);
+        var enrichment = new EnrichmentService([new ThreatIntelEnrichmentSource(kit.ThreatIntel), new EmailEnrichmentSource(new GraphHuntingClient(Http(replies)), kit.ThreatIntel, kit.Options)],
+            kit.Options, kit.Time, NullLogger<EnrichmentService>.Instance);
+        var incident = await enrichment.EnrichAsync(Fixtures.Incident("phish-user-reported"), PlaybookTypes.RespondEmail, default);
+        return kit.Decisions.Plan(incident, PlaybookTypes.RespondEmail).Labels.Contains(IncidentLabels.Clean);
+    }
+
+    /// <summary>"No consents", "no rules" and "no rows" are answers. A reply without the list isn't one.</summary>
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"value":null,"results":null}""")]
+    [InlineData("""{"value":[null],"results":[null]}""")]
+    [InlineData("""{"value":["x"],"results":["x"]}""")]
+    public async Task A_reply_without_its_list_is_an_error_and_not_an_empty_list(string reply)
+    {
+        var http = Http([("/", JsonNode.Parse(reply)!)]);
+        await Assert.ThrowsAsync<ApiException>(() => new GraphHuntingClient(http).QueryAsync("T", TimeSpan.FromDays(1), default));
+        await Assert.ThrowsAsync<ApiException>(() => new GraphMailboxRuleClient(http).ListInboxRulesAsync("u1", default));
+        await Assert.ThrowsAsync<ApiException>(() => new GraphOAuthGrantClient(http).ListGrantsForClientAsync("sp1", default));
+    }
+
     private static readonly TestOptionsMonitor<SoarOptions> Options = new(Config);
 
     private static GraphUserDirectory Directory(List<(string Url, JsonNode Answer)> replies) => new(Http(replies));
@@ -148,15 +214,17 @@ public class DamagedReplyTests
 
     private sealed class Canned(List<(string Url, JsonNode Answer)> replies) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            // Every hunting query has the same address, so what it asks counts too.
+            var body = request.Content is null ? "" : JsonNode.Parse(await request.Content.ReadAsStringAsync(cancellationToken))!["query"]?.ToString();
             // The user itself matches every address about them, so it comes last.
-            var (_, answer) = replies.OrderBy(r => r.Url == "users/").First(r => request.RequestUri!.ToString().Contains(r.Url, StringComparison.Ordinal));
-            return Task.FromResult(new HttpResponseMessage(answer is JsonObject o && o.ContainsKey("error") ? HttpStatusCode.BadRequest : HttpStatusCode.OK)
+            var (_, answer) = replies.OrderBy(r => r.Url == "users/").First(r => (request.RequestUri + body).Contains(r.Url, StringComparison.Ordinal));
+            return new HttpResponseMessage(answer is JsonObject o && o.ContainsKey("error") ? HttpStatusCode.BadRequest : HttpStatusCode.OK)
             {
                 RequestMessage = request,
                 Content = new StringContent(answer.ToJsonString(), Encoding.UTF8, "application/json"),
-            });
+            };
         }
     }
 }

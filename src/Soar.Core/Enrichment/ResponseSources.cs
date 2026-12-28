@@ -53,10 +53,28 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
             .Where(EntityValidator.IsSha256).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var senderIps = artefacts.Where(r => r.Str("Kind") == "ip").Select(r => r.Str("Value")).OfType<string>()
             .Where(EntityValidator.IsIpAddress).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var artefactsTruncated = artefacts.Count > HuntingQueries.MaxArtefacts;
-        if (artefactsTruncated)
+        // The whole address as well: threat intelligence often knows one page on a host that everybody uses, or that's on the
+        // allowlist. It writes the same address with and without the last slash.
+        var links = artefacts.Where(r => r.Str("Kind") == "url").Select(r => r.Str("Value")).OfType<string>()
+            .Where(u => u.StartsWith("http", StringComparison.OrdinalIgnoreCase)).SelectMany(u => new[] { u, u.TrimEnd('/') });
+        var notAllChecked = artefacts.Count > HuntingQueries.MaxArtefacts;
+        if (notAllChecked)
         {
             notes.Add($"The reported mail has more than {HuntingQueries.MaxArtefacts} links and attachments, so they weren't all checked.");
+        }
+
+        var unlisted = artefacts.Where(r => r.Str("Kind") == "unlisted").Select(r => r.Str("Value")).OfType<string>().Distinct().Order(StringComparer.Ordinal).Reverse().ToList();
+        if (unlisted.Count > 0)
+        {
+            notAllChecked = true;
+            notes.Add($"Defender says the reported mail has {string.Join(" and ", unlisted)} but hasn't listed them, so they weren't checked.");
+        }
+
+        var unread = artefacts.Count(r => !IsReadable(r.Str("Kind"), r.Str("Value")));
+        if (unread > 0)
+        {
+            notAllChecked = true;
+            notes.Add($"{unread} link(s), attachment(s) or sender address(es) of the reported mail couldn't be read, so they weren't checked.");
         }
 
         var pairs = incident.MailMessages.Where(m => m.Sender is not null && !string.IsNullOrWhiteSpace(m.Subject))
@@ -81,9 +99,10 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
             })
             .Where(c => EntityValidator.IsNetworkMessageId(c.NetworkMessageId) && EntityValidator.IsEmailAddress(c.Recipient))
             .ToList();
-        if (rows.Count > copies.Count)
+        var unreadCopies = rows.Count - copies.Count;
+        if (unreadCopies > 0)
         {
-            notes.Add($"{rows.Count - copies.Count} email(s) had a recipient or message ID that couldn't be read, so they aren't covered. Look for them in Explorer.");
+            notes.Add($"{unreadCopies} email(s) had a recipient or message ID that couldn't be read, so they aren't covered. Look for them in Explorer.");
         }
 
         // Detect truncation from raw rows before filtering invalid entries so a dropped row can't hide a capped query.
@@ -96,7 +115,7 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
 
         // 3. Threat intel on the hosts the message links to, attachment hashes and sender addresses (DESIGN.md 7.1), which the
         // incident entities often don't carry. A failure here fails the source, so "clean" can't be claimed without it.
-        List<string> toCheck = [.. senderIps.Concat(hosts).Concat(hashes).Distinct(StringComparer.OrdinalIgnoreCase)];
+        List<string> toCheck = [.. senderIps.Concat(hosts).Concat(hashes).Concat(links).Distinct(StringComparer.OrdinalIgnoreCase)];
         IReadOnlySet<string> tiHits = toCheck.Count == 0
             ? new HashSet<string>()
             : await threatIntel.FindMatchesAsync(toCheck, ct).ConfigureAwait(false);
@@ -175,11 +194,19 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
 
         return incident.With(e => e with
         {
-            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked, UnattributedClicks = unattributed, ClicksTruncated = clicksTruncated, CopiesTruncated = truncated, ArtefactsTruncated = artefactsTruncated, FlaggedAttachments = allFlagged.Count, OpensChecked = opensChecked, Opened = opened },
+            Email = new EmailEnrichment { Copies = copies, Clicks = clicks, ClicksChecked = clicksChecked, UnattributedClicks = unattributed, ClicksTruncated = clicksTruncated, CopiesTruncated = truncated, UnreadCopies = unreadCopies, ArtefactsTruncated = notAllChecked, FlaggedAttachments = allFlagged.Count, OpensChecked = opensChecked, Opened = opened },
             ThreatIntelMatches = [.. e.ThreatIntelMatches.Concat(toCheck.Where(tiHits.Contains)).Distinct(StringComparer.OrdinalIgnoreCase)],
             Notes = [.. e.Notes, .. notes],
         });
     }
+
+    private static bool IsReadable(string? kind, string? value) => !string.IsNullOrWhiteSpace(value) && kind switch
+    {
+        "domain" or "url" or "flagged" or "unlisted" => true,
+        "sha256" => EntityValidator.IsSha256(value),
+        "ip" => EntityValidator.IsIpAddress(value),
+        _ => false,
+    };
 
     internal static List<string> SplitThreats(string? value) =>
         string.IsNullOrWhiteSpace(value) ? [] : [.. value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];

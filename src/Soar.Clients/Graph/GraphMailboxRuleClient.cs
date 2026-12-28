@@ -19,7 +19,7 @@ public sealed class GraphMailboxRuleClient(HttpClient http) : JsonApiClient(http
         {
             // A 404 is an error too: Graph can't see the mailbox (it's on-premises, or has no licence), which isn't "no rules".
             var page = await GetAsync(next, ct).ConfigureAwait(false);
-            rules.AddRange(RequiredItems(page, "value").OfType<JsonObject>().Select(Map));
+            rules.AddRange(RequiredRows(page, "value").Select(Map));
             next = NextPage(page, visited, pageNumber, MaxPages);
         }
 

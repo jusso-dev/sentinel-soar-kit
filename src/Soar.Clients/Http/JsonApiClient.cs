@@ -195,6 +195,10 @@ public abstract class JsonApiClient(HttpClient http, string apiName)
             ? throw new ApiException($"Unexpected response: '{property}' is missing.")
             : Items(node, property);
 
+    /// <summary>The rows of a list that has to be there. One that can't be read isn't skipped: it could be the one that matters.</summary>
+    protected static IEnumerable<JsonObject> RequiredRows(JsonNode? node, string property) =>
+        RequiredItems(node, property).Select(r => r as JsonObject ?? throw new ApiException($"Unexpected response: '{property}' has something other than an object in it."));
+
     protected static string? Str(JsonNode? node) =>
         node is null ? null
         : node is JsonValue value && value.TryGetValue<string>(out var text) ? text

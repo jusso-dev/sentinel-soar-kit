@@ -489,6 +489,7 @@ public class PhishingDecisionTests
     [InlineData("clicker-unknown")]
     [InlineData("too-many-clicks")]
     [InlineData("too-many-links")]
+    [InlineData("unread-copy")]
     [InlineData("flagged-attachment")]
     [InlineData("no-copy-data")]
     public void Not_clean_without_full_evidence(string variant)
@@ -501,6 +502,7 @@ public class PhishingDecisionTests
             "too-many-clicks" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true, ClicksTruncated = true },
             "flagged-attachment" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true, FlaggedAttachments = 1 },
             "too-many-links" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true, ArtefactsTruncated = true },
+            "unread-copy" => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true, UnreadCopies = 1 },
             "no-copy-data" => new EmailEnrichment { ClicksChecked = true },
             _ => new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true },
         };

@@ -91,23 +91,31 @@ public static class HuntingQueries
     /// Links, attachments and sender addresses read from the reported messages. The query returns one more when there are
     /// more, so the caller can tell: the sender decides how many links there are to hide a bad one among.
     /// </summary>
-    public const int MaxArtefacts = 300;
+    public const int MaxArtefacts = 1000;
 
     /// <summary>
-    /// URL domains, attachment hashes and sender IP addresses of the reported messages, and the hashes of attachments Defender
-    /// flagged.
+    /// Links, their domains, attachment hashes and sender IP addresses of the reported messages, and the hashes of attachments
+    /// Defender flagged. A message that has links or attachments, and none listed, says so: the tables don't fill at the same
+    /// moment. Links come last, because there can be hundreds, and what's past the limit is cut off.
     /// </summary>
     public static string MessageArtefacts(IReadOnlyCollection<string> networkMessageIds, TimeSpan window) =>
         $"""
         {Kql.Let("ids", networkMessageIds.Select(i => i.ToLowerInvariant()).ToArray())}
         let since = ago({Kql.Minutes(window)});
+        let links = EmailUrlInfo | where Timestamp > since | extend _msgId = tolower(NetworkMessageId) | where _msgId in (ids);
+        let files = EmailAttachmentInfo | where Timestamp > since | extend _msgId = tolower(NetworkMessageId) | where _msgId in (ids);
+        let mail = EmailEvents | where Timestamp > since | extend _msgId = tolower(NetworkMessageId) | where _msgId in (ids);
         union
-            (EmailUrlInfo | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | project Kind = "domain", Value = tolower(UrlDomain)),
-            (EmailAttachmentInfo | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | project Kind = "sha256", Value = tolower(SHA256)),
-            (EmailAttachmentInfo | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | where isnotempty(ThreatTypes) | project Kind = "flagged", Value = iff(isempty(SHA256), "no hash", tolower(SHA256))),
-            (EmailEvents | where Timestamp > since | where tolower(NetworkMessageId) in (ids) | project Kind = "ip", Value = iff(isnotempty(SenderIPv4), SenderIPv4, SenderIPv6))
+            (links | project Kind = "domain", Value = tolower(UrlDomain)),
+            (links | project Kind = "url", Value = Url),
+            (files | project Kind = "sha256", Value = tolower(SHA256)),
+            (files | where isnotempty(ThreatTypes) | project Kind = "flagged", Value = iff(isempty(SHA256), "no hash", tolower(SHA256))),
+            (mail | project Kind = "ip", Value = iff(isnotempty(SenderIPv4), SenderIPv4, SenderIPv6)),
+            (mail | where UrlCount > 0 and _msgId !in ((links | project _msgId)) | project Kind = "unlisted", Value = "links"),
+            (mail | where AttachmentCount > 0 and _msgId !in ((files | project _msgId)) | project Kind = "unlisted", Value = "attachments")
         | where isnotempty(Value)
         | distinct Kind, Value
+        | order by Kind asc
         | take {(MaxArtefacts + 1).ToString(CultureInfo.InvariantCulture)}
         """;
 
