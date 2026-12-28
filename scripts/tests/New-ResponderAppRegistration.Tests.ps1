@@ -38,6 +38,16 @@ Describe 'New-ResponderAppRegistration' {
         $result.InvokeRoleId | Should -Be $role[0].id
     }
 
+    It 'prints settings that can be pasted into soar.config.json as they are' {
+        $global:SoarTestPrinted = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Host { $global:SoarTestPrinted.Add("$Object") }
+        $result = & $script:Script @script:P
+        $global:SoarTestPrinted | Should -Contain 'Add to clients/contoso/soar.config.json, under "deployment":'
+        $settings = '{' + (($global:SoarTestPrinted | Where-Object { $_ -like '*responderApp*:*' }) -join '') + '}' | ConvertFrom-Json
+        $settings.responderAppClientId | Should -Be $result.ResponderAppClientId
+        $settings.responderAppIdUri | Should -Be 'api://soar-responder-contoso'
+    }
+
     It 'is idempotent: a second run changes nothing and keeps the role ID' {
         $first = & $script:Script @script:P
         $writes = $global:SoarTestDir.Writes.Count

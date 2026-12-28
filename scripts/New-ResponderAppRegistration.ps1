@@ -208,9 +208,9 @@ $result = [pscustomobject]@{
 
 if (-not $AsJson) {
     Write-Host ''
-    Write-Host "Add to clients/$Client/soar.config.json, under \"deployment\":"
-    Write-Host "  \"responderAppClientId\": \"$appId\","
-    Write-Host "  \"responderAppIdUri\": \"$uri\""
+    Write-Host "Add to clients/$Client/soar.config.json, under `"deployment`":"
+    Write-Host "  `"responderAppClientId`": `"$appId`","
+    Write-Host "  `"responderAppIdUri`": `"$uri`""
     Write-Host ''
     Write-Host "Next: Grant-AppRoles.ps1 -ResponderAppClientId $appId (gives the Logic App identity $roleValue)."
     return $result
