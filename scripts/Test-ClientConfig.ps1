@@ -13,6 +13,8 @@
       - a value the responder can't read, or reads as something else. It would skip an address range or a domain like
         *.acme.example, so something meant to be on the allowlist could be blocked. It would take 24:00:00 for 24 days.
         A date or duration that doesn't exist stops it from starting work on any incident.
+    Also refuses a client's params.<environment>.bicepparam that was copied from an older template and doesn't read a
+    setting the template reads now: the setting would be accepted and do nothing.
     Also checks clients/*/release.json against schemas/release.schema.json, and that a client with two environments says
     which one handles incidents.
 .PARAMETER Root
@@ -186,6 +188,35 @@ function Find-UnusableValue {
     }
 }
 
+function Get-ParameterLine {
+    # name -> value of each "param x = y" in a .bicepparam.
+    param([string] $Path)
+
+    $found = [ordered]@{}
+    foreach ($m in [regex]::Matches((Get-Content -LiteralPath $Path -Raw), '(?m)^param[ \t]+(\w+)[ \t]*=[ \t]*(.*?)[ \t\r]*$')) { $found[$m.Groups[1].Value] = $m.Groups[2].Value }
+    return $found
+}
+
+function Find-IgnoredSetting {
+    # What the template's parameter file takes from soar.config.json, and this client's older copy doesn't. Only what this
+    # release's main.bicep knows: during a deployment the template can be newer than the release.
+    param([System.IO.DirectoryInfo] $Folder)
+
+    $bicep = Join-Path $Root 'infra/main.bicep'
+    if ($Folder.Name -eq '_template' -or -not (Test-Path -LiteralPath $bicep)) { return }
+    $known = @([regex]::Matches((Get-Content -LiteralPath $bicep -Raw), '(?m)^param[ \t]+(\w+)') | ForEach-Object { $_.Groups[1].Value })
+    foreach ($file in Get-ChildItem -LiteralPath $Folder.FullName -Filter 'params.*.bicepparam') {
+        $template = Join-Path $clientsDir "_template/$($file.Name)"
+        if (-not (Test-Path -LiteralPath $template)) { continue }
+        $now = Get-ParameterLine $template
+        $theirs = Get-ParameterLine $file.FullName
+        $missing = @($now.Keys | Where-Object { $_ -in $known -and -not $theirs.Contains($_) -and $now[$_] -match '\b(config|deployment|network)\b' })
+        if ($missing.Count -gt 0) {
+            "$($file.Name) is from an older template and doesn't read $($missing -join ', '), so what soar.config.json says about that is ignored. Copy the file from clients/_template again: there's nothing in it to edit"
+        }
+    }
+}
+
 $schema = Join-Path $Root 'schemas/soar.config.schema.json'
 $clientsDir = Join-Path $Root 'clients'
 $searchRoot = $Client ? (Join-Path $clientsDir $Client) : $clientsDir
@@ -231,6 +262,11 @@ foreach ($file in $files) {
             $valid = $false
             $problems += "$($left.Count) template value(s) still to fill in:"
             $problems += $left | ForEach-Object { "  $_" }
+        }
+        $ignored = @(Find-IgnoredSetting $file.Directory)
+        if ($ignored.Count -gt 0) {
+            $valid = $false
+            $problems += $ignored
         }
     }
 

@@ -226,6 +226,26 @@ Describe 'Test-ClientConfig' {
         $out | Should -Match $Say
     }
 
+    It 'parameter file <What>: exit <Exit>' -ForEach @(
+        @{ What = 'as in the template'; Without = $null; Known = $true; Exit = 0 }
+        # Both environments would handle every incident, whatever incidentsHandledBy says.
+        @{ What = 'without handlesIncidents'; Without = 'handlesIncidents'; Known = $true; Exit = 1 }
+        @{ What = 'without a line that reads no setting'; Without = 'runnerRepoUrl'; Known = $true; Exit = 0 }
+        @{ What = 'without what this release does not know yet'; Without = 'handlesIncidents'; Known = $false; Exit = 0 }
+    ) {
+        $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c }
+        $null = New-Item -ItemType Directory -Force (Join-Path $root 'infra'), (Join-Path $root 'clients/_template')
+        Copy-Item (Join-Path $script:RepoRoot 'clients/_template/params.*.bicepparam') (Join-Path $root 'clients/_template')
+        $bicep = Get-Content (Join-Path $script:RepoRoot 'infra/main.bicep')
+        Set-Content (Join-Path $root 'infra/main.bicep') ($Known ? $bicep : ($bicep | Where-Object { $_ -notmatch "^param $Without\b" }))
+        foreach ($name in 'params.pilot.bicepparam', 'params.prod.bicepparam') {
+            Get-Content (Join-Path $script:RepoRoot "clients/_template/$name") | Where-Object { -not $Without -or $_ -notmatch "^param $Without\b" } | Set-Content (Join-Path $root "clients/acme/$name")
+        }
+        $out = & $script:Script -Root $root -Client acme 6>&1 | Out-String
+        $LASTEXITCODE | Should -Be $Exit
+        if ($Exit) { $out | Should -Match "params.pilot.bicepparam is from an older template and doesn't read handlesIncidents" }
+    }
+
     It 'fails closed when Test-Json says no without saying why' {
         Mock Test-Json { $false }
         $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c }
