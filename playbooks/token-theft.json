@@ -29,7 +29,7 @@
     },
     {
       "do": "notify-teams",
-      "with": { "message": "Possible stolen session for {{user.name}}. They have been signed out. Check the approval card.", "priority": true }
+      "with": { "message": "Possible stolen session for {{user.name}}. The incident's comment says whether they were signed out. If there's an approval card, answer it now.", "priority": true }
     }
   ],
   "limits": { "approvalMinutes": 30 },

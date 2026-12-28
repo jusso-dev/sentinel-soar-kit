@@ -38,7 +38,7 @@
     },
     {
       "do": "notify-teams",
-      "with": { "message": "Possible ransomware on {{device.name}}. Approve isolation now.", "priority": true }
+      "with": { "message": "Possible ransomware on {{device.name}}. If there's an approval card to isolate it, answer it now. If not, isolate it in the Defender portal.", "priority": true }
     }
   ],
   "limits": { "approvalMinutes": 15 },

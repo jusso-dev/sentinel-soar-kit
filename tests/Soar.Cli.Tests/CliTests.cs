@@ -166,6 +166,19 @@ public sealed class CliTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// A card goes out whatever became of the other steps: in DryRun, before an approval, and for a protected account that's never
+    /// touched. One that says "they have been signed out" is then wrong when it matters most.
+    /// </summary>
+    [Fact]
+    public void Library_cards_dont_say_an_action_was_done()
+    {
+        var cards = Soar.Cli.PlaybookRepo.Load(RepoRoot()).Library.SelectMany(p => p.Playbook!.Steps.Where(s => s.Do == Soar.Core.Model.ActionNames.NotifyTeams)
+            .Select(s => (p.Id, Message: s.With["message"][0]))).ToList();
+        Assert.NotEmpty(cards);
+        Assert.All(cards, c => Assert.DoesNotMatch(@"(?i)\b(has|have|had|was|is|are) (now |already )?(been )?(signed out|isolated|disabled|blocked|quarantined|deleted|removed|revoked|contained)\b", c.Message));
+    }
+
     /// <summary>Monitoring alert log filters and analytics rule OAuth scopes must stay in sync with C# code.</summary>
     [Fact]
     public void Bicep_alerts_and_high_risk_scopes_match_code()
