@@ -104,6 +104,22 @@ function Test-Schedule {
     return $true
 }
 
+function Find-InvisibleText {
+    # "path: value" for text with a character nobody sees in it. Names copied from Teams or Word often have one, and then a
+    # protected account or an allowed domain matches nothing.
+    param([object] $Node, [string] $Path)
+
+    if ($Node -is [System.Collections.IDictionary]) {
+        foreach ($key in $Node.Keys) { Find-InvisibleText -Node $Node[$key] -Path ($Path ? "$Path.$key" : $key) }
+    }
+    elseif ($Node -is [System.Collections.IList]) {
+        for ($i = 0; $i -lt $Node.Count; $i++) { Find-InvisibleText -Node $Node[$i] -Path "$Path[$i]" }
+    }
+    elseif ($Node -is [string] -and $Node -match '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}-[ ]]') {
+        "$Path`: '$Node' has an invisible character in it (U+$('{0:X4}' -f [int]$Matches[0][0])), so it would never match. Type it again instead of pasting it"
+    }
+}
+
 function Find-UnusableValue {
     # Values the schema allows and the responder can't use as they were meant. One line for each.
     param([System.Collections.IDictionary] $Config)
@@ -196,7 +212,7 @@ foreach ($file in $files) {
 
     if ($valid) {
         $config = $json | ConvertFrom-Json -AsHashtable
-        $unusable = @(Find-UnusableValue $config)
+        $unusable = @(Find-InvisibleText $config '') + @(Find-UnusableValue $config)
         $problems += $unusable
         $valid = $unusable.Count -eq 0
     }

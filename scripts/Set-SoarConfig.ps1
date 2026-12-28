@@ -68,8 +68,9 @@ $ErrorActionPreference = 'Stop'
 $path = Join-Path $Root "clients/$Client/soar.config.json"
 if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "There's no client called '$Client'." }
 $config = Read-SoarJson -Path $path
-$Value = "$Value".Trim()
-$Owner = "$Owner".Trim()
+# Names pasted from Teams or Word often bring along characters nobody sees, and a name with one in it protects nobody.
+$Value = ("$Value" -replace '\p{Cf}' -replace '\p{Zs}', ' ').Trim()
+$Owner = ("$Owner" -replace '\p{Cf}' -replace '\p{Zs}', ' ').Trim()
 
 if ($Change -ne 'mode' -and -not $Value) { throw "'$Change' needs a value." }
 if ($Change -in 'mode', 'playbook' -and -not $Mode) { throw "'$Change' needs a mode: Off, DryRun, ApprovalOnly or Enforce." }

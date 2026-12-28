@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Soar.Core.Model;
 using Soar.Core.Queries;
+using Soar.Core.Validation;
 
 namespace Soar.Core.Playbooks;
 
@@ -76,9 +77,9 @@ public static partial class LookupQuery
 
         // To the KQL parser some of these are a space, or the end of a line and of the comment on it. Nobody would see it, and
         // neither would the checks below.
-        foreach (var odd in query.EnumerateRunes().Where(IsInvisible).Take(1))
+        if (InvisibleText.Find(query) is { } odd)
         {
-            yield return $"The query has an invisible character in it (U+{odd.Value:X4}). Delete it, or type the line again.";
+            yield return $"The query has an invisible character in it ({odd}). Delete it, or type the line again.";
         }
 
         var cleaned = StripCommentsAndStrings(query);
@@ -137,11 +138,6 @@ public static partial class LookupQuery
             yield return $"\"{name}\" is filled in from the incident, so the query can't define it with let.";
         }
     }
-
-    private static bool IsInvisible(Rune c) =>
-        c.Value is not ('\t' or '\r' or '\n')
-        && Rune.GetUnicodeCategory(c) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator
-            or UnicodeCategory.ParagraphSeparator;
 
     /// <summary>
     /// Removes KQL <c>//</c> line comments (preserving newlines) and masks closed string literals as <c>""</c> so

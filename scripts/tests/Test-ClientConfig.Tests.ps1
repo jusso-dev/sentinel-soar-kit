@@ -137,6 +137,17 @@ Describe 'Test-ClientConfig' {
         if ($Exit) { $out | Should -Match 'network.addressSpace: ' }
     }
 
+    It 'refuses a pasted <Name> in <Section>.<Key>' -ForEach @(
+        @{ Name = 'zero-width space'; Section = 'protectedIdentities'; Key = 'upnPatterns'; Value = @("ceo@acme.com.au$([char]0x200B)") }
+        @{ Name = 'no-break space'; Section = 'protectedDevices'; Key = 'devices'; Value = @("dc01$([char]0xA0)") }
+        @{ Name = 'byte order mark'; Section = 'allowlist'; Key = 'domains'; Value = @("$([char]0xFEFF)acme.com.au") }
+    ) {
+        $root = Get-TestRepo -Edit { param($c) Complete-TestConfig $c; $c[$Section][$Key] = $Value }
+        $out = & $script:Script -Root $root -Client acme 6>&1 | Out-String
+        $LASTEXITCODE | Should -Be 1
+        $out | Should -Match ([regex]::Escape("$Section.$Key[0]: ") + '.*invisible character')
+    }
+
     It 'known-benign rule with <Name> <Date>: exit <Exit>' -ForEach @(
         @{ Name = 'reviewBy'; Date = '2027-02-30'; Exit = 1 }
         @{ Name = 'dryRunUntil'; Date = '2027-13-01T00:00:00Z'; Exit = 1 }

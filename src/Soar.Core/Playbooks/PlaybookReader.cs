@@ -800,6 +800,11 @@ public static partial class PlaybookReader
                     continue;
                 }
 
+                if (property != "query")
+                {
+                    CheckVisible(item.GetString()!, where, property);
+                }
+
                 values.Add(item.GetString()!);
             }
 
@@ -924,7 +929,21 @@ public static partial class PlaybookReader
                 return null;
             }
 
+            foreach (var value in values.OfType<string>())
+            {
+                CheckVisible(value, where, null);
+            }
+
             return [.. values.OfType<string>()];
+        }
+
+        /// <summary>For text that has to match something. A character nobody sees would keep it from ever matching.</summary>
+        private void CheckVisible(string text, string where, string? property)
+        {
+            if (InvisibleText.FindInName(text) is { } odd)
+            {
+                Error(where, $"{(property is null ? "" : property + " ")}\"{text}\" has an invisible character in it ({odd}), so it would never match. Type it again instead of pasting it.");
+            }
         }
 
         private static string List(IEnumerable<string> names)

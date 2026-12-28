@@ -58,6 +58,16 @@ Describe 'Set-SoarConfig' {
         & $Check (Get-Config $script:Root) | Should -BeTrue
     }
 
+    It 'drops characters nobody sees from what was pasted' {
+        $zero = [char]0x200B
+        (& $script:Set -Client acme -Change protect-user -Value "$([char]0xFEFF)cfo@contoso.com$zero$([char]0xA0)" -Root $script:Root).Changed | Should -BeTrue
+        (Get-Config $script:Root).protectedIdentities.upnPatterns | Should -Contain 'cfo@contoso.com'
+        (& $script:Set -Client acme -Change known-benign -Value "Backup$([char]0xA0)job on *" -Owner "it@contoso.com$zero" -Root $script:Root).Changed | Should -BeTrue
+        $rule = (Get-Config $script:Root).noiseReduction.knownBenign[-1]
+        $rule.alertNamePattern | Should -BeExactly 'Backup job on *'
+        $rule.owner | Should -BeExactly 'it@contoso.com'
+    }
+
     It 'refuses <Change> <Value>' -ForEach @(
         @{ Change = 'allow-domain'; Value = 'com' }
         @{ Change = 'allow-domain'; Value = 'com.au' }

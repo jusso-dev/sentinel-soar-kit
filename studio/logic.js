@@ -32,6 +32,11 @@
   const MAX_ROWS = 1000;
   const MAX_CONDITION_DEPTH = 4;
 
+  // As the engine's InvisibleText. Names copied from Teams or Word often bring one along, and then match nothing.
+  const invisible = (text, name = false) => {
+    const found = (name ? /(?![\t\r\n ])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}]/u : /(?![\t\r\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u).exec(text);
+    return found && `U+${found[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+  };
   const isPlainObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
   const isGuid = v => typeof v === 'string' && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(v);
   const isDomain = v => typeof v === 'string' && v.length > 0 && v.length <= 253 && /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{0,62}$/.test(v);
@@ -223,6 +228,13 @@
     // The responder refuses a setting it doesn't know. A misspelt "when" would otherwise read as a step that always runs.
     const checkKeys = (where, o, allowed) => { for (const k of Object.keys(o)) if (!allowed.includes(k)) add(where, `${quote(k)} isn't a setting here.`); };
 
+    const checkVisible = (where, values) => {
+      for (const v of [].concat(values)) {
+        const odd = typeof v === 'string' && invisible(v, true);
+        if (odd) add(where, `${quote(v)} has an invisible character in it (${odd}), so it would never match. Type it again instead of pasting it.`);
+      }
+    };
+
     checkKeys('about', p, KEY_ORDER);
     if (!p.name || typeof p.name !== 'string' || !p.name.trim()) add('about', 'Give it a name.');
     else if (p.name.trim().length > 100) add('about', `Name is ${p.name.trim().length} characters. The most is 100.`);
@@ -248,6 +260,7 @@
         if (k !== 'titleContains' && !TRIGGER_KEYS.has(k)) add('trigger', `${quote(k)} isn't a trigger setting.`);
       }
       for (const k of Object.keys(p.trigger).filter(x => x !== 'everyIncident' && TRIGGER_KEYS.has(x))) {
+        checkVisible('trigger', p.trigger[k]);
         if (!Array.isArray(p.trigger[k])) add('trigger', `${quote(k)} must be a list.`);
         else if (['products', 'tagged', 'notTagged'].includes(k) && p.trigger[k].some(v => typeof v !== 'string' || !v.trim())) add('trigger', `Everything in ${quote(k)} must be text, and not empty.`);
       }
@@ -333,8 +346,8 @@
       if (!query.trim()) { add(where, 'The lookup needs a query.'); return; }
       if (query.length > 8000) add(where, `The query is ${query.length} characters. The most is 8000.`);
       // To the KQL parser some of these are a space, or the end of a line and of the comment on it.
-      const odd = /(?![\t\r\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.exec(query);
-      if (odd) add(where, `The query has an invisible character in it (U+${odd[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}). Delete it, or type the line again.`);
+      const odd = invisible(query);
+      if (odd) add(where, `The query has an invisible character in it (${odd}). Delete it, or type the line again.`);
       const cleaned = stripKql(query);
       if (!cleaned.trim()) { add(where, 'The query has nothing to run.'); return; }
       if (cleaned.trimEnd().endsWith(';')) add(where, 'Remove the semicolon at the end of the query.');
@@ -450,6 +463,7 @@
         add(where, `${quote(op)} takes one value.`);
         return;
       }
+      checkVisible(where, vals);
       for (const v of vals) {
         if (info.kind === 'YesNo' && typeof v !== 'boolean') {
           add(where, `${c.fact} is yes or no, so compare it with true or false (no quotes), not ${quote(String(v))}.`);
@@ -503,8 +517,9 @@
             add(where, `${action.title}: "${param.name}" must be ${or(param.choices)}, not ${quote(String(value))}.`);
           } else if (param.kind === 'YesNo' && typeof value !== 'boolean') {
             add(where, `${action.title}: "${param.name}" must be true or false.`);
-          } else if (param.kind === 'List' && !Array.isArray(value)) {
-            add(where, `${action.title}: "${param.name}" must be a list.`);
+          } else if (param.kind === 'List') {
+            if (!Array.isArray(value)) add(where, `${action.title}: "${param.name}" must be a list.`);
+            checkVisible(where, value);
           } else if (param.kind === 'Text') {
             if (typeof value !== 'string') {
               add(where, `${action.title}: "${param.name}" must be text.`);
