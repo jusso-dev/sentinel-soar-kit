@@ -85,18 +85,22 @@ public class CardTextTests
         Assert.Contains("incident 7 also relies on this", card, StringComparison.Ordinal);
     }
 
+    /// <summary>A release before this one doesn't know about warnings, and must split a waiting card as this one did.</summary>
     [Fact]
-    public void Warnings_count_towards_what_goes_on_one_card()
+    public void Warnings_dont_change_which_steps_are_on_a_card_and_it_still_fits()
     {
-        var steps = Enumerable.Range(0, 120).Select(i => new PlannedStep(ActionNames.DisableUser, TargetKind.User, $"user-{i}@contoso.com",
-            ActionMode.RequiresApproval, "Done earlier", Undo: new(Kit.IncidentArmId, ActionNames.DisableUser, $"user-{i}@contoso.com", null, "c", null))
-        { Warning = new string('w', 400) }).ToList();
+        var incidents = string.Join(", ", Enumerable.Repeat(new string('a', 36), 3));
+        var steps = Enumerable.Range(0, 60).Select(i => new PlannedStep(ActionNames.BlockIndicator, TargetKind.Indicator,
+            $"https://attacker.example/{i}/{new string('p', 450)}", ActionMode.RequiresApproval, "Done earlier",
+            Undo: new(Kit.IncidentArmId, ActionNames.BlockIndicator, "x", "1", "c", null))
+        { Warning = $"{incidents} and 7 more also rely on this, and undoing it lifts it there too" }).ToList();
 
         var cards = SoarCards.SplitForApproval(steps);
+        var before = SoarCards.SplitForApproval([.. steps.Select(s => s with { Warning = null })]);
 
-        Assert.Equal(steps.Count, cards.Sum(c => c.Count));
+        Assert.Equal(before.Select(c => c.Count), cards.Select(c => c.Count));
         Assert.All(cards, part => Assert.True(System.Text.Encoding.UTF8.GetByteCount(SoarCards.Approval(
-            new ApprovalRequest("inst", Kit.IncidentArmId, "t", IncidentSeverity.High, part, [], TimeSpan.FromHours(1), "c")).ToJsonString()) <= 27_000));
+            new ApprovalRequest("inst", Kit.IncidentArmId, "t", IncidentSeverity.High, part, [], TimeSpan.FromHours(1), "c")).ToJsonString()) <= SoarCards.MaxCardBytes));
     }
 
     [Fact]

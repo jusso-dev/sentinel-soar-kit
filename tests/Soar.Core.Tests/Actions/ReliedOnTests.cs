@@ -1,7 +1,9 @@
 using Soar.Core.Actions;
 using Soar.Core.Actions.Apps;
 using Soar.Core.Actions.Email;
+using Microsoft.Extensions.Logging.Abstractions;
 using Soar.Core.Model;
+using Soar.Core.Workflow;
 using Soar.Core.State;
 using Soar.Testing;
 
@@ -83,6 +85,22 @@ public class ReliedOnTests
         await Do(ActionNames.DisableUser, Kit.AliceId, Kit.IncidentArmId, correlation: "three");
 
         Assert.Equal(Other, await Latest(first));
+    }
+
+    /// <summary>A card that names three of five must say there are more.</summary>
+    [Fact]
+    public async Task A_card_says_how_many_other_incidents_it_hasnt_named()
+    {
+        await Do(ActionNames.DisableUser, Kit.AliceId, Kit.IncidentArmId);
+        foreach (var n in Enumerable.Range(1, 5))
+        {
+            await Do(ActionNames.DisableUser, Kit.AliceId, $"{Kit.IncidentArmId}-{n}", correlation: $"c{n}");
+        }
+
+        var plan = await new UndoPlanner(_kit.History, _kit.Actions, _kit.Ledger, _kit.SentinelLogs, _kit.Directory, NullLogger<UndoPlanner>.Instance)
+            .PlanAsync(Fixtures.Incident("phish-malicious") with { IncidentArmId = Kit.IncidentArmId }, default);
+
+        Assert.Contains("and 2 more", Assert.Single(plan.Steps).Warning, StringComparison.Ordinal);
     }
 
     /// <summary>A consent given again is a new grant with a new ID. Restoring the old one gives the app its access back.</summary>

@@ -123,7 +123,7 @@ public sealed class UndoPlanner(
                     if (newer.Count > 0)
                     {
                         listed.AddRange(newer);
-                        var also = $"incident {string.Join(", ", newer.TakeLast(MaxNamed))} also asked for this, and undoing it lifts it there too";
+                        var also = $"incident {Named([.. Enumerable.Reverse(newer)])} also asked for this, and undoing it lifts it there too";
                         changed = changed with { Reason = $"{changed.Reason}. CAREFUL: {also}", Warning = changed.Warning is null ? also : $"{changed.Warning}; {also}" };
                     }
                 }
@@ -240,8 +240,12 @@ public sealed class UndoPlanner(
         return changed ? incident with { Accounts = updated } : incident;
     }
 
+    /// <summary>A few by name and how many besides, so that nobody takes the few for all of them.</summary>
+    private static string Named(List<string> incidents) =>
+        string.Join(", ", incidents.Take(MaxNamed)) + (incidents.Count > MaxNamed ? $" and {incidents.Count - MaxNamed} more" : "");
+
     private static string Also(List<string> others) =>
-        $"{string.Join(", ", others.Take(MaxNamed))}{(others.Count > MaxNamed ? $" and {others.Count - MaxNamed} more" : "")} also rel{(others.Count == 1 ? "ies" : "y")} on this, and undoing it lifts it there too";
+        $"{Named(others)} also rel{(others.Count == 1 ? "ies" : "y")} on this, and undoing it lifts it there too";
 
     /// <summary>Says on each step which other incidents rely on it.</summary>
     private async Task<List<PlannedStep>> WithOthersAsync(IncidentContext incident, List<PlannedStep> steps, Dictionary<string, HashSet<string>> names, CancellationToken ct)

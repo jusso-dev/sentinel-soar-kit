@@ -99,9 +99,6 @@ public static partial class SoarCards
     /// <summary>The JSON around one line of text on a card.</summary>
     private const int LineOverhead = 170;
 
-    /// <summary>A warning's line says which step and target it's about as well.</summary>
-    private const int WarningOverhead = LineOverhead + 250;
-
     private static readonly System.Text.Json.JsonSerializerOptions AsSent = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>How much of the background to put on a card. The actions, and what went wrong, aren't background.</summary>
@@ -132,12 +129,11 @@ public static partial class SoarCards
         }
     }
 
-    // Without the names, which are short and which the rest of the card leaves room for. Counting them would split a card
-    // differently from before, and a run that was waiting for an answer during an update couldn't go on.
-    // Only new runs have a warning, so counting it splits a waiting run's cards as before.
+    // Without the names and the warnings, which are short and which the rest of the card leaves room for. Counting them would
+    // split a card differently from another release, and a run that was waiting during an update or a rollback could then do
+    // steps its card didn't show.
     private static int BytesOnCard(PlannedStep step) =>
-        System.Text.Encoding.UTF8.GetByteCount(CardText.Safe("• " + DescribeStep(step), MaxStepText)) + LineOverhead
-        + (step.Warning is null ? 0 : System.Text.Encoding.UTF8.GetByteCount(CardText.Safe(step.Warning, MaxStepText)) + WarningOverhead);
+        System.Text.Encoding.UTF8.GetByteCount(CardText.Safe("• " + DescribeStep(step), MaxStepText)) + LineOverhead;
 
     /// <summary>
     /// The steps for each card, in order. A plan can have hundreds: going over the fan-out cap is what sends a long one to
