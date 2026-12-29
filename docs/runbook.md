@@ -261,7 +261,7 @@ Full architecture and threat analysis are in [architecture.md](architecture.md#1
   - Logic App Standard host storage keeps shared key enabled for Azure Files content share (`threat-model.md` R3); public network access is disabled on private tiers.
   - Private GitHub repositories need Pro/Team for `main` branch protection and Enterprise for environment required reviewers ([gitops.md](gitops.md#what-it-needs-from-github)).
   - `Azure.Monitor.Query` `1.7.1` is marked Legacy on NuGet (0 known vulnerabilities; replacement split packages are tracked for a later update).
-  - The pilot group, the mode and the settings behind a card are read when it's planned. Changing them doesn't change a card already waiting: use the [kill switch](#kill-switch) to stop one.
+  - The pilot group is applied when a card is planned, so changing it doesn't change a card already waiting. The mode and the action switches are read when an action runs: use the [kill switch](#kill-switch) to stop a waiting card.
   - Fan-out caps count one incident at a time. The "runaway automation" rule is what counts across incidents.
   - Actions that act once, such as revoking sessions, count as done for 4 hours, and ones somebody can reverse by hand for 24 (DESIGN.md 9.4).
   - Undo reverses what the kit did, even if somebody has since wanted the same by hand, for example disabling a leaver's account. Only what the kit's own runs ask for is noticed.
@@ -277,7 +277,7 @@ Change what points at a person in `soar.config.json`, and merge: `onCall.emailTo
 | What | When it stops working | What to do |
 |---|---|---|
 | `teams` and `office365` connections | The service account's password or sign-in rules change, or its licence goes. Cards stop, and the Logic App run-failure alert fires | Authorise both again ([deployment.md section 5](deployment.md#5-grant-api-permissions-client-admin-through-pim)) |
-| Callback URLs of the `approval` and `post-card` workflows | They don't expire. Change them if one may have been seen | [Regenerate the access key](https://learn.microsoft.com/en-us/rest/api/appservice/workflows/regenerate-access-key) of both workflows, primary and secondary, then run `deploy-client.yml`, which stores the new URLs. No cards go out in between |
+| Callback URLs of the `approval` and `post-card` workflows | They don't expire. Change them if one may have been seen | First answer or let time out the waiting approval cards: their answers would be lost. [Regenerate the access key](https://learn.microsoft.com/en-us/rest/api/appservice/workflows/regenerate-access-key) of both workflows, primary and secondary, then run `deploy-client.yml`, which stores the new URLs. No cards go out in between |
 | Runner's SSH key | It belongs to whoever created the VM | Replace the runner with the new key ([deployment.md section 3](deployment.md#3-runner)) |
 | Indicators the kit added | After `indicators.expiryDays` (30) | The weekly report lists the ones about to end |
 

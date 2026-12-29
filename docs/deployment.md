@@ -142,7 +142,7 @@ az deployment group create -g rg-soar-prod -f infra/main.bicep \
      runnerRepoUrl=https://github.com/<you>/<your private deployment repo>
 ```
 
-**Never run that command again on a live environment.** It has no `soarAppSettings`, so it would reset the app to defaults: `DryRun`, and no protected or approver groups. To replace a runner, delete the VM and deploy the runner on its own:
+**Never run that command again on a live environment.** It has no `soarAppSettings`, so it would reset the app to defaults: `DryRun`, and no protected or approver groups. To replace a runner, delete the VM and deploy the runner on its own. The `soar-rg-cannot-delete` lock on the resource group blocks the delete, so remove it first (through PIM; the alert about a removed lock will fire) and run `deploy-client.yml` afterwards to put it back:
 
 ```sh
 az deployment group create -g rg-soar-prod -n runner -f infra/modules/runner.bicep \

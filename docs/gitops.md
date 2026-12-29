@@ -150,8 +150,7 @@ Deleting `clients/<client>/` deletes nothing in Azure. The kit goes on handling 
 | Where | Delete | Notes |
 |---|---|---|
 | Sentinel workspace | Analytics and automation rules whose names start with `SOAR:` | |
-| Sentinel workspace | Role assignments of the responder and Logic App identities (Microsoft Sentinel Responder, Log Analytics Reader) | Once the identities are gone they show as unknown principals |
-| Sentinel workspace's resource group | `dce-soar-audit-<client>` and `dcr-soar-audit-<client>` | `SoarAudit_CL` stays, with what the kit did |
+| Sentinel workspace | Role assignments of the responder and Logic App identities (Microsoft Sentinel Responder, Log Analytics Reader) | Once the identities are gone they show as unknown principals. `SoarAudit_CL` stays, with what the kit did |
 | Kit's resource group | The `CanNotDelete` locks, then the group | Its app roles go with the identities. The Key Vault stays soft-deleted for 90 days with purge protection, so deploying the same client name into the same group again needs `az keyvault recover` first |
 | Central private DNS, if used | The virtual network links named `vnet-soar-<client>` | |
 | Subscription | The Lighthouse delegation (Service providers) and the custom role `SOAR Key Vault Secret Writer (<group>)` | Only if no other environment or offer uses them |

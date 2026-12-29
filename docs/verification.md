@@ -57,7 +57,7 @@ Exercised locally starting from the published `v0.1.0` release and its docs agai
 
 ## Second review (v0.1.2)
 
-Verified code commit `1780768`, with this page and the release notes on top. `infra/`, `samples/` and `.github/` are the same as in v0.1.1, so the Bicep, `actionlint`, vulnerable-package and `gitleaks` rows above weren't run again. The rest were: `Soar.Core.Tests` 1,281, `Soar.Clients.Tests` 212, `Soar.Cli.Tests` 286, `Soar.Responder.Tests` 220, the sample, the playbook and builder checks, Pester and PSScriptAnalyzer all passed.
+Verified code commit `1780768`, with this page and the release notes on top. `infra/`, `samples/` and `.github/` are the same as in v0.1.1, so the Bicep, `actionlint` and vulnerable-package rows above weren't run again. `gitleaks` was: 15 hits, none from a commit since v0.1.1 (test dummies and public IDs, as before). The rest were run too: `Soar.Core.Tests` 1,281, `Soar.Clients.Tests` 212, `Soar.Cli.Tests` 286, `Soar.Responder.Tests` 220, the sample, the playbook and builder checks, Pester and PSScriptAnalyzer all passed.
 
 **Found and fixed**
 
