@@ -165,7 +165,7 @@ The responder refuses the action, tags `soar-skipped:protected` and posts "an in
 
 - Only members of `SOAR-Approvers` can approve. The responder checks this itself; the Teams card alone isn't trusted.
 - You can't approve an action on your own account (including revoking an OAuth grant on your own account). A response from a non-approver, self-approver, or failed Graph lookup re-posts the card for the remaining time (up to 3 rounds), so they can't cancel containment either.
-- Plans with more than 20 approval steps split into sequential cards ("Card 1 of N") sharing one deadline. If posting a card fails, the responder releases its `asked-` lease so another run or retry can ask cleanly.
+- Plans with more than 20 approval steps split into sequential cards ("Card 1 of N") sharing one deadline. Every approval card shows its `Correlation` ID so an analyst can jump straight to `SoarAudit_CL` or Application Insights. If posting a card fails, the responder releases its `asked-` lease so another run or retry can ask cleanly.
 - Time limits: 30 minutes for High incidents, 4 hours otherwise. On timeout nothing happens and the incident is tagged `soar-skipped:timed-out`.
 - If Teams doesn't take an approval card, the `approval` workflow tells the responder at once. The run stops waiting, does nothing that needed the approval, and posts a "Nobody decided" card, which for a High incident is emailed to on-call too. Check the workflow's run history; the usual cause is the `teams` connection needing re-authorisation. The next run on the incident can ask again.
 - Before approving isolation: check the device isn't a server the business needs, and whether it's on a full-tunnel VPN (it will lose contact with Defender once isolated). The card says so when `enrichment.vpnRanges` in `soar.config.json` lists the VPN's ranges.
@@ -185,7 +185,29 @@ How they work and how to change them is in [playbooks.md](playbooks.md). When so
 
 ## SOAR operations workbook
 
-Azure Monitor > Workbooks, in the SOAR resource group. It shows what was done, by whom it was approved, how long it took, what was refused, and which playbooks look ready to leave DryRun. It reads `SoarAudit_CL`, so a viewer needs read access to the Sentinel workspace.
+Azure Monitor > Workbooks, in the SOAR resource group. It shows what was done, by whom it was approved, how long it took, what was refused, and which playbooks look ready to leave DryRun. The **Every action** table joins `SecurityIncident` to show `IncidentNumber`, `Title`, and `Severity` beside each row, supports live table filtering, and exports to Excel. It reads `SoarAudit_CL`, so a viewer needs read access to the Sentinel workspace.
+
+### Find what was done to an account or device, and why
+
+`SoarAudit_CL.Target` records the Entra Object ID for user containment (`disable-user`, `revoke-sessions`, `confirm-compromised`, `delete-inbox-rule`), the UPN for phishing clickers, the Defender machine ID for device actions, or the grant ID for OAuth revocations. To answer "what was done to this person last week, and why?" in Log Analytics, match both their UPN and Entra Object ID and join `SecurityIncident`:
+
+```kql
+let accountUpn = "alice@contoso.com"; // leave "" to match by Object ID only
+let accountObjectId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"; // Entra Object ID (leave "" if unknown)
+let incidents = SecurityIncident
+| where TimeGenerated > ago(30d)
+| summarize arg_max(TimeGenerated, IncidentNumber, Title, Severity, IncidentUrl) by IncidentName = tolower(IncidentName)
+| project IncidentName, IncidentNumber, Title, Severity, IncidentUrl;
+SoarAudit_CL
+| where TimeGenerated > ago(7d)
+| where (isnotempty(accountUpn) and Target =~ accountUpn) or (isnotempty(accountObjectId) and Target =~ accountObjectId)
+| extend IncidentName = tolower(tostring(split(IncidentId, "/")[-1]))
+| join kind=leftouter incidents on IncidentName
+| project TimeGenerated, IncidentNumber, Title, Severity, Playbook, Action, Target, Mode, Decision, Result, ApprovedBy, ErrorCode, CorrelationId, IncidentUrl
+| order by TimeGenerated desc
+```
+
+For a device, replace the `where Target =~ ...` line with `| where Target =~ "<Defender machine ID>"`. To trace one approval card or incident comment end-to-end, filter `SoarAudit_CL` (and Application Insights `traces` / `exceptions`) by `CorrelationId == "<id from card or comment>"`.
 
 ## Weekly report (7.11)
 

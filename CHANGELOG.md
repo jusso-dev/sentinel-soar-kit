@@ -4,6 +4,19 @@ What changes for the people who run the kit. The newest release comes first. A r
 
 ## Unreleased
 
+## v0.1.1
+
+> **Licence notice:** No licence has been granted yet (all rights reserved). Choosing a licence remains with the repository owner; do not redistribute or deploy outside authorised evaluation until a licence is added.
+
+Patch release hardening phishing near-copy hunting, non-MDE/non-Entra-ID-P2 client onboarding, approval/undo cards, and operations audit visibility.
+
+### Fixed
+
+- **Phishing near-copy search (`EmailEnrichmentSource` & `HuntingQueries.EmailCopies`):** Excluded shared-service domains (`microsoft.com`, `sharepoint.com`, `aka.ms`, etc.), empty-file hashes, and allowlisted file hashes from near-copy matching (while still checking them against threat intelligence), and ordered exact reported copies and same-sender/subject campaign copies ahead of loose near-copies before `| take`. Prevents a phish carrying common Microsoft links or empty attachments from crowding out real copies or pulling unrelated corporate emails onto the approval card.
+- **Clients without Defender for Endpoint or Entra ID P2 (`Get-PermissionMap.ps1`, `DecisionEngine`, `PlaybookPlanner`):** When `licences.defenderForEndpointPlan` is `0`, `Get-PermissionMap.ps1` (used by `Grant-AppRoles.ps1` and `Test-AppRoles.ps1`) now omits all `WindowsDefenderATP` app roles instead of failing against tenants without a Defender for Endpoint service principal, and both built-in and JSON playbooks skip Defender `block-indicator` steps. When `licences.entraIdP2` is `false`, `Get-PermissionMap.ps1` omits Identity Protection roles (`IdentityRiskyUser.*`, `IdentityRiskEvent.Read.All`).
+- **Approval and undo cards (`SoarCards`, `UndoPlanner`, `WorkflowServices`):** `respond-undo` approval cards no longer display the manual `"Block the sender"` PowerShell command, now resolve user UPNs best-effort so accounts are named even when the incident only carries an Entra Object ID, and every approval card now displays its `Correlation` ID for direct lookup in `SoarAudit_CL` and Application Insights.
+- **Operations workbook and audit queries (`infra/workbooks/soar-operations.json`, `docs/runbook.md`):** The **Every action** workbook table now joins `SecurityIncident` to display `IncidentNumber`, `Title`, and `Severity` alongside each audit row, and `docs/runbook.md` includes a copy-paste KQL query to trace everything done to an account or device and why.
+
 ## v0.1.0
 
 > **Licence notice:** No licence has been granted yet (all rights reserved). Choosing a licence remains with the repository owner; do not redistribute or deploy outside authorised evaluation until a licence is added.

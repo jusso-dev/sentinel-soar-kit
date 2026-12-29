@@ -173,7 +173,7 @@ Then authorise the `teams` and `office365` API connections once, in the portal, 
 
 #### Microsoft Graph and Defender for Endpoint app roles (`id-soar-responder`)
 
-Single source of truth: `scripts/SoarPermissionMap.psd1`. `Grant-AppRoles.ps1` grants only what the client's enabled quick wins and JSON playbooks need, and `Test-AppRoles.ps1` fails the deployment on drift.
+Single source of truth: `scripts/SoarPermissionMap.psd1`. `Grant-AppRoles.ps1` grants only what the client's enabled quick wins, JSON playbooks, and `licences` need, and `Test-AppRoles.ps1` fails the deployment on drift. When `licences.defenderForEndpointPlan` is `0`, all `WindowsDefenderATP` roles are omitted (and the responder skips device enrichment, device actions, and Defender indicator blocking). When `licences.entraIdP2` is `false`, Identity Protection roles (`IdentityRiskyUser.*`, `IdentityRiskEvent.Read.All`) are omitted (and the responder skips risk lookups and `confirm-compromised`).
 
 | Quick win | Graph | WindowsDefenderATP |
 |---|---|---|
@@ -267,8 +267,8 @@ Every client-specific value is validated by `schemas/soar.config.schema.json` (o
 | `quickWins.<name>` | `true` for all 11 quick wins | Switches each built-in quick win (`phishing`, `enrichmentComment`, `severityNotify`, `deviceMalware`, `riskySignIn`, `inboxRules`, `breakGlassPage`, `privilegedRoleOutsidePim`, `riskyOAuthConsent`, `noiseReduction`, `weeklyReport`), its rules, and its API roles |
 | `playbooks.<id>` | `{}` (none enabled) | Enables a JSON playbook in `Off`, `DryRun`, `ApprovalOnly`, or `Enforce` (capped by global `mode`) |
 | `licences.defenderForOffice365Plan` | `2` (`0`, `1`, `2`) | Controls Defender for Office 365 phishing hunting and remediation steps |
-| `licences.defenderForEndpointPlan` | `2` (`0`, `1`, `2`) | Controls Defender for Endpoint device enrichment and containment actions |
-| `licences.entraIdP2` | `true` | Enables Identity Protection risk lookups and `confirm-compromised` |
+| `licences.defenderForEndpointPlan` | `2` (`0`, `1`, `2`) | Controls Defender for Endpoint device enrichment, device actions, Defender indicator blocking, and `WindowsDefenderATP` API roles (`0` omits all `WindowsDefenderATP` roles) |
+| `licences.entraIdP2` | `true` | Enables Identity Protection risk lookups, `confirm-compromised`, and Identity Protection Graph roles (`false` omits `IdentityRiskyUser.*` and `IdentityRiskEvent.Read.All`) |
 | `licences.defenderForCloudApps` | `true` | Reserved licence record for onboarding tracking |
 | `licences.workloadIdPremium` | `false` | Reserved licence record for Conditional Access on `gh-deploy-<client>` |
 | `businessHours.timeZone` | `UTC` | IANA (`Australia/Sydney`) or Windows (`AUS Eastern Standard Time`) time zone for Medium incident notifications |

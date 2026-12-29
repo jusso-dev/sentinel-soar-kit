@@ -4,7 +4,7 @@ Summary of what has been verified locally against stand-ins and static checks, a
 
 ## Tested build
 
-- **Verified code commit:** `56fe5370868548bee19475ab9928d48a1599dc81` (on `main`; this page and the accompanying documentation/release-notes commit build on top of it and re-run the full local check suite).
+- **Verified code commit:** `62f9be1d53876936acf59a9370ca37b43b23d921` (on `main`; this page and the accompanying documentation/release-notes commit build on top of it and re-run the full local check suite).
 - **Environment:** macOS (arm64), .NET 10 SDK (`global.json`), PowerShell 7.4+ (Pester `5.9.1`, PSScriptAnalyzer `1.25.0`), Node 22, Azure Bicep CLI (`0.49.2`), `actionlint`, `gitleaks`. No Azure deployments or real tenant calls were run in this verification pass.
 
 ## Automated checks and results
@@ -12,14 +12,14 @@ Summary of what has been verified locally against stand-ins and static checks, a
 | Check | Scope | Result |
 |---|---|---|
 | `dotnet build SentinelSoarKit.slnx -c Release` | All 15 projects (warnings are errors) | **Pass** (0 warnings, 0 errors) |
-| `Soar.Core.Tests` | Guards, decision engine, JSON playbooks, pipeline, cards, KQL safety, undo | **Pass** (1,260 / 1,260) |
+| `Soar.Core.Tests` | Guards, decision engine, JSON playbooks, pipeline, cards, KQL safety, undo, adversary/real-user | **Pass** (1,269 / 1,269) |
 | `Soar.Clients.Tests` | Graph, Defender, Sentinel, Logs Ingestion, blob playbooks, retries, paging | **Pass** (212 / 212) |
-| `Soar.Cli.Tests` | Shipped playbooks, bundler, PR reviewer, KQL/workbook/Bicep contracts | **Pass** (285 / 285) |
+| `Soar.Cli.Tests` | Shipped playbooks, bundler, PR reviewer, KQL/workbook/Bicep contracts | **Pass** (286 / 286) |
 | `Soar.Responder.Tests` | Intake, Durable glue, chaos/outage E2E, undo E2E, production readiness E2E | **Pass** (219 / 219) |
 | `PhishStarter.Tests` | `samples/phishing-starter` | **Pass** (22 / 22) |
 | `soar check` & `soar catalog --check` | All 15 library playbooks, self-tests, generated schema/catalogue | **Pass** (15 / 15 playbooks) |
 | `node --test studio/logic.test.js` | Playbook builder page logic, KQL validation, no unsafe DOM sinks | **Pass** (21 / 21) |
-| Pester (`scripts/tests`) | Config validation, secret checks, permissions, kill switch, GitOps, onboarding | **Pass** (457 / 457) |
+| Pester (`scripts/tests`) | Config validation, secret checks, permissions, kill switch, GitOps, onboarding | **Pass** (460 / 460) |
 | PSScriptAnalyzer (`scripts/`) | All PowerShell scripts | **Pass** (35 files, 0 issues) |
 | `Test-ClientConfig.ps1` & `Test-Workflows.ps1` | Template configs and all 11 Logic App workflows | **Pass** |
 | Bicep build, lint, and `build-params` | All 32 `.bicep` files (`infra/`, `samples/`) and template `.bicepparam` files | **Pass** (0 warnings, 0 errors) |
@@ -39,6 +39,21 @@ All executed locally in throwaway copies and against `FakeMicrosoft` (real `Resp
 5. **Teams down:** Verified both `approval` workflow `503` and `NotPosted: true` callback stop waiting, take no unapproved actions, release the `asked-` lease for retry, and send a priority card with `onCall.emailTo`; verified `post-card` `502 TeamsPostFailed` records email delivery so retries do not spam on-call.
 6. **Microsoft request limits (`429`) and missing permissions (`403`):** Verified `429` with `Retry-After` succeeds without duplicates or tripping the circuit breaker; verified persistent `403` on guard endpoints (`checkMemberGroups`, `transitiveMemberOf`, `roleEligibilitySchedules`, `machines/{id}`) fails closed (`soar-skipped:guard-error`, zero mutations), persistent `403` on actions fails cleanly without unsure undo entries, and `403` on hunting never marks a phish clean.
 7. **Update and rollback (`docs/gitops.md`):** Simulated tagged releases `v1.0.0` and `v1.1.0` in a throwaway Git repo; verified `Get-UpdatePlan.ps1` wait days and pilot-before-prod soak days, `Set-ClientRelease.ps1` upgrading pilot then prod, `Get-GitOpsPlan.ps1`, rolling prod back to `v1.0.0` with `updates.pause`, and Bicep parameter compilation at both releases.
+
+## Real-user and adversarial review (v0.1.1)
+
+Exercised locally starting from the published `v0.1.0` release and its docs against stand-ins:
+
+- **Real-user scenarios (3 faults found and fixed):**
+  1. *Engineer onboarding a second client (E3, no Defender for Endpoint, no Entra ID P2, `strict` tier, intentional typos/missing fields):* `Test-ClientConfig.ps1` caught wrong GUIDs, undersized `/24` on `strict`, and half-finished placeholders, but `Get-PermissionMap.ps1` still required `WindowsDefenderATP` and Identity Protection roles and `block-indicator` still planned against Defender. Fixed in `Get-PermissionMap.ps1`, `DecisionEngine`, and `PlaybookPlanner` (with Pester and xUnit tests).
+  2. *3 am analyst on approval and undo cards:* `respond-undo` cards suggested blocking the sender on a false-positive restore, omitted user UPNs when the incident only had an object ID, and approval cards omitted `CorrelationId`. Fixed in `SoarCards`, `UndoPlanner`, and `WorkflowServices`.
+  3. *Manager auditing what was done to an account last week and why:* the workbook's **Every action** table lacked incident number and title, and `docs/runbook.md` lacked a UPN + Object ID audit query. Fixed in `infra/workbooks/soar-operations.json` (joined with `SecurityIncident`, verified by `QueryColumnsTests` and `InfraContractTests`) and `docs/runbook.md`.
+- **Adversarial scenarios (1 fault found and fixed; remaining controls held):**
+  - *Fixed — Phishing near-copy search poisoning:* shared-service domains (`microsoft.com`, `sharepoint.com`, `aka.ms`, etc.), empty-file hashes, and allowlisted file hashes are now excluded from near-copy matching (while still checked against threat intel), and `EmailCopies` orders exact reported copies and same-sender/subject copies ahead of loose near-copies before `| take`.
+  - *Held — Hostile text injection:* KQL `Kql.Let` base64-JSON binding, `CardText.Html`, `CardText.Safe` (bidi/control stripping), Adaptive Card `TextRun` rendering, `SoarCards.PowerShellQuote` (ASCII + curly quote escaping), and `LookupQuery.Check` all refused injection attempts (`AdversaryAndRealUserTests`).
+  - *Held — Forged, replayed, or altered callbacks & compromised approver:* `CallerAuthorizer` rejected conflicting `tid`/`appid`/`azp` claims and missing roles; `CardId` matching prevented duplicate Card 1 callbacks from approving Card 2; late callbacks returned `404`; self-approval was blocked for user and OAuth grant actions; protected-identity/device/allowlist guards still ran after valid approval.
+  - *Held — Alert floods and rate limits:* Low/Medium alert floods never suppressed a High incident notification (`MarkDuplicate` requires `severity >= current` and a prior card); `MaxRunsPerHour` downgraded noisy JSON playbooks to Approval.
+  - *Held — Cross-client isolation and GitHub workflow security:* `BlobPlaybookSource` enforces `tenantId`; scripts reject path traversal in client/playbook names; `ci.yml` (`contents: read`), two-job `review.yml`, `main`-only deploy workflows, `change-request.yml` author checks (`OWNER`/`MEMBER`/`COLLABORATOR`, `env:` quoting, PR-only), and SHA-pinned Actions held.
 
 ## What remains untested (needs a real tenant or repository owner)
 
