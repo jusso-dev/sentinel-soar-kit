@@ -55,6 +55,24 @@ Exercised locally starting from the published `v0.1.0` release and its docs agai
   - *Held — Alert floods and rate limits:* Low/Medium alert floods never suppressed a High incident notification (`MarkDuplicate` requires `severity >= current` and a prior card); `MaxRunsPerHour` downgraded noisy JSON playbooks to Approval.
   - *Held — Cross-client isolation and GitHub workflow security:* `BlobPlaybookSource` enforces `tenantId`; scripts reject path traversal in client/playbook names; `ci.yml` (`contents: read`), two-job `review.yml`, `main`-only deploy workflows, `change-request.yml` author checks (`OWNER`/`MEMBER`/`COLLABORATOR`, `env:` quoting, PR-only), and SHA-pinned Actions held.
 
+## Second review (v0.1.2)
+
+Verified code commit `1780768`, with this page and the release notes on top. `infra/`, `samples/` and `.github/` are the same as in v0.1.1, so the Bicep, `actionlint`, vulnerable-package and `gitleaks` rows above weren't run again. The rest were: `Soar.Core.Tests` 1,281, `Soar.Clients.Tests` 212, `Soar.Cli.Tests` 286, `Soar.Responder.Tests` 220, the sample, the playbook and builder checks, Pester and PSScriptAnalyzer all passed.
+
+**Found and fixed**
+
+- An undo card made before another incident asked for the same containment could still lift it. Email is checked mailbox by mailbox.
+- A very long inbox rule or app name could cut the forwarding address or permissions off a card.
+- Nothing said how to set up a deployment repository, what to delete outside the resource group when a client leaves, what needs rotating, or how to cover an approver on leave.
+
+**Tried and held**
+
+- *Update and go back:* with the published v0.1.0 and v0.1.1 (checksums match) and local repositories standing in for GitHub, a made-up client went to v0.1.1 and back. Only `release.json` changed, the tags passed `release.yml`'s check that they're on `main`, and all 460 script tests passed with the client folder in the repository. A squash merge of the update fails that check, which the guide now says.
+
+**Read in the code or covered by existing tests, not tried again:** actions interrupted halfway; the cards of a long plan are answered one at a time and denying one doesn't deny the next; fan-out, hourly and repeat limits (the gaps are in the [runbook](runbook.md#security-data-handling-and-known-limits)).
+
+**Not tried:** changing a JSON playbook while its card waits; answering cards on a phone; removing a client or rotating a secret in a real subscription; `gh repo create` and the release workflow in a real private repository.
+
 ## What remains untested (needs a real tenant or repository owner)
 
 Real-tenant verification plans are tracked in [tenant-tests.md](tenant-tests.md), ordered by priority:

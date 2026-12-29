@@ -13,6 +13,36 @@ How one client goes from nothing to a running kit. Follows DESIGN.md sections 13
 
 No AWS CodeBuild or CodePipeline, anywhere.
 
+## Your deployment repository
+
+Clients are deployed from a private repository of your own, not from the public kit. It holds the kit plus your `clients/` folders, and it builds its own releases: `deploy-client.yml` and `auto-update.yml` look for releases and tags in the repository they run in. Set it up once, starting at the release you want:
+
+```sh
+git clone https://github.com/jusso-dev/sentinel-soar-kit soar && cd soar
+git remote rename origin upstream
+git checkout -B main v1.2.0                       # the release you start on
+gh repo create <org>/<name> --private
+git remote add origin https://github.com/<org>/<name>.git
+git push -u origin main
+git push origin v1.2.0                            # release.yml builds your copy of the release
+```
+
+To bring in a newer release of the kit:
+
+```sh
+git fetch upstream --tags
+git merge v1.3.0
+git push origin main
+git push origin v1.3.0
+```
+
+Then move each client to it, by hand with `scripts/Set-ClientRelease.ps1` or through the [automatic update pull requests](gitops.md#automatic-updates).
+
+- **The release's commit must be on your `main`.** If `main` is protected and the update goes through a pull request, merge it with a merge commit. After a squash or rebase merge `release.yml` stops with "Tag isn't on main".
+- **Push the tag after `main`, and no more than three tags at a time.** GitHub [starts no workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push) when more are pushed at once.
+- **Leave the kit's code and dependencies as they are.** Client differences belong in `clients/`. Close Dependabot's pull requests there: the kit's releases bring those updates, and merging them yourself causes conflicts later.
+- If GitHub refuses a push because it changes workflow files, give your login that right with `gh auth refresh -s workflow`.
+
 ## 1. One-off onboarding (client admin)
 
 Run in this order. Every script supports `-WhatIf`; run with it first.
@@ -328,6 +358,8 @@ Change `mode` in `soar.config.json` and redeploy, or use `scripts/Set-KillSwitch
 Turn on [auditing and health monitoring](https://learn.microsoft.com/en-us/azure/sentinel/enable-monitoring) in the client's Sentinel settings. The weekly report uses it to name data connectors and automation rules that are failing, and says there's no health data until it's on.
 
 ## Releases (`release.yml`)
+
+This is how the kit is released. In [your deployment repository](#your-deployment-repository) you only push the kit's tag.
 
 First rename **Unreleased** in [CHANGELOG.md](../CHANGELOG.md) to the tag, for example `## v1.2.0`, and start a new empty one above it. That section becomes the release's notes, which the update proposed to each client shows. Then tag `vX.Y.Z` on `main`. The workflow builds and tests, publishes `soar-responder-<v>.zip`, `main.json`, `soar-workflows-<v>.zip`, `soar-cli-<v>-linux-x64.zip`, `release-manifest.json` (with the commit SHA) and `SHA256SUMS` as a GitHub release. If `DEV_ENABLED=true`, it deploys to `dev` first and blocks the release if that fails.
 

@@ -169,6 +169,8 @@ The responder refuses the action, tags `soar-skipped:protected` and posts "an in
 - Only members of `SOAR-Approvers` can approve. The responder checks this itself; the Teams card alone isn't trusted.
 - You can't approve an action on your own account (including revoking an OAuth grant on your own account). A response from a non-approver, self-approver, or failed Graph lookup re-posts the card for the remaining time (up to 3 rounds), so they can't cancel containment either.
 - Plans with more than 20 approval steps split into sequential cards ("Card 1 of N") sharing one deadline. Every approval card shows its `Correlation` ID so an analyst can jump straight to `SoarAudit_CL` or Application Insights. If posting a card fails, the responder releases its `asked-` lease so another run or retry can ask cleanly.
+- One incident can bring more than one card, one for each playbook that wants something. Each lists its own actions and is answered by itself: denying one doesn't deny the others. The cards of a long plan arrive one after another.
+- **Cover for leave.** Anyone who might have to answer must be in `SOAR-Approvers` and be able to see the channel the cards are posted to. Add them in Entra, or with `scripts/New-ProtectedGroups.ps1 -ApproverMembers`. Membership is checked when the answer arrives, so it works for cards already waiting. There's no delegation: if nobody answers, nothing is done.
 - Time limits: 30 minutes for High incidents, 4 hours otherwise. On timeout nothing happens and the incident is tagged `soar-skipped:timed-out`.
 - If Teams doesn't take an approval card, the `approval` workflow tells the responder at once. The run stops waiting, does nothing that needed the approval, and posts a "Nobody decided" card, which for a High incident is emailed to on-call too. Check the workflow's run history; the usual cause is the `teams` connection needing re-authorisation. The next run on the incident can ask again.
 - Before approving isolation: check the device isn't a server the business needs, and whether it's on a full-tunnel VPN (it will lose contact with Defender once isolated). The card says so when `enrichment.vpnRanges` in `soar.config.json` lists the VPN's ranges.
@@ -259,7 +261,27 @@ Full architecture and threat analysis are in [architecture.md](architecture.md#1
   - Logic App Standard host storage keeps shared key enabled for Azure Files content share (`threat-model.md` R3); public network access is disabled on private tiers.
   - Private GitHub repositories need Pro/Team for `main` branch protection and Enterprise for environment required reviewers ([gitops.md](gitops.md#what-it-needs-from-github)).
   - `Azure.Monitor.Query` `1.7.1` is marked Legacy on NuGet (0 known vulnerabilities; replacement split packages are tracked for a later update).
+  - The pilot group, the mode and the settings behind a card are read when it's planned. Changing them doesn't change a card already waiting: use the [kill switch](#kill-switch) to stop one.
+  - Fan-out caps count one incident at a time. The "runaway automation" rule is what counts across incidents.
+  - Actions that act once, such as revoking sessions, count as done for 4 hours, and ones somebody can reverse by hand for 24 (DESIGN.md 9.4).
+  - Undo reverses what the kit did, even if somebody has since wanted the same by hand, for example disabling a leaver's account. Only what the kit's own runs ask for is noticed.
+  - Before going back to an earlier release, answer or let time out the cards that are waiting: an earlier release may check less when they're approved.
   - Real-tenant items still to verify before first live client enforcement are listed in [tenant-tests.md](tenant-tests.md) and summarized in [verification.md](verification.md).
+
+## Handing a client over
+
+The new person needs: access to the client (the Lighthouse or GDAP groups, and PIM), the deployment repository and its environment approvals, membership of `SOAR-Approvers` and the Teams channel if they're to answer cards, and to know where the [kill switch](#kill-switch) is. Nothing is kept on one person's machine except the runner's SSH key.
+
+Change what points at a person in `soar.config.json`, and merge: `onCall.emailTo`, `report.emailTo`, `deployment.alertEmailAddresses`, `deployment.onCallOwnerObjectId` and the `owner` of each known-benign rule. Check the members of the approver, protected and pilot groups, and the break-glass accounts.
+
+| What | When it stops working | What to do |
+|---|---|---|
+| `teams` and `office365` connections | The service account's password or sign-in rules change, or its licence goes. Cards stop, and the Logic App run-failure alert fires | Authorise both again ([deployment.md section 5](deployment.md#5-grant-api-permissions-client-admin-through-pim)) |
+| Callback URLs of the `approval` and `post-card` workflows | They don't expire. Change them if one may have been seen | [Regenerate the access key](https://learn.microsoft.com/en-us/rest/api/appservice/workflows/regenerate-access-key) of both workflows, primary and secondary, then run `deploy-client.yml`, which stores the new URLs. No cards go out in between |
+| Runner's SSH key | It belongs to whoever created the VM | Replace the runner with the new key ([deployment.md section 3](deployment.md#3-runner)) |
+| Indicators the kit added | After `indicators.expiryDays` (30) | The weekly report lists the ones about to end |
+
+The deployment signs in with GitHub OIDC and the services use managed identities, so there are no client secrets or certificates to renew.
 
 ## Quarterly review
 

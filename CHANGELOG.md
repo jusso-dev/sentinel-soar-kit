@@ -4,10 +4,26 @@ What changes for the people who run the kit. The newest release comes first. A r
 
 ## Unreleased
 
+## v0.1.2
+
+> **Licence notice:** No licence has been granted yet (all rights reserved). Choosing a licence remains with the repository owner; do not redistribute or deploy outside authorised evaluation until a licence is added.
+
+Patch release for what approvers see and what undo does.
+
+### Do this when you update
+
+- Before going back to v0.1.1, answer or let time out the approval cards that are waiting. v0.1.1 doesn't check, when an undo is approved, whether another incident has asked for the same since.
+
 ### Fixed
 
 - An undo card that was open while the same account or device came up in another incident could still be approved, and it then lifted the containment the new incident had just asked for. Approving it now does nothing for that action, says so, and asks for the undo to be run again, which names the other incident.
 - A very long name on an inbox rule or an app could push the forwarding address or the permissions off an approval card, leaving only the name to decide from.
+
+### Documented
+
+- How to set up your own deployment repository and bring a newer release into it ([deployment.md](docs/deployment.md#your-deployment-repository)). Merge a release with a merge commit: after a squash merge `release.yml` refuses the tag.
+- Everything to delete when a client leaves the kit, including what's outside its resource group ([gitops.md](docs/gitops.md#removing-or-renaming-a-client)).
+- Handing a client over, what stops working or needs rotating, cover for approvers on leave, and more known limits ([runbook.md](docs/runbook.md#handing-a-client-over)).
 
 ## v0.1.1
 

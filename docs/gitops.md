@@ -144,8 +144,23 @@ Deleting `clients/<client>/` deletes nothing in Azure. The kit goes on handling 
 1. Undo what shouldn't outlive the kit, such as a device that's still isolated ([runbook.md](runbook.md#undo-what-the-kit-did)). Afterwards it has to be done by hand.
 2. Set the mode to `Off` with `scripts/Set-KillSwitch.ps1`, then switch off the automation rules with `-Level AutomationRules -Mode Off` ([runbook.md](runbook.md#kill-switch)).
 3. Merge the pull request that deletes `clients/<client>/`.
-4. A client admin deletes what's left: the analytics and automation rules whose names start with `SOAR:` in the client's Sentinel workspace, the locks on the kit's resource group and then the group, and the `soar-responder-<client>` and `gh-deploy-<client>` app registrations. `SoarAudit_CL` is in the client's workspace and stays, with what the kit did.
-5. Delete the client's GitHub environments and runners.
+4. A client admin deletes what's in Azure and Entra, in the table below.
+5. Delete the client's GitHub environments, and the offline runners under Settings > Actions > Runners.
+
+| Where | Delete | Notes |
+|---|---|---|
+| Sentinel workspace | Analytics and automation rules whose names start with `SOAR:` | |
+| Sentinel workspace | Role assignments of the responder and Logic App identities (Microsoft Sentinel Responder, Log Analytics Reader) | Once the identities are gone they show as unknown principals |
+| Sentinel workspace's resource group | `dce-soar-audit-<client>` and `dcr-soar-audit-<client>` | `SoarAudit_CL` stays, with what the kit did |
+| Kit's resource group | The `CanNotDelete` locks, then the group | Its app roles go with the identities. The Key Vault stays soft-deleted for 90 days with purge protection, so deploying the same client name into the same group again needs `az keyvault recover` first |
+| Central private DNS, if used | The virtual network links named `vnet-soar-<client>` | |
+| Subscription | The Lighthouse delegation (Service providers) and the custom role `SOAR Key Vault Secret Writer (<group>)` | Only if no other environment or offer uses them |
+| Subscription | Defender for Cloud plans, if the deployment was run with `enableDefenderSubscriptionPlans=true` | They go on billing. Check what the client had before turning them off |
+| Entra | App registrations `soar-responder-<client>` and `gh-deploy-<client>` | |
+| Entra and Microsoft 365 | The Teams service account and its licence. `SOAR-Approvers` and `SOAR-Protected-Identities` if nothing else uses them | |
+| Defender | Indicators the kit added that shouldn't outlive it | Otherwise they end by themselves (30 days unless `indicators.expiryDays` says otherwise) |
+
+Pilot and prod are separate deployments: do the Azure rows for each, with `-pilot` in the pilot's names.
 
 **Don't rename a client's folder.** The name is part of every Azure resource, so the new name gets a second deployment, with the first still running beside it. The name is only seen by your own team. If it has to change, treat it as a new client and remove the old one.
 
