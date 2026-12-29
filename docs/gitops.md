@@ -135,6 +135,18 @@ A playbook can need a Graph or Defender permission the client hasn't granted. Th
 
 The playbooks a client has switched on are built into one file, `soar-content/playbooks.json`, in that client's own storage account. Only the deploy identity can write that container, apart from the responder's own identity. The responder checks it once a minute and only downloads it when it has changed.
 
+## Removing or renaming a client
+
+Deleting `clients/<client>/` deletes nothing in Azure. The kit goes on handling that client's incidents, gets no more updates, and can't be changed from here. So stop it first, while its files are still there:
+
+1. Undo what shouldn't outlive the kit, such as a device that's still isolated ([runbook.md](runbook.md#undo-what-the-kit-did)). Afterwards it has to be done by hand.
+2. Set the mode to `Off` with `scripts/Set-KillSwitch.ps1`, then switch off the automation rules with `-Level AutomationRules -Mode Off` ([runbook.md](runbook.md#kill-switch)).
+3. Merge the pull request that deletes `clients/<client>/`.
+4. A client admin deletes what's left: the analytics and automation rules whose names start with `SOAR:` in the client's Sentinel workspace, the locks on the kit's resource group and then the group, and the `soar-responder-<client>` and `gh-deploy-<client>` app registrations. `SoarAudit_CL` is in the client's workspace and stays, with what the kit did.
+5. Delete the client's GitHub environments and runners.
+
+**Don't rename a client's folder.** The name is part of every Azure resource, so the new name gets a second deployment, with the first still running beside it. The name is only seen by your own team. If it has to change, treat it as a new client and remove the old one.
+
 ## To verify in a real tenant
 
 Built and tested locally, including on a real Functions host with a storage emulator. What needs GitHub and Azure to confirm is in [tenant-tests.md](tenant-tests.md): T12 for these workflows, T14 for the upload from the client's runner, T11 for the alert on a rejected playbook, T7 for `respond-undo` in the Defender portal, and T2, T3 and T5 for alerts that are added later.

@@ -45,6 +45,15 @@ internal static class Reviewer
             Parameters(repo, path, readBase(path), body, warnings);
         }
 
+        // Deleting a client's files deletes nothing in Azure, and a renamed client is a removed one and a new one.
+        foreach (var client in distinctChanged.Where(p => IsRelease(p) || (p.Split('/') is ["clients", var c, "soar.config.json"] && IsSafeSegment(c) && c != "_template"))
+            .Select(p => p.Split('/')[1]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+            .Where(c => !File.Exists(Path.Combine(repo.Root, "clients", c, "soar.config.json")) && !File.Exists(Path.Combine(repo.Root, "clients", c, "release.json"))))
+        {
+            warnings.Add($"**{client}** isn't managed from here any more, but the kit keeps running in that tenant and acting on its incidents, without updates. "
+                + "Stop it there first: \"Removing or renaming a client\" in docs/gitops.md. If this is a rename, the new name gets a second deployment beside the old one.");
+        }
+
         // Anything else about a client, so that nothing in the pull request goes without a word.
         var clientPaths = repo.Clients.Select(c => c.Path).ToHashSet(StringComparer.Ordinal);
         var others = distinctChanged.Where(p => p.StartsWith("clients/", StringComparison.Ordinal) && !IsPlaybook(p) && !IsRelease(p) && !IsParameters(p) && !clientPaths.Contains(p))

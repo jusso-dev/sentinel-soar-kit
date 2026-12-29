@@ -39,6 +39,7 @@ The second and third go to the priority channel for a High incident and the SOC 
 ### Fixed
 
 - When a deployment failed halfway and the change was then taken back in Git, GitOps said that what's live matched and did nothing, though the failed deployment may already have changed the mode or the release. It deploys the old state again now.
+- Deleting a client's files said nothing about the kit still running in that tenant. The comment on the pull request warns now, and `docs/gitops.md` says how to remove a client.
 - A client on an older release, for example production while pilot tries a new one, could fail the pull request check for having the right files, and the fix it suggested stopped that client's next deployment. The check now compares each environment with the release it runs, and says when a setting is too new for it. Changing the release with `Set-ClientRelease.ps1`, or by automatic update, brings the matching parameter file along.
 - `Test-ClientConfig.ps1` accepted email addresses the responder can't read, such as `<soc@acme.example>` or one with a full stop at the end. The responder leaves those out, so on-call got no email. They're refused now. Run the script again for your clients.
 - The weekly report and the workbook could count an action twice, when its audit row arrived twice or the kit restarted just after it. Deploy the workbook as well for this.

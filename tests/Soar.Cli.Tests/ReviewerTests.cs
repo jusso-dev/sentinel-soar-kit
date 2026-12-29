@@ -168,6 +168,21 @@ public sealed class ReviewerTests : IDisposable
     }
 
     [Fact]
+    public void Only_a_client_whose_files_are_all_gone_is_reported_as_left_running()
+    {
+        var repo = SetupRepo(new()
+        {
+            ["clients/byhand/soar.config.json"] = """{ "mode": "DryRun" }""",
+            ["clients/newname/soar.config.json"] = """{ "mode": "DryRun" }""",
+        });
+        string[] changed = ["clients/byhand/release.json", "clients/oldname/soar.config.json", "clients/oldname/params.prod.bicepparam", "clients/newname/soar.config.json", "clients/_template/release.json"];
+
+        var text = Reviewer.Review(repo, changed, _ => null, new PlaybookTester(_root));
+        Assert.Equal(1, text.Split("keeps running in that tenant").Length - 1);
+        Assert.Contains("**oldname** isn't managed from here", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Review_handles_removed_broken_non_object_and_unchanged_release_files()
     {
         var repo = SetupRepo(new()
@@ -197,6 +212,8 @@ public sealed class ReviewerTests : IDisposable
 
         var text = Reviewer.Review(repo, changed, p => before.GetValueOrDefault(p), new PlaybookTester(_root));
         Assert.Contains("### Removed release file: gone", text, StringComparison.Ordinal);
+        // Deleting the files deletes nothing in Azure.
+        Assert.Contains("⚠️ **gone** isn't managed from here any more, but the kit keeps running in that tenant", text, StringComparison.Ordinal);
         Assert.Contains("The release file isn't valid JSON.", text, StringComparison.Ordinal);
         Assert.Contains("empty or isn't a JSON object", text, StringComparison.Ordinal);
         Assert.Contains("### Release: weird", text, StringComparison.Ordinal);
