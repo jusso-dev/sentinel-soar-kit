@@ -266,6 +266,7 @@ Full architecture and threat analysis are in [architecture.md](architecture.md#1
   - Actions that act once, such as revoking sessions, count as done for 4 hours, and ones somebody can reverse by hand for 24 (DESIGN.md 9.4).
   - Undo reverses what the kit did, even if somebody has since wanted the same by hand, for example disabling a leaver's account. Only what the kit's own runs ask for is noticed.
   - Before going back to an earlier release, answer or let time out the cards that are waiting: an earlier release may check less when they're approved.
+  - An approved undo is checked against a note of which incidents have asked for the same. Two of them writing that note in the same instant can keep only one (DESIGN.md C31). When several incidents hit one account at once, check the incidents before approving an undo.
   - Real-tenant items still to verify before first live client enforcement are listed in [tenant-tests.md](tenant-tests.md) and summarized in [verification.md](verification.md).
 
 ## Handing a client over
