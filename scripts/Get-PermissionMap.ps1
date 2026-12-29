@@ -77,12 +77,20 @@ if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
 }
 $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json -AsHashtable
 
+$mdeSetting = Get-ConfigValue -Config $config -Path 'licences.defenderForEndpointPlan'
+$mdePlan = if ($mdeSetting.Found -and $null -ne $mdeSetting.Value) { [int]$mdeSetting.Value } else { 2 }
+$entraP2Setting = Get-ConfigValue -Config $config -Path 'licences.entraIdP2'
+$hasEntraP2 = if ($entraP2Setting.Found -and $null -ne $entraP2Setting.Value) { [bool]$entraP2Setting.Value } else { $true }
+$entraP2Roles = @('IdentityRiskyUser.Read.All', 'IdentityRiskyUser.ReadWrite.All', 'IdentityRiskEvent.Read.All')
+
 # Value -> reasons, per resource. Ordered so output is stable.
 $required = [ordered]@{}
 function Add-Requirement {
     param([string] $Resource, [string[]] $Values, [string] $Reason)
 
+    if ($mdePlan -lt 1 -and $Resource -eq 'WindowsDefenderATP') { return }
     foreach ($value in $Values) {
+        if (-not $hasEntraP2 -and $Resource -eq 'Graph' -and $value -in $entraP2Roles) { continue }
         $key = "$Resource|$value"
         if (-not $required.Contains($key)) {
             $required[$key] = [pscustomobject]@{

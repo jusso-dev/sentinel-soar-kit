@@ -49,8 +49,17 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
             .Where(d => !AllowlistGuard.IsAllowedDomain(d, config.Allowlist.Domains))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var domains = hosts.Where(EntityValidator.IsDomain);
+        // Shared services (microsoft.com, sharepoint.com, aka.ms, ...) and empty/allowlisted files appear in
+        // ordinary corporate mail; using them for near-copy matching lets a phish pull unrelated mail into the
+        // copy cap and onto the approval card while crowding out real copies. Threat intel still checks them.
+        var nearCopyDomains = domains.Where(d => !SharedServices.Covers(d));
         var hashes = artefacts.Where(r => r.Str("Kind") == "sha256").Select(r => r.Str("Value")).OfType<string>()
             .Where(EntityValidator.IsSha256).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var allowedHashes = (config.Allowlist.FileHashes ?? [])
+            .Where(h => !string.IsNullOrWhiteSpace(h))
+            .Select(h => h.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var nearCopyHashes = hashes.Where(h => !SharedServices.IsEmptyFile(h) && !allowedHashes.Contains(h));
         var senderIps = artefacts.Where(r => r.Str("Kind") == "ip").Select(r => r.Str("Value")).OfType<string>()
             .Where(EntityValidator.IsIpAddress).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         // The whole address as well: threat intelligence often knows one page on a host that everybody uses, or that's on the
@@ -83,7 +92,7 @@ public sealed class EmailEnrichmentSource(IHuntingClient hunting, IThreatIntelLo
         // 2. Copies (same message) and near copies (same sender and subject, URL domain or attachment hash).
         var maxCopies = Math.Max(1, config.Phishing.MaxCopies);
         var rows = await hunting.QueryAsync(
-            HuntingQueries.EmailCopies(ids, pairs, [.. domains.Take(MaxNearCopyKeys)], [.. hashes.Take(MaxNearCopyKeys)], window, maxCopies + 1), window, ct).ConfigureAwait(false);
+            HuntingQueries.EmailCopies(ids, pairs, [.. nearCopyDomains.Take(MaxNearCopyKeys)], [.. nearCopyHashes.Take(MaxNearCopyKeys)], window, maxCopies + 1), window, ct).ConfigureAwait(false);
         var copies = rows.Select(r => new EmailCopy(
                 (r.Str("NetworkMessageId") ?? "").ToLowerInvariant(),
                 r.Str("RecipientEmailAddress") ?? "",

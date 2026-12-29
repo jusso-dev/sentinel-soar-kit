@@ -211,6 +211,7 @@ public static partial class SoarCards
             .Text(request.IncidentTitle, max: 300)
             .Fact("Incident", incident?.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? Tail(request.IncidentArmId))
             .Fact("Playbook", request.Playbook)
+            .Fact("Correlation", request.CorrelationId)
             .Fact("Decide within", FormatDuration(request.Timeout))
             .Fact("Card", request.Cards > 1 ? $"{request.Card} of {request.Cards}. The rest follow when this one is answered" : null)
             .Heading($"Proposed actions ({request.Steps.Count})", size: "Default")
@@ -232,7 +233,11 @@ public static partial class SoarCards
         }
 
         SayIfShortened(card, detail);
-        var senders = incident?.MailMessages.Select(m => m.Sender).Where(Validation.EntityValidator.IsEmailAddress).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? [];
+        var isUndo = string.Equals(request.Playbook, PlaybookTypes.RespondUndo, StringComparison.OrdinalIgnoreCase)
+            || (request.Steps.Count > 0 && request.Steps.All(s => s.Undo is not null));
+        var senders = isUndo
+            ? []
+            : incident?.MailMessages.Select(m => m.Sender).Where(Validation.EntityValidator.IsEmailAddress).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? [];
         if (senders.Count > 0)
         {
             card.Heading("Block the sender (manual)", size: "Default")

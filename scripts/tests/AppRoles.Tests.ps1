@@ -244,6 +244,23 @@ Describe 'Test-AppRoles' {
         $LASTEXITCODE | Should -Be 0
     }
 
+    It 'succeeds with Grant-AppRoles and Test-AppRoles -Strict when tenant has no WindowsDefenderATP service principal and MDE plan is 0' {
+        $global:SoarTestDir.ServicePrincipals.RemoveAll({ param($sp) $sp.appId -eq $script:MdeAppId }) | Out-Null
+        $fresh = Add-FakeServicePrincipal -Directory $global:SoarTestDir -DisplayName 'id-soar-responder-nomde'
+        $config = New-TestConfig -QuickWins 'enrichmentComment', 'phishing', 'riskySignIn' -Extra @{
+            licences = @{ defenderForEndpointPlan = 0; entraIdP2 = $false }
+        } -Name 'nomde.json'
+
+        $grant = & (Join-Path $script:ScriptsRoot 'Grant-AppRoles.ps1') -ConfigPath $config -ResponderPrincipalId $fresh.id `
+            -LogicAppPrincipalId $script:LogicApp.id -ResponderAppClientId $script:ResponderApp.appId -Confirm:$false 3>$null
+        @($grant | Where-Object Resource -EQ 'WindowsDefenderATP') | Should -BeNullOrEmpty
+
+        $json = & $script:Test -ConfigPath $config -ResponderPrincipalId $fresh.id `
+            -LogicAppPrincipalId $script:LogicApp.id -ResponderAppClientId $script:ResponderApp.appId -AsJson -Strict 3>$null
+        $LASTEXITCODE | Should -Be 0
+        ($json | ConvertFrom-Json).ok | Should -BeTrue
+    }
+
     It 'connects with an Azure CLI token without printing it when -UseAzCliToken is set' {
         Mock Invoke-SoarAzCli { 'fake-token-value' }
         Mock Connect-MgGraph {}

@@ -150,6 +150,9 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
             case ActionNames.ConfirmCompromised when !licences.EntraIdP2:
                 notes.Add("Marking users as compromised skipped: needs Entra ID P2.");
                 return [];
+            case ActionNames.BlockIndicator when licences.DefenderForEndpointPlan < 1:
+                notes.Add("Indicator blocking skipped: needs Defender for Endpoint.");
+                return [];
             case ActionNames.CloseIncident:
                 return CloseTarget(context, notes);
             case ActionNames.SoftDeleteEmail:

@@ -193,6 +193,19 @@ public sealed partial class InfraContractTests
         }
     }
 
+    [Fact]
+    public void Workbook_every_action_table_shows_incident_number_and_title()
+    {
+        var workbook = JsonNode.Parse(ReadRepoFile("infra", "workbooks", "soar-operations.json"))!;
+        var all = workbook["items"]!.AsArray()
+            .Single(i => string.Equals((string?)i?["name"], "all", StringComparison.Ordinal))!;
+        var query = (string)all["content"]!["query"]!;
+
+        Assert.Contains("SecurityIncident", query, StringComparison.Ordinal);
+        Assert.Contains("IncidentNumber", query, StringComparison.Ordinal);
+        Assert.Contains("Title", query, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// An address the config check takes and the responder can't read is left out, and then nobody is emailed about a break-glass sign-in.
     /// </summary>

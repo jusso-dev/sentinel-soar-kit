@@ -87,6 +87,7 @@ public static class HuntingQueries
             LatestDeliveryLocation, Spf = tostring(auth.SPF), Dkim = tostring(auth.DKIM),
             Dmarc = tostring(auth.DMARC), CompAuth = tostring(auth.CompAuth),
             IsNearCopy = _msgId !in (ids), SameSenderAndSubject = pair in (pairs)
+        | order by IsNearCopy asc, SameSenderAndSubject desc, Timestamp desc
         | take {Math.Max(1, maxRows).ToString(CultureInfo.InvariantCulture)}
         """;
 

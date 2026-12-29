@@ -191,6 +191,16 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
     // 6.4: only indicators with a TI match. Hashes and URLs auto, IPs and domains approval.
     private static List<PlannedStep> PlanIndicators(PlanContext ctx, bool onlyFileHashes = false)
     {
+        if (ctx.Config.Licences.DefenderForEndpointPlan < 1)
+        {
+            if (ctx.Incident.Indicators.Any(i => !onlyFileHashes || i.Type is IndicatorType.FileSha1 or IndicatorType.FileSha256 or IndicatorType.FileMd5))
+            {
+                ctx.Notes.Add("Indicator blocking skipped: needs Defender for Endpoint.");
+            }
+
+            return [];
+        }
+
         var steps = new List<PlannedStep>();
         foreach (var indicator in ctx.Incident.Indicators)
         {

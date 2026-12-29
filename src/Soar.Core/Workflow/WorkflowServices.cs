@@ -50,7 +50,8 @@ public sealed class WorkflowServices(
         if (input.Playbook == PlaybookTypes.RespondUndo)
         {
             var settings = options.CurrentValue;
-            return new PlanResult(await undo.PlanAsync(input.Incident, ct).ConfigureAwait(false), settings.Mode, settings.Approvals.TimeoutFor(input.Incident.Severity), input.Incident);
+            var (undoPlan, enrichedIncident) = await undo.PlanForWorkflowAsync(input.Incident, ct).ConfigureAwait(false);
+            return new PlanResult(undoPlan, settings.Mode, settings.Approvals.TimeoutFor(input.Incident.Severity), enrichedIncident);
         }
 
         var whole = input.Incident;

@@ -126,6 +126,28 @@ Describe 'Get-PermissionMap' {
         $json = & $script:Script -ConfigPath (New-TestConfig -QuickWins 'inboxRules') -AsJson
         ($json | ConvertFrom-Json).Value | Should -Contain 'MailboxSettings.ReadWrite'
     }
+
+    It 'omits WindowsDefenderATP roles when licences.defenderForEndpointPlan is 0' {
+        $config = New-TestConfig -QuickWins 'enrichmentComment', 'phishing', 'riskySignIn' -Extra @{
+            licences = @{ defenderForEndpointPlan = 0; entraIdP2 = $true }
+        }
+        $roles = & $script:Script -ConfigPath $config
+        Get-RoleValue $roles 'WindowsDefenderATP' | Should -BeNullOrEmpty
+        Get-RoleValue $roles 'Graph' | Should -Contain 'User.Read.All'
+    }
+
+    It 'omits Identity Protection roles when licences.entraIdP2 is false' {
+        $config = New-TestConfig -QuickWins 'enrichmentComment', 'phishing', 'riskySignIn' -Extra @{
+            licences = @{ defenderForEndpointPlan = 2; entraIdP2 = $false }
+        }
+        $roles = & $script:Script -ConfigPath $config
+        $graph = Get-RoleValue $roles 'Graph'
+        $graph | Should -Not -Contain 'IdentityRiskyUser.Read.All'
+        $graph | Should -Not -Contain 'IdentityRiskyUser.ReadWrite.All'
+        $graph | Should -Not -Contain 'IdentityRiskEvent.Read.All'
+        $graph | Should -Contain 'User.RevokeSessions.All'
+        $graph | Should -Contain 'User.EnableDisableAccount.All'
+    }
 }
 
 AfterAll { Remove-SoarTestGlobal }

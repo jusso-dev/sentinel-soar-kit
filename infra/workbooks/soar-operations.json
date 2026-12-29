@@ -235,7 +235,7 @@
       "type": 3,
       "content": {
         "version": "KqlItem/1.0",
-        "query": "SoarAudit_CL | where \"*\" in ({Playbook}) or Playbook in ({Playbook})\n| project TimeGenerated, Playbook, Action, Target, Mode, Decision, Result, ApprovedBy, ErrorCode, DurationMs, CorrelationId, Release = substring(GitSha, 0, 7)\n| order by TimeGenerated desc\n| take 500",
+        "query": "let incidents = SecurityIncident\n| summarize arg_max(TimeGenerated, IncidentNumber, Title, Severity) by IncidentName = tolower(IncidentName)\n| project IncidentName, IncidentNumber, Title, Severity;\nSoarAudit_CL | where \"*\" in ({Playbook}) or Playbook in ({Playbook})\n| extend IncidentName = tolower(tostring(split(IncidentId, \"/\")[-1]))\n| join kind=leftouter incidents on IncidentName\n| project TimeGenerated, IncidentNumber, Title, Severity, Playbook, Action, Target, Mode, Decision, Result, ApprovedBy, ErrorCode, DurationMs, CorrelationId, Release = substring(GitSha, 0, 7)\n| order by TimeGenerated desc\n| take 500",
         "size": 2,
         "title": "Every action",
         "noDataMessage": "Nothing in this period.",

@@ -48,7 +48,14 @@ public sealed class UndoPlanner(
         return records.OrderBy(r => r.At).Reverse().Where(r => seen.Add(InMemoryActionHistory.KeyOf(r)));
     }
 
-    public async Task<ResponsePlan> PlanAsync(IncidentContext incident, CancellationToken ct)
+    public async Task<ResponsePlan> PlanAsync(IncidentContext incident, CancellationToken ct) =>
+        (await PlanForWorkflowAsync(incident, ct).ConfigureAwait(false)).Plan;
+
+    /// <summary>
+    /// Plans the undo steps and resolves user display names best-effort onto the incident so approval cards and
+    /// comments name the account instead of showing only an Entra object ID.
+    /// </summary>
+    public async Task<(ResponsePlan Plan, IncidentContext EnrichedIncident)> PlanForWorkflowAsync(IncidentContext incident, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(incident);
         var (steps, notes) = (new List<PlannedStep>(), new List<string>());
@@ -69,32 +76,103 @@ public sealed class UndoPlanner(
 
         if (steps.Count == 0)
         {
-            return new ResponsePlan(PlaybookTypes.RespondUndo, steps, notes.Count > 0 ? notes : ["Nothing on this incident can be undone: the kit took no reversible action, or it was already undone."]);
+            return (new ResponsePlan(PlaybookTypes.RespondUndo, steps, notes.Count > 0 ? notes : ["Nothing on this incident can be undone: the kit took no reversible action, or it was already undone."]), incident);
+        }
+
+        // Resolve user targets once so both the other-incidents lookup and the approval card know the UPN, even if
+        // querying Sentinel logs fails below.
+        var (names, resolvedAccounts, unresolvedUsers) = await ResolveTargetsAsync(steps, ct).ConfigureAwait(false);
+        var enriched = AttachAccounts(incident, resolvedAccounts);
+        if (unresolvedUsers.Count > 0)
+        {
+            notes.Add($"Couldn't look up {string.Join(", ", unresolvedUsers)} in Entra ID, so checks for other incidents relying on this containment may have missed incidents recorded under a different identifier.");
         }
 
         try
         {
-            return new ResponsePlan(PlaybookTypes.RespondUndo, await WithOthersAsync(incident, steps, ct).ConfigureAwait(false), notes);
+            return (new ResponsePlan(PlaybookTypes.RespondUndo, await WithOthersAsync(incident, steps, names, ct).ConfigureAwait(false), notes), enriched);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Undo may be urgent, so it isn't held up. The approver has to know that nobody looked.
             logger.LogWarning(ex, "Couldn't look for other incidents that rely on what {Incident} would undo", incident.IncidentArmId);
-            return new ResponsePlan(PlaybookTypes.RespondUndo, steps, [.. notes, $"Couldn't check whether other incidents rely on this containment ({ex.GetType().Name}). Look for the same accounts and devices before approving."]);
+            return (new ResponsePlan(PlaybookTypes.RespondUndo, steps, [.. notes, $"Couldn't check whether other incidents rely on this containment ({ex.GetType().Name}). Look for the same accounts and devices before approving."]), enriched);
         }
     }
 
-    /// <summary>Says on each step which other incidents rely on it.</summary>
-    private async Task<List<PlannedStep>> WithOthersAsync(IncidentContext incident, List<PlannedStep> steps, CancellationToken ct)
+    private async Task<(Dictionary<string, HashSet<string>> Names, List<AccountEntity> Accounts, List<string> UnresolvedUsers)> ResolveTargetsAsync(List<PlannedStep> steps, CancellationToken ct)
     {
-        // One incident can know a user by object ID and another by sign-in name.
         var names = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var target in steps.Select(s => (s.TargetId, s.TargetKind)).Distinct())
+        var accounts = new List<AccountEntity>();
+        var unresolved = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var step in steps)
         {
-            var user = target.TargetKind == TargetKind.User ? await directory.GetUserAsync(target.TargetId, ct).ConfigureAwait(false) : null;
-            names[target.TargetId] = new(new[] { target.TargetId, user?.Id, user?.UserPrincipalName }.OfType<string>().Where(n => n.Length > 0), StringComparer.OrdinalIgnoreCase);
+            if (!seen.Add($"{step.TargetKind}|{step.TargetId}"))
+            {
+                continue;
+            }
+
+            DirectoryUser? user = null;
+            if (step.TargetKind == TargetKind.User)
+            {
+                try
+                {
+                    user = await directory.GetUserAsync(step.TargetId, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Couldn't resolve user {Target} while planning undo", step.TargetId);
+                    unresolved.Add(step.TargetId);
+                }
+            }
+
+            names[step.TargetId] = new(new[] { step.TargetId, user?.Id, user?.UserPrincipalName }.OfType<string>().Where(n => n.Length > 0), StringComparer.OrdinalIgnoreCase);
+            if (user is not null && !string.IsNullOrWhiteSpace(user.UserPrincipalName))
+            {
+                var objectId = Validation.EntityValidator.IsGuid(step.TargetId) ? step.TargetId : user.Id;
+                accounts.Add(new AccountEntity(user.UserPrincipalName, objectId));
+            }
         }
 
+        return (names, accounts, unresolved);
+    }
+
+    private static IncidentContext AttachAccounts(IncidentContext incident, List<AccountEntity> resolved)
+    {
+        if (resolved.Count == 0)
+        {
+            return incident;
+        }
+
+        var updated = incident.Accounts.ToList();
+        var changed = false;
+        foreach (var account in resolved)
+        {
+            var idx = updated.FindIndex(a =>
+                (!string.IsNullOrWhiteSpace(account.ObjectId) && string.Equals(a.ObjectId, account.ObjectId, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(account.Upn) && string.Equals(a.Upn, account.Upn, StringComparison.OrdinalIgnoreCase)));
+            if (idx >= 0)
+            {
+                if (string.IsNullOrWhiteSpace(updated[idx].Upn) && !string.IsNullOrWhiteSpace(account.Upn))
+                {
+                    updated[idx] = updated[idx] with { Upn = account.Upn };
+                    changed = true;
+                }
+            }
+            else
+            {
+                updated.Add(account);
+                changed = true;
+            }
+        }
+
+        return changed ? incident with { Accounts = updated } : incident;
+    }
+
+    /// <summary>Says on each step which other incidents rely on it.</summary>
+    private async Task<List<PlannedStep>> WithOthersAsync(IncidentContext incident, List<PlannedStep> steps, Dictionary<string, HashSet<string>> names, CancellationToken ct)
+    {
         string[] mine = [incident.IncidentArmId, .. steps.Select(s => s.Undo!.IncidentArmId)];
         var rows = await logs.QueryAsync(
             SentinelQueries.AlsoRelyingOn(
