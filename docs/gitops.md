@@ -24,6 +24,8 @@ What's on `main` is what every client should be running. You change files, someo
 
 `gitops.yml` runs on every merge, and every 4 hours to pick up anything that was missed. It doesn't react to events: it compares `main` with the commit of the last successful deployment, which GitHub records for each environment. So it's safe to run at any time, and a run that failed halfway is finished by the next one. It leaves an environment alone while a deployment there is running or waiting for approval, and it doesn't retry a deployment that failed until something changes. Taking the change back counts: a deployment that failed may have stopped partway, with some of its settings live, so the old state is deployed again.
 
+When two changes to one client are merged close together, the newer one wins. A run that's from an older commit than what was deployed does nothing, and so does running an old job again. A change merged while a deployment is running is picked up by the next run, within 4 hours: run the workflow by hand if it can't wait.
+
 To see the plan without waiting, run **Actions > gitops > Run workflow**. The summary has one line for each environment, with the reason.
 
 ## Automatic updates

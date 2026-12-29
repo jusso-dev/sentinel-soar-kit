@@ -69,6 +69,7 @@ on:
 permissions:
   id-token: write
   contents: read
+  deployments: read
 
 concurrency:
   group: deploy-${{ inputs.client }}-${{ inputs.environment }}
@@ -132,6 +133,14 @@ jobs:
           # Keep this job's Azure CLI state (tokens included) in the job's temp dir, removed at the end, so nothing
           # is cached on the runner between jobs (DESIGN.md 13.2).
           echo "AZURE_CONFIG_DIR=$RUNNER_TEMP/azure-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+
+      # Before anything is replaced or signed in to. Only for main: release.yml deploys tags to dev.
+      - name: Check that nothing newer is live
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Test-DeploymentOrder.ps1 -Repository $env:GITHUB_REPOSITORY -Commit $env:GITHUB_SHA -Environments "$env:CLIENT-$env:DEPLOY_ENV", "$env:CLIENT-$env:DEPLOY_ENV-playbooks"
 
       # Use the release's source for everything except clients/, so the .bicepparam is compiled against the same
       # main.bicep as main.json and the scripts, schemas and fixtures are the released ones, not the branch's.

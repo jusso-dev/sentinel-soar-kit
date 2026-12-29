@@ -139,6 +139,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      deployments: read
     uses: ./.github/workflows/deploy-client.yml
     with:
       client: ${{ vars.DEV_CLIENT || 'dev' }}

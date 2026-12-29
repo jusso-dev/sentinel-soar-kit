@@ -38,6 +38,7 @@ The second and third go to the priority channel for a High incident and the SOC 
 
 ### Fixed
 
+- With two changes to one client merged close together, or an old GitOps job run again, the older settings or playbooks could go live over the newer ones, until the next scheduled run. An older commit never replaces a newer one now. If you call `deploy-client.yml` from a workflow of your own, give it `deployments: read`.
 - When a deployment failed halfway and the change was then taken back in Git, GitOps said that what's live matched and did nothing, though the failed deployment may already have changed the mode or the release. It deploys the old state again now.
 - Deleting a client's files said nothing about the kit still running in that tenant. The comment on the pull request warns now, and `docs/gitops.md` says how to remove a client.
 - A client on an older release, for example production while pilot tries a new one, could fail the pull request check for having the right files, and the fix it suggested stopped that client's next deployment. The check now compares each environment with the release it runs, and says when a setting is too new for it. Changing the release with `Set-ClientRelease.ps1`, or by automatic update, brings the matching parameter file along.

@@ -10,7 +10,7 @@
       playbooks  Only JSON playbooks changed (or which ones are on). They can be published without a deployment.
       wait       A deployment for this environment is running or waiting for approval.
       failed     This exact state was tried last and failed. It isn't retried until something changes, or -Force.
-      none       What's live matches Git.
+      none       What's live matches Git, or this run is from an older commit than one that was already deployed.
 
     "Last deployed" comes from GitHub's own deployment records (Get-DeploymentState.ps1): the commit of the last
     successful job for the environment. Because it compares states, not events, a missed or failed run is picked up by
@@ -20,7 +20,7 @@
 .PARAMETER Client
     One client only.
 .PARAMETER Force
-    Deploy even when nothing changed, or when the same state failed last time.
+    Deploy even when nothing changed, or when the same state failed last time. Never an older commit over a newer one.
 .OUTPUTS
     One object per environment: Client, Environment, Version, Action and Reason.
 #>
@@ -103,15 +103,26 @@ function Get-Newest {
         Sort-Object { [datetime]($_['updatedAt'] ?? $_['createdAt']) } -Descending | Select-Object -First 1
 }
 
+function Select-Relevant {
+    # Without the failures of a commit older than one that's live: Test-DeploymentOrder.ps1 stopped those before they
+    # changed anything, when somebody ran an old job again.
+    param([object[]] $Items, [object] $Live)
+    return $Items | Where-Object { $_ -and -not ($Live -and $_.state -in 'failure', 'error' -and (Find-SoarNewerDeployment -Root $Root -Commit $_.sha -Deployments @($Live))) }
+}
+
 function Get-Decision {
     # Returns the action and the reason for it.
     param([string] $Name, [string] $Environment, [object[]] $Full, [object[]] $Content, [bool] $Always)
 
     if (Get-Newest -Items $Full -State $inFlight) { return 'wait', 'A deployment is running or waiting for approval.' }
+    $newer = Find-SoarNewerDeployment -Root $Root -Commit $head -Deployments (@($Full) + @($Content))
+    if ($newer) { return 'none', "This run is from commit $($head.Substring(0, 7)), older than $($newer.sha.Substring(0, 7)), which was already deployed or tried." }
     if ($Always) { return 'deploy', 'Asked for by hand.' }
 
     $wanted = Get-WantedState -Commit 'HEAD' -Name $Name -Environment $Environment
-    $newest = Get-Newest -Items $Full -State @()
+    # GitHub marks older successes inactive when a newer one succeeds.
+    $live = Get-Newest -Items $Full -State @('success')
+    $newest = Get-Newest -Items (Select-Relevant -Items $Full -Live $live) -State @()
     if ($newest -and $newest.state -in 'failure', 'error') {
         if ((Test-Commit $newest.sha) -and (Get-WantedState -Commit $newest.sha -Name $Name -Environment $Environment).Deployment -ceq $wanted.Deployment) {
             return 'failed', "The last deployment failed and nothing has changed since ($($newest.sha.Substring(0, 7))). Fix it, or run the workflow with force."
@@ -121,8 +132,6 @@ function Get-Decision {
         return 'deploy', "The last deployment ($($newest.sha.Substring(0, 7))) failed and may have stopped partway, so what is live isn't known."
     }
 
-    # GitHub marks older successes inactive when a newer one succeeds.
-    $live = Get-Newest -Items $Full -State @('success')
     if (-not $live) { return 'deploy', 'Nothing has been deployed here yet.' }
     if (-not (Test-Commit $live.sha)) { return 'deploy', 'The commit that was last deployed is no longer in the history.' }
     $deployed = Get-WantedState -Commit $live.sha -Name $Name -Environment $Environment
@@ -132,7 +141,7 @@ function Get-Decision {
     $published = Get-Newest -Items (@($live) + @($Content)) -State @('success')
     $contentSha = (Test-Commit $published.sha) ? $published.sha : $live.sha
     $same = (Get-WantedState -Commit $contentSha -Name $Name -Environment $Environment).Playbooks -ceq $wanted.Playbooks
-    $newestContent = Get-Newest -Items (@($live) + @($Content)) -State @()
+    $newestContent = Get-Newest -Items (Select-Relevant -Items (@($live) + @($Content)) -Live $published) -State @()
     $failed = $newestContent -and $newestContent.state -in 'failure', 'error'
     if ($same -and -not $failed) { return 'none', 'What is live matches Git.' }
     if (Get-Newest -Items $Content -State $inFlight) { return 'wait', 'Playbooks are being published.' }
@@ -145,6 +154,8 @@ function Get-Decision {
     return 'playbooks', "Playbooks changed since $($contentSha.Substring(0, 7))."
 }
 
+$head = & git -C $Root rev-parse HEAD
+if ($LASTEXITCODE -ne 0) { throw "$Root isn't a Git checkout." }
 $files = @(Get-ChildItem -Path (Join-Path $Root 'clients') -Filter 'release.json' -Recurse -Depth 1 | Where-Object { $_.Directory.Name -ne '_template' } | Sort-Object FullName)
 foreach ($file in $files) {
     $name = $file.Directory.Name

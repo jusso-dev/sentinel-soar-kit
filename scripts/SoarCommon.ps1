@@ -453,6 +453,26 @@ function Get-SoarReleaseFile {
     if ($LASTEXITCODE -eq 0) { return ($lines -join "`n") + "`n" }
 }
 
+function Find-SoarNewerDeployment {
+    <#
+    .SYNOPSIS
+        The first deployment, of those Get-DeploymentState.ps1 lists, whose commit comes after this one. Nothing when none does.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string] $Root, [Parameter(Mandatory)] [string] $Commit, [AllowEmptyCollection()] [AllowNull()] [object[]] $Deployments)
+
+    $PSNativeCommandUseErrorActionPreference = $false
+    $seen = @{}
+    foreach ($deployment in $Deployments | Where-Object { $_ }) {
+        $sha = [string]$deployment.sha
+        if ($sha -notmatch '^[0-9a-f]{40}$' -or $sha -eq $Commit -or $seen.Contains($sha)) { continue }
+        $seen[$sha] = $true
+        # Fails too for a commit that isn't in the history any more, which says nothing about the order.
+        git -C $Root merge-base --is-ancestor $Commit $sha 2>$null
+        if ($LASTEXITCODE -eq 0) { return $deployment }
+    }
+}
+
 function ConvertTo-SoarVersion {
     <#
     .SYNOPSIS

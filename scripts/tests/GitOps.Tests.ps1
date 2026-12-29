@@ -147,6 +147,34 @@ Describe 'Get-GitOpsPlan' {
         (Get-Plan $script:Repo @{ 'acme-prod' = @(New-Deployment $third -State 'failure' -Hour 3) + $all }).Action | Should -Be 'failed'
     }
 
+    It 'leaves a newer commit alone when an older run comes later: <What>' -ForEach @(
+        # Two merges close together can be planned in either order, and running an old run again uses its old commit.
+        @{ What = 'the settings went live'; File = 'clients/acme/soar.config.json'; Text = '{ "mode": "Off", "playbooks": { "one": "DryRun", "two": "Off" } }'; Where = 'acme-prod'; State = 'success' }
+        @{ What = 'the settings failed'; File = 'clients/acme/soar.config.json'; Text = '{ "mode": "Off", "playbooks": { "one": "DryRun", "two": "Off" } }'; Where = 'acme-prod'; State = 'failure' }
+        @{ What = 'a playbook went live'; File = 'playbooks/one.json'; Text = '{ "id": "one", "steps": [2] }'; Where = 'acme-prod-playbooks'; State = 'success' }
+    ) {
+        Set-Content "$script:Repo/$File" $Text
+        $newer = Save-Commit $script:Repo
+        $records = @{ 'acme-prod' = @(New-Deployment $script:First); 'acme-prod-playbooks' = @() }
+        $records[$Where] = @(New-Deployment $newer -State $State -Hour 2) + $records[$Where]
+        & git -C $script:Repo checkout -q --detach $script:First
+        foreach ($force in $false, $true) {
+            $plan = Get-Plan $script:Repo $records -Force:$force
+            $plan.Action | Should -Be 'none' -Because $plan.Reason
+            $plan.Reason | Should -Match 'older than'
+        }
+    }
+
+    It 'does not deploy again because an old job was run again and stopped: <Where>' -ForEach @(@{ Where = 'acme-prod' }, @{ Where = 'acme-prod-playbooks' }) {
+        Set-Content "$script:Repo/clients/acme/params.prod.bicepparam" 'y'
+        Set-Content "$script:Repo/playbooks/one.json" '{ "id": "one", "steps": [2] }'
+        $newer = Save-Commit $script:Repo
+        $records = @{ 'acme-prod' = @(New-Deployment $newer -Hour 2); 'acme-prod-playbooks' = @() }
+        $records[$Where] = @(New-Deployment $script:First -State 'failure' -Hour 3) + $records[$Where]
+        $plan = Get-Plan $script:Repo $records
+        $plan.Action | Should -Be 'none' -Because $plan.Reason
+    }
+
     It 'publishes again when a playbook change that failed is taken back' {
         $before = Get-Content "$script:Repo/playbooks/one.json" -Raw
         Set-Content "$script:Repo/playbooks/one.json" '{ "id": "one", "steps": [2] }'
@@ -265,6 +293,31 @@ Describe 'Get-UpdatePlan' {
             (Get-Update -Release $script:Follow -Environment prod -Deployments @{ 'acme-pilot' = @() }).To | Should -BeNullOrEmpty
             (Get-Update -Release $script:Follow.Replace(', "since": "2026-11-20"', '') -Environment prod).To | Should -BeNullOrEmpty
         }
+    }
+}
+
+Describe 'Test-DeploymentOrder' {
+    It 'lets <What> go on: exit <Exit>' -ForEach @(
+        @{ What = 'the newest commit'; Commit = 'newer'; Live = 'first', 'newer'; Exit = 0; Says = 'Nothing newer' }
+        @{ What = 'a first deployment'; Commit = 'first'; Live = @(); Exit = 0; Says = 'Nothing newer' }
+        @{ What = 'an old job that is run again'; Commit = 'first'; Live = 'newer', 'first'; Exit = 1; Says = '::error::.*Nothing was changed' }
+        @{ What = 'a commit after one that is gone from the history'; Commit = 'first'; Live = @('gone'); Exit = 0; Says = 'Nothing newer' }
+    ) {
+        $repo = New-TestRepo
+        $at = @{ first = (& git -C $repo rev-parse HEAD); newer = (Save-Commit $repo); gone = 'a' * 40 }
+        $path = Join-Path $TestDrive "$([guid]::NewGuid()).json"
+        @{ 'acme-prod' = @(); 'acme-prod-playbooks' = @($Live | ForEach-Object { New-Deployment $at[$_] }) } | ConvertTo-Json -Depth 5 | Set-Content $path
+        $out = & (Join-Path $script:ScriptsRoot 'Test-DeploymentOrder.ps1') -DeploymentsPath $path -Commit $at[$Commit] -Root $repo
+        $LASTEXITCODE | Should -Be $Exit -Because "$out"
+        "$out" | Should -Match $Says
+    }
+
+    It 'warns and goes on when GitHub cannot say' {
+        $path = Join-Path $TestDrive 'broken.json'
+        Set-Content $path '{ not json'
+        $out = & (Join-Path $script:ScriptsRoot 'Test-DeploymentOrder.ps1') -DeploymentsPath $path -Commit ('a' * 40) -Root $TestDrive
+        $LASTEXITCODE | Should -Be 0
+        "$out" | Should -Match '^::warning::'
     }
 }
 

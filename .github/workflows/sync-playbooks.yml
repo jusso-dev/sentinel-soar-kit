@@ -40,6 +40,7 @@ on:
 permissions:
   id-token: write
   contents: read
+  deployments: read
 
 concurrency:
   group: playbooks-${{ inputs.client }}-${{ inputs.environment }}
@@ -64,6 +65,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The whole history, to tell which of two commits is the newer.
+          fetch-depth: 0
 
       - name: Check inputs
         run: |
@@ -88,6 +91,13 @@ jobs:
           fi
           echo "TAG=$version" >> "$GITHUB_ENV"
           echo "AZURE_CONFIG_DIR=$RUNNER_TEMP/azure-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+
+      # Before anything is signed in to.
+      - name: Check that nothing newer is live
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Test-DeploymentOrder.ps1 -Repository $env:GITHUB_REPOSITORY -Commit $env:GITHUB_SHA -Environments "$env:CLIENT-$env:DEPLOY_ENV", "$env:CLIENT-$env:DEPLOY_ENV-playbooks"
 
       - name: Get the soar tool from the client's release
         env:
