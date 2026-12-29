@@ -193,6 +193,32 @@ public sealed partial class InfraContractTests
         }
     }
 
+    /// <summary>
+    /// An address the config check takes and the responder can't read is left out, and then nobody is emailed about a break-glass sign-in.
+    /// </summary>
+    [Theory]
+    [InlineData("soc@acme.example")]
+    [InlineData("o'neil+soc@mail.acme-group.com.au")]
+    [InlineData("<soc@acme.example>")]
+    [InlineData("soc@acme.example.")]
+    [InlineData("soc;boss@acme.example")]
+    [InlineData("soc@acme")]
+    [InlineData("soc@acme_group.example")]
+    [InlineData("soc@-acme.example")]
+    [InlineData("jürgen@acme.example")]
+    [InlineData("soc@bücher.example")]
+    [InlineData("a@b@acme.example")]
+    [InlineData("@acme.example")]
+    [InlineData("soc @acme.example")]
+    [InlineData("")]
+    public void The_config_check_takes_the_addresses_the_responder_can_read(string address)
+    {
+        var script = ReadRepoFile("scripts", "Test-ClientConfig.ps1");
+        var pattern = EmailPatternRx().Match(script).Groups[1].Value.Replace("''", "'", StringComparison.Ordinal);
+        Assert.NotEmpty(pattern);
+        Assert.Equal(Soar.Core.Validation.EntityValidator.IsEmailAddress(address), Regex.IsMatch(address, pattern, RegexOptions.IgnoreCase));
+    }
+
     // ----- Bicep schema and default contracts -----
 
     [Fact]
@@ -1210,6 +1236,9 @@ public sealed partial class InfraContractTests
             }
         }
     }
+
+    [GeneratedRegex(@"^\$emailPattern = '(.+)'\r?$", RegexOptions.Multiline)]
+    private static partial Regex EmailPatternRx();
 
     [GeneratedRegex(@"Action\s+!in\s+\(([^)]+)\)", RegexOptions.CultureInvariant)]
     private static partial Regex NotInActionRx();

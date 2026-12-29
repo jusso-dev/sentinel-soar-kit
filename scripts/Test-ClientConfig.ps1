@@ -47,6 +47,9 @@ $placeholderPatterns = [ordered]@{
     'an example.com placeholder' = '(?i)(^|[@.])example\.com$'
 }
 
+# As Soar.Core's EntityValidator reads it, and a test checks that. The responder leaves out an address it can't read.
+$emailPattern = '^(?=.{1,256}$)[A-Za-z0-9!#$%&''*+/=?^_`{|}~.-]{1,64}@(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{0,62}$'
+
 function Find-Placeholder {
     # Walks the parsed JSON and returns "path: value (kind)" for every string that is still a template value.
     param([object] $Node, [string] $Path)
@@ -152,8 +155,8 @@ function Find-UnusableValue {
         }
     }
     foreach ($list in @('onCall', 'emailTo'), @('report', 'emailTo'), @('deployment', 'alertEmailAddresses')) {
-        foreach ($address in & $at @list | Where-Object { $_ -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$' }) {
-            "$($list -join '.'): '$address' isn't an email address"
+        foreach ($address in & $at @list | Where-Object { $_ -notmatch $emailPattern }) {
+            "$($list -join '.'): '$address' isn't an email address the kit can send to, so nobody would get it. Write only the address, like soc@acme.example"
         }
     }
     foreach ($account in & $at 'deployment' 'breakGlassAccounts' | Where-Object { $_ -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$' -and $_ -notmatch $script:SoarGuidPattern }) {

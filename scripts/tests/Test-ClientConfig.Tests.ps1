@@ -107,6 +107,10 @@ Describe 'Test-ClientConfig' {
         @{ Section = 'approvals'; Key = 'defaultTimeout'; Value = '1.00:00:00'; Exit = 0 }
         @{ Section = 'approvals'; Key = 'defaultTimeout'; Value = '23:59:59'; Exit = 0 }
         @{ Section = 'onCall'; Key = 'emailTo'; Value = @('soc'); Exit = 1 }
+        @{ Section = 'onCall'; Key = 'emailTo'; Value = @('<soc@msp.com.au>'); Exit = 1 }
+        @{ Section = 'onCall'; Key = 'emailTo'; Value = @('soc@msp.com.au.'); Exit = 1 }
+        @{ Section = 'report'; Key = 'emailTo'; Value = @('soc;boss@msp.com.au'); Exit = 1 }
+        @{ Section = 'onCall'; Key = 'emailTo'; Value = @("o'neil+soc@msp.com.au"); Exit = 0 }
         @{ Section = 'deployment'; Key = 'breakGlassAccounts'; Value = @('breakglass01'); Exit = 1 }
         @{ Section = 'deployment'; Key = 'breakGlassAccounts'; Value = @('6a1c3b2e-1d4f-4c55-9d3a-2b7e8f9a0c11'); Exit = 0 }
         @{ Section = 'businessHours'; Key = 'timeZone'; Value = 'Australia/Sydny'; Exit = 1 }

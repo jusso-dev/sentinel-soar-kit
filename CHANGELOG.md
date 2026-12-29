@@ -38,6 +38,7 @@ The second and third go to the priority channel for a High incident and the SOC 
 
 ### Fixed
 
+- `Test-ClientConfig.ps1` accepted email addresses the responder can't read, such as `<soc@acme.example>` or one with a full stop at the end. The responder leaves those out, so on-call got no email. They're refused now. Run the script again for your clients.
 - The weekly report and the workbook could count an action twice, when its audit row arrived twice or the kit restarted just after it. Deploy the workbook as well for this.
 - The playbook builder said "Nothing to fix" when a step or lookup was removed that a test still expected, and the pull request check then failed. It says so now, and has a button to remove the tests.
 - If the kit restarted just after isolating a device, it called that "already done" and never checked whether it took effect. It does now.
