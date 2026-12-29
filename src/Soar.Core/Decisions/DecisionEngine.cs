@@ -35,6 +35,9 @@ public sealed record PlannedStep(
     /// </summary>
     public IReadOnlyList<string>? Acknowledged { get; init; }
 
+    /// <summary>What an approver must not miss about this step. A card gives it a line of its own, so it's never cut off.</summary>
+    public string? Warning { get; init; }
+
     /// <summary>For cards and comments: the action name, or "undo" and the action name.</summary>
     public string Describe() => Undo is null ? ActionName : $"undo {ActionName}";
 }

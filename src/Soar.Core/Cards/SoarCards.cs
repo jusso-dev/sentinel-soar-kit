@@ -99,6 +99,9 @@ public static partial class SoarCards
     /// <summary>The JSON around one line of text on a card.</summary>
     private const int LineOverhead = 170;
 
+    /// <summary>A warning's line says which step and target it's about as well.</summary>
+    private const int WarningOverhead = LineOverhead + 250;
+
     private static readonly System.Text.Json.JsonSerializerOptions AsSent = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>How much of the background to put on a card. The actions, and what went wrong, aren't background.</summary>
@@ -131,8 +134,10 @@ public static partial class SoarCards
 
     // Without the names, which are short and which the rest of the card leaves room for. Counting them would split a card
     // differently from before, and a run that was waiting for an answer during an update couldn't go on.
+    // Only new runs have a warning, so counting it splits a waiting run's cards as before.
     private static int BytesOnCard(PlannedStep step) =>
-        System.Text.Encoding.UTF8.GetByteCount(CardText.Safe("• " + DescribeStep(step), MaxStepText)) + LineOverhead;
+        System.Text.Encoding.UTF8.GetByteCount(CardText.Safe("• " + DescribeStep(step), MaxStepText)) + LineOverhead
+        + (step.Warning is null ? 0 : System.Text.Encoding.UTF8.GetByteCount(CardText.Safe(step.Warning, MaxStepText)) + WarningOverhead);
 
     /// <summary>
     /// The steps for each card, in order. A plan can have hundreds: going over the fan-out cap is what sends a long one to
@@ -218,6 +223,12 @@ public static partial class SoarCards
             .Text("Approve runs every action listed here, and nothing else.", subtle: true)
             // Never shortened: an approver can't agree to what isn't on the card. SplitForApproval keeps it short enough.
             .List(request.Steps.Select(s => DescribeStep(s, incident)), int.MaxValue, MaxStepText);
+
+        // A line of their own: the list above cuts a long one short, and a warning that's cut off was never given.
+        foreach (var step in request.Steps.Where(s => s.Warning is not null))
+        {
+            card.Text($"CAREFUL, {step.Describe()} on {CardText.Name(TargetName(step, incident))}: {CardText.Safe(step.Warning, MaxStepText)}", color: "Attention");
+        }
 
         var toIsolate = request.Steps.Where(s => s.ActionName == ActionNames.IsolateDevice && s.Undo is null).Select(s => s.TargetId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var onVpn = (incident?.Enrichment?.Devices ?? []).Where(d => d.VpnAddress is not null && toIsolate.Contains(d.MachineId)).ToList();

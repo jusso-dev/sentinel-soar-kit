@@ -18,9 +18,9 @@ public sealed class RevokeOAuthGrantAction(ActionServices services, ProtectedIde
     public const string PrincipalIdParameter = "principalId";
     public const string ClientIdParameter = "clientId";
 
-    protected override string ReliedOnTarget(string targetId, IReadOnlyDictionary<string, string>? parameters) =>
+    protected override IEnumerable<string> ReliedOnTargets(string targetId, IReadOnlyDictionary<string, string>? parameters) =>
         parameters is not null && parameters.TryGetValue(PrincipalIdParameter, out var principal) && parameters.TryGetValue(ClientIdParameter, out var client)
-            ? $"{principal}|{client}" : targetId;
+            ? [$"{principal}|{client}"] : [targetId];
     public const string ResourceIdParameter = "resourceId";
     public const string ScopeParameter = "scope";
 

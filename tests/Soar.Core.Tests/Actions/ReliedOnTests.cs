@@ -23,7 +23,8 @@ public class ReliedOnTests
         return new(incident, action, target, result.ExternalId, correlation, parameters);
     }
 
-    private Task<string?> Latest(ActionRecord record) => _kit.Actions.Find(record.ActionName).LastReliedOnByAsync(record, [], default);
+    private async Task<string?> Latest(ActionRecord record) =>
+        await _kit.Actions.Find(record.ActionName).ReliedOnByAsync(record, [], default) is [.., var newest] ? newest : null;
 
     private static Dictionary<string, string> To(string recipients) => new() { [SoftDeleteEmailAction.RecipientsParameter] = recipients };
 
@@ -46,6 +47,41 @@ public class ReliedOnTests
         Assert.Null(await Latest(first));
 
         await Do(ActionNames.SoftDeleteEmail, Message, Other, To("carol@contoso.com,dan@contoso.com"), "three");
+        Assert.Equal(Other, await Latest(first));
+    }
+
+    /// <summary>One message gives a step for each folder its copies were in, and they're undone one by one.</summary>
+    [Fact]
+    public async Task Putting_one_mailbox_back_keeps_the_note_about_the_others()
+    {
+        var carol = await Do(ActionNames.SoftDeleteEmail, Message, Kit.IncidentArmId, To("carol@contoso.com"));
+        var dan = await Do(ActionNames.SoftDeleteEmail, Message, Kit.IncidentArmId, To("dan@contoso.com"), "two");
+        await Do(ActionNames.SoftDeleteEmail, Message, Other, To("dan@contoso.com"), "three");
+
+        await _kit.Actions.Find(ActionNames.SoftDeleteEmail).RollbackAsync(carol, default, Kit.ApproverUpn);
+        Assert.Equal(Other, await Latest(dan));
+    }
+
+    /// <summary>A later run for someone else must not hide that the message was asked for again for this one.</summary>
+    [Fact]
+    public async Task A_run_for_other_mailboxes_doesnt_hide_who_asked_for_this_one()
+    {
+        var first = await Do(ActionNames.SoftDeleteEmail, Message, Kit.IncidentArmId, To("carol@contoso.com"));
+        await Do(ActionNames.SoftDeleteEmail, Message, Other, To("carol@contoso.com"), "two");
+        await Do(ActionNames.SoftDeleteEmail, Message, Kit.IncidentArmId + "-third", To("dan@contoso.com"), "three");
+
+        Assert.Equal(Other, await Latest(first));
+    }
+
+    /// <summary>The same for an account: a run of this incident after another's doesn't wipe the other's.</summary>
+    [Fact]
+    public async Task This_incident_acting_again_doesnt_forget_the_other_one()
+    {
+        var first = await Do(ActionNames.DisableUser, Kit.AliceId, Kit.IncidentArmId);
+        await Do(ActionNames.DisableUser, Kit.AliceId, Other, correlation: "two");
+        _kit.Time.Advance(TimeSpan.FromHours(25));
+        await Do(ActionNames.DisableUser, Kit.AliceId, Kit.IncidentArmId, correlation: "three");
+
         Assert.Equal(Other, await Latest(first));
     }
 

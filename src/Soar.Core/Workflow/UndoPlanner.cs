@@ -115,12 +115,17 @@ public sealed class UndoPlanner(
             var changed = step;
             try
             {
-                if (actions.TryGet(step.ActionName, out var action)
-                    && await action.LastReliedOnByAsync(step.Undo!, names[step.TargetId], ct).ConfigureAwait(false) is { } other
-                    && !string.Equals(other, incident.IncidentArmId, StringComparison.OrdinalIgnoreCase) && !listed.Contains(NameOf(other)))
+                if (actions.TryGet(step.ActionName, out var action))
                 {
-                    listed.Add(NameOf(other));
-                    changed = changed with { Reason = $"{changed.Reason}. CAREFUL: incident {NameOf(other)} has just asked for the same, and undoing this lifts it there too" };
+                    var newer = (await action.ReliedOnByAsync(step.Undo!, names[step.TargetId], ct).ConfigureAwait(false))
+                        .Where(i => !string.Equals(i, incident.IncidentArmId, StringComparison.OrdinalIgnoreCase))
+                        .Select(NameOf).Where(n => !listed.Contains(n)).ToList();
+                    if (newer.Count > 0)
+                    {
+                        listed.AddRange(newer);
+                        var also = $"incident {string.Join(", ", newer.TakeLast(MaxNamed))} also asked for this, and undoing it lifts it there too";
+                        changed = changed with { Reason = $"{changed.Reason}. CAREFUL: {also}", Warning = changed.Warning is null ? also : $"{changed.Warning}; {also}" };
+                    }
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -150,8 +155,9 @@ public sealed class UndoPlanner(
         try
         {
             var (names, _, _) = await ResolveTargetsAsync([step], ct).ConfigureAwait(false);
-            var other = await action.LastReliedOnByAsync(record, names[step.TargetId], ct).ConfigureAwait(false);
-            return other is null || string.Equals(other, incident.IncidentArmId, StringComparison.OrdinalIgnoreCase) || told.Contains(NameOf(other), StringComparer.OrdinalIgnoreCase)
+            var other = (await action.ReliedOnByAsync(record, names[step.TargetId], ct).ConfigureAwait(false))
+                .LastOrDefault(i => !string.Equals(i, incident.IncidentArmId, StringComparison.OrdinalIgnoreCase) && !told.Contains(NameOf(i), StringComparer.OrdinalIgnoreCase));
+            return other is null
                 ? null
                 : ActionResult.Skipped($"Not undone: incident {NameOf(other)} has asked for the same since the card was made. Run undo again, and the card will name it.", GuardCodes.ReliedOn);
         }
@@ -234,6 +240,9 @@ public sealed class UndoPlanner(
         return changed ? incident with { Accounts = updated } : incident;
     }
 
+    private static string Also(List<string> others) =>
+        $"{string.Join(", ", others.Take(MaxNamed))}{(others.Count > MaxNamed ? $" and {others.Count - MaxNamed} more" : "")} also rel{(others.Count == 1 ? "ies" : "y")} on this, and undoing it lifts it there too";
+
     /// <summary>Says on each step which other incidents rely on it.</summary>
     private async Task<List<PlannedStep>> WithOthersAsync(IncidentContext incident, List<PlannedStep> steps, Dictionary<string, HashSet<string>> names, CancellationToken ct)
     {
@@ -255,7 +264,8 @@ public sealed class UndoPlanner(
                 .Select(r => r.Str("IncidentName")?.ToLowerInvariant()).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
             return others.Count == 0 ? step : step with
             {
-                Reason = $"{step.Reason}. CAREFUL: {string.Join(", ", others.Take(MaxNamed))}{(others.Count > MaxNamed ? $" and {others.Count - MaxNamed} more" : "")} also rel{(others.Count == 1 ? "ies" : "y")} on this, and undoing it lifts it there too",
+                Reason = $"{step.Reason}. CAREFUL: {Also(others)}",
+                Warning = Also(others),
                 Acknowledged = named,
             };
         })];

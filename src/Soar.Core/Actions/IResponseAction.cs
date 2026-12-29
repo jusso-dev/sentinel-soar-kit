@@ -36,11 +36,11 @@ public interface IResponseAction
     Task<bool> HasBegunAsync(ActionRequest request, CancellationToken ct);
 
     /// <summary>
-    /// The incident whose run last went ahead with what this record did, when that isn't the record's own: undoing it would
-    /// lift what that one asked for. Null when there's none. <paramref name="alsoKnownAs"/> is the same target under other
-    /// names, such as an account's sign-in name and object ID.
+    /// The other incidents whose runs have gone ahead with what this record did, oldest first: undoing it would lift what they
+    /// asked for. <paramref name="alsoKnownAs"/> is the same target under other names, such as an account's sign-in name and
+    /// object ID.
     /// </summary>
-    Task<string?> LastReliedOnByAsync(ActionRecord record, IReadOnlyCollection<string> alsoKnownAs, CancellationToken ct);
+    Task<IReadOnlyList<string>> ReliedOnByAsync(ActionRecord record, IReadOnlyCollection<string> alsoKnownAs, CancellationToken ct);
 
     /// <summary>Runs the full pipeline: switches, idempotency, guards, approval, DryRun, API call, audit.</summary>
     Task<ActionResult> ExecuteAsync(ActionRequest request, CancellationToken ct);

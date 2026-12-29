@@ -72,6 +72,33 @@ public class CardTextTests
         Assert.Contains("Mail.ReadWrite", Line(revoke, consents), StringComparison.Ordinal);
     }
 
+    /// <summary>A blocked address can be longer than the line. The warning has one of its own, so it's never the part cut off.</summary>
+    [Fact]
+    public void A_warning_that_others_rely_on_it_is_on_the_card_however_long_the_target_is()
+    {
+        var url = "https://attacker.example/" + new string('a', 1500);
+        var step = new PlannedStep(ActionNames.BlockIndicator, TargetKind.Indicator, url, ActionMode.RequiresApproval, "Done earlier",
+            Undo: new(Kit.IncidentArmId, ActionNames.BlockIndicator, url, "1", "c", null))
+        { Warning = "incident 7 also relies on this, and undoing it lifts it there too" };
+        var card = SoarCards.Approval(new ApprovalRequest("inst", Kit.IncidentArmId, "t", IncidentSeverity.High, [step], [], TimeSpan.FromHours(1), "c")).ToJsonString();
+
+        Assert.Contains("incident 7 also relies on this", card, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Warnings_count_towards_what_goes_on_one_card()
+    {
+        var steps = Enumerable.Range(0, 120).Select(i => new PlannedStep(ActionNames.DisableUser, TargetKind.User, $"user-{i}@contoso.com",
+            ActionMode.RequiresApproval, "Done earlier", Undo: new(Kit.IncidentArmId, ActionNames.DisableUser, $"user-{i}@contoso.com", null, "c", null))
+        { Warning = new string('w', 400) }).ToList();
+
+        var cards = SoarCards.SplitForApproval(steps);
+
+        Assert.Equal(steps.Count, cards.Sum(c => c.Count));
+        Assert.All(cards, part => Assert.True(System.Text.Encoding.UTF8.GetByteCount(SoarCards.Approval(
+            new ApprovalRequest("inst", Kit.IncidentArmId, "t", IncidentSeverity.High, part, [], TimeSpan.FromHours(1), "c")).ToJsonString()) <= 27_000));
+    }
+
     [Fact]
     public void Each_target_gets_the_name_that_belongs_to_it()
     {

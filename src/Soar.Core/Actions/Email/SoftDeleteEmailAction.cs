@@ -48,10 +48,9 @@ public sealed class SoftDeleteEmailAction(ActionServices services, IEmailRemedia
         : location.Contains("inbox", StringComparison.OrdinalIgnoreCase) ? Inbox
         : Unknown;
 
-    protected override string ReliedOnDetail(ActionRequest request) => request.GetParameter(RecipientsParameter) ?? "";
-
-    protected override bool SameReliance(string noted, ActionRecord record) =>
-        ParseRecipients(noted).Intersect(ParseRecipients(record.Parameters?.GetValueOrDefault(RecipientsParameter)), StringComparer.OrdinalIgnoreCase).Any();
+    protected override IEnumerable<string> ReliedOnTargets(string targetId, IReadOnlyDictionary<string, string>? parameters) =>
+        ParseRecipients(parameters?.GetValueOrDefault(RecipientsParameter)) is { Count: > 0 } recipients
+            ? recipients.Select(r => $"{targetId}|{r}") : [targetId];
 
     public override string Name => ActionNames.SoftDeleteEmail;
     public override bool CanUndo => true;

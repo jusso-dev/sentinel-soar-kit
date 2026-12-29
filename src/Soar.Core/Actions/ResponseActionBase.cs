@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -232,18 +233,18 @@ public abstract class ResponseActionBase : IResponseAction
     }
 
     /// <summary>
-    /// What a note of "somebody wants this" is filed under. Normally the target. A consent is a new grant each time it's given,
-    /// so it goes by who gave it and to which app.
+    /// What the notes of "somebody wants this" are filed under. Normally the target. An email is one message in many mailboxes, so
+    /// each mailbox has its own note, and a consent is a new grant each time it's given, so it goes by who gave it and to which app.
     /// </summary>
-    protected virtual string ReliedOnTarget(string targetId, IReadOnlyDictionary<string, string>? parameters) => targetId;
-
-    /// <summary>Whether a note left by another run is about this record. An email is one message in many mailboxes.</summary>
-    protected virtual bool SameReliance(string noted, ActionRecord record) => true;
-
-    /// <summary>What to keep with the note, for <see cref="SameReliance"/>.</summary>
-    protected virtual string ReliedOnDetail(ActionRequest request) => "";
+    protected virtual IEnumerable<string> ReliedOnTargets(string targetId, IReadOnlyDictionary<string, string>? parameters) => [targetId];
 
     private string ReliedOnKey(string target) => IdempotencyKey.Compute("relied-on", Name, target);
+
+    /// <summary>As many incidents as a note keeps. The newest are the ones that matter.</summary>
+    private const int MaxNoted = 10;
+
+    private static List<string> Noted(DoneAction? note) =>
+        [.. (note?.Result.Message ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries)];
 
     /// <summary>
     /// Written whenever a run goes ahead, whatever comes of it: "already disabled" and "didn't work" want it contained as much as
@@ -256,27 +257,38 @@ public abstract class ResponseActionBase : IResponseAction
             return;
         }
 
-        var note = new DoneAction(new ActionResult(ActionStatus.Succeeded, ReliedOnDetail(request), request.IncidentArmId), Time.GetUtcNow());
-        await TryAsync(() => _services.Idempotency.SetAsync(ReliedOnKey(ReliedOnTarget(request.TargetId, request.Parameters)), note, ct), request).ConfigureAwait(false);
+        var keys = ReliedOnTargets(request.TargetId, request.Parameters).Select(ReliedOnKey);
+        await Parallel.ForEachAsync(keys, new ParallelOptions { MaxDegreeOfParallelism = NoteWrites, CancellationToken = ct }, async (key, token) =>
+            await TryAsync(async () =>
+            {
+                var noted = Noted(await _services.Idempotency.GetAsync(key, token).ConfigureAwait(false));
+                noted.RemoveAll(i => string.Equals(i, request.IncidentArmId, StringComparison.OrdinalIgnoreCase));
+                noted.Add(request.IncidentArmId);
+                var latest = new ActionResult(ActionStatus.Succeeded, string.Join('\n', noted.TakeLast(MaxNoted)), request.IncidentArmId);
+                await _services.Idempotency.SetAsync(key, new DoneAction(latest, Time.GetUtcNow()), token).ConfigureAwait(false);
+            }, request).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
-    public async Task<string?> LastReliedOnByAsync(ActionRecord record, IReadOnlyCollection<string> alsoKnownAs, CancellationToken ct)
+    private const int NoteWrites = 16;
+
+    public async Task<IReadOnlyList<string>> ReliedOnByAsync(ActionRecord record, IReadOnlyCollection<string> alsoKnownAs, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(alsoKnownAs);
-        var targets = alsoKnownAs.Append(record.TargetId).Select(t => ReliedOnTarget(t, record.Parameters)).Distinct(StringComparer.OrdinalIgnoreCase);
-        DoneAction? latest = null;
-        foreach (var target in targets)
+        var keys = alsoKnownAs.Append(record.TargetId).SelectMany(t => ReliedOnTargets(t, record.Parameters))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Select(ReliedOnKey).ToList();
+        var notes = new ConcurrentBag<DoneAction>();
+        await Parallel.ForEachAsync(keys, new ParallelOptions { MaxDegreeOfParallelism = NoteWrites, CancellationToken = ct }, async (key, token) =>
         {
-            if (await _services.Idempotency.GetAsync(ReliedOnKey(target), ct).ConfigureAwait(false) is { } note
-                && SameReliance(note.Result.Message, record) && (latest is null || note.At > latest.At))
+            if (await _services.Idempotency.GetAsync(key, token).ConfigureAwait(false) is { } note)
             {
-                latest = note;
+                notes.Add(note);
             }
-        }
+        }).ConfigureAwait(false);
 
-        return latest?.Result.ExternalId is { Length: > 0 } incident && !string.Equals(incident, record.IncidentArmId, StringComparison.OrdinalIgnoreCase)
-            ? incident : null;
+        return [.. notes.OrderBy(n => n.At).SelectMany(Noted)
+            .Where(i => !string.Equals(i, record.IncidentArmId, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
     public async Task<bool> HasBegunAsync(ActionRequest request, CancellationToken ct)
@@ -565,15 +577,19 @@ public abstract class ResponseActionBase : IResponseAction
         }
     }
 
+    /// <summary>Only what was lifted: other mailboxes of the same message keep their notes.</summary>
     private async Task TryForgetReliedOnAsync(ActionRecord record)
     {
-        try
+        foreach (var target in ReliedOnTargets(record.TargetId, record.Parameters))
         {
-            await _services.Idempotency.RemoveAsync(ReliedOnKey(ReliedOnTarget(record.TargetId, record.Parameters)), CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Logger.LogWarning(ex, "Clearing who relies on {Action} on {Target} failed", Name, record.TargetId);
+            try
+            {
+                await _services.Idempotency.RemoveAsync(ReliedOnKey(target), CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Logger.LogWarning(ex, "Clearing who relies on {Action} on {Target} failed", Name, record.TargetId);
+            }
         }
     }
 
