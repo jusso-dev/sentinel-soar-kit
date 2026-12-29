@@ -5,7 +5,8 @@
 .DESCRIPTION
     Read-only. For each environment with a version in clients/*/release.json, the answer is one of:
 
-      deploy     The release, the client's settings or its parameters changed since the last successful deployment.
+      deploy     The release, the client's settings or its parameters changed since the last successful deployment, or a
+                 later deployment failed and the change was taken back: it may have stopped partway.
       playbooks  Only JSON playbooks changed (or which ones are on). They can be published without a deployment.
       wait       A deployment for this environment is running or waiting for approval.
       failed     This exact state was tried last and failed. It isn't retried until something changes, or -Force.
@@ -111,11 +112,13 @@ function Get-Decision {
 
     $wanted = Get-WantedState -Commit 'HEAD' -Name $Name -Environment $Environment
     $newest = Get-Newest -Items $Full -State @()
-    if ($newest -and $newest.state -in 'failure', 'error' -and (Test-Commit $newest.sha)) {
-        $tried = Get-WantedState -Commit $newest.sha -Name $Name -Environment $Environment
-        if ($tried.Deployment -ceq $wanted.Deployment) {
+    if ($newest -and $newest.state -in 'failure', 'error') {
+        if ((Test-Commit $newest.sha) -and (Get-WantedState -Commit $newest.sha -Name $Name -Environment $Environment).Deployment -ceq $wanted.Deployment) {
             return 'failed', "The last deployment failed and nothing has changed since ($($newest.sha.Substring(0, 7))). Fix it, or run the workflow with force."
         }
+        # It writes the app settings long before it's done. Taking the change back in Git makes Git match the last success
+        # again, and says nothing about what the failed one left behind.
+        return 'deploy', "The last deployment ($($newest.sha.Substring(0, 7))) failed and may have stopped partway, so what is live isn't known."
     }
 
     # GitHub marks older successes inactive when a newer one succeeds.
@@ -128,14 +131,16 @@ function Get-Decision {
     # A full deployment publishes playbooks too, so the later of the two is what's live.
     $published = Get-Newest -Items (@($live) + @($Content)) -State @('success')
     $contentSha = (Test-Commit $published.sha) ? $published.sha : $live.sha
-    if ((Get-WantedState -Commit $contentSha -Name $Name -Environment $Environment).Playbooks -ceq $wanted.Playbooks) { return 'none', 'What is live matches Git.' }
-    if (Get-Newest -Items $Content -State $inFlight) { return 'wait', 'Playbooks are being published.' }
+    $same = (Get-WantedState -Commit $contentSha -Name $Name -Environment $Environment).Playbooks -ceq $wanted.Playbooks
     $newestContent = Get-Newest -Items (@($live) + @($Content)) -State @()
-    if ($newestContent -and $newestContent.state -in 'failure', 'error' -and (Test-Commit $newestContent.sha)) {
-        $triedContent = Get-WantedState -Commit $newestContent.sha -Name $Name -Environment $Environment
-        if ($triedContent.Playbooks -ceq $wanted.Playbooks) {
+    $failed = $newestContent -and $newestContent.state -in 'failure', 'error'
+    if ($same -and -not $failed) { return 'none', 'What is live matches Git.' }
+    if (Get-Newest -Items $Content -State $inFlight) { return 'wait', 'Playbooks are being published.' }
+    if ($failed) {
+        if ((Test-Commit $newestContent.sha) -and (Get-WantedState -Commit $newestContent.sha -Name $Name -Environment $Environment).Playbooks -ceq $wanted.Playbooks) {
             return 'failed', "The last playbook publish failed and nothing has changed since ($($newestContent.sha.Substring(0, 7))). Fix it, or run the workflow with force."
         }
+        return 'playbooks', "The last playbook publish ($($newestContent.sha.Substring(0, 7))) failed, so what is live isn't known."
     }
     return 'playbooks', "Playbooks changed since $($contentSha.Substring(0, 7))."
 }

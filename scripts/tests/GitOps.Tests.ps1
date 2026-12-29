@@ -126,6 +126,39 @@ Describe 'Get-GitOpsPlan' {
         (Get-Plan $script:Repo $state).Action | Should -Be 'deploy'
     }
 
+    It 'deploys when a change that failed halfway is taken back: <What>' -ForEach @(
+        # The app settings are written early on, so the client can be in Enforce while Git says DryRun again.
+        @{ What = 'a mode'; File = 'clients/acme/soar.config.json'; Text = '{ "mode": "Enforce", "playbooks": { "one": "DryRun", "two": "Off" } }' }
+        @{ What = 'a release'; File = 'clients/acme/release.json'; Text = '{ "environments": { "pilot": { "version": "v1.0.0" }, "prod": { "version": "v1.1.0" } } }' }
+    ) {
+        $before = Get-Content "$script:Repo/$File" -Raw
+        Set-Content "$script:Repo/$File" $Text
+        $second = Save-Commit $script:Repo
+        Set-Content "$script:Repo/$File" $before -NoNewline
+        $third = Save-Commit $script:Repo
+        foreach ($failed in 'failure', 'error') {
+            $plan = Get-Plan $script:Repo @{ 'acme-prod' = @((New-Deployment -Sha $second -State $failed -Hour 2), (New-Deployment $script:First)) }
+            $plan.Action | Should -Be 'deploy'
+            $plan.Reason | Should -Match 'stopped partway'
+        }
+        # Once that deployment is through there's nothing left to do, and if it fails too it isn't tried for ever.
+        $all = (New-Deployment -Sha $second -State 'failure' -Hour 2), (New-Deployment $script:First)
+        (Get-Plan $script:Repo @{ 'acme-prod' = @(New-Deployment $third -Hour 3) + $all }).Action | Should -Be 'none'
+        (Get-Plan $script:Repo @{ 'acme-prod' = @(New-Deployment $third -State 'failure' -Hour 3) + $all }).Action | Should -Be 'failed'
+    }
+
+    It 'publishes again when a playbook change that failed is taken back' {
+        $before = Get-Content "$script:Repo/playbooks/one.json" -Raw
+        Set-Content "$script:Repo/playbooks/one.json" '{ "id": "one", "steps": [2] }'
+        $second = Save-Commit $script:Repo
+        Set-Content "$script:Repo/playbooks/one.json" $before -NoNewline
+        $third = Save-Commit $script:Repo
+        $failed = New-Deployment -Sha $second -State 'failure' -Hour 2
+        $full = @(New-Deployment $script:First)
+        (Get-Plan $script:Repo @{ 'acme-prod' = $full; 'acme-prod-playbooks' = @($failed) }).Action | Should -Be 'playbooks'
+        (Get-Plan $script:Repo @{ 'acme-prod' = $full; 'acme-prod-playbooks' = @((New-Deployment $third -Hour 3), $failed) }).Action | Should -Be 'none'
+    }
+
     It 'does not retry a failed playbook publish until playbooks change or forced' {
         Set-Content "$script:Repo/playbooks/one.json" '{ "id": "one", "steps": [2] }'
         $second = Save-Commit $script:Repo

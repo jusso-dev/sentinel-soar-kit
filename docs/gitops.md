@@ -22,7 +22,7 @@ What's on `main` is what every client should be running. You change files, someo
 | A client's settings | The rest of `clients/<client>/soar.config.json` | A full deployment for that client |
 | Which release a client runs | `clients/<client>/release.json` | A full deployment for that client |
 
-`gitops.yml` runs on every merge, and every 4 hours to pick up anything that was missed. It doesn't react to events: it compares `main` with the commit of the last successful deployment, which GitHub records for each environment. So it's safe to run at any time, and a run that failed halfway is finished by the next one. It leaves an environment alone while a deployment there is running or waiting for approval, and it doesn't retry a deployment that failed until something changes.
+`gitops.yml` runs on every merge, and every 4 hours to pick up anything that was missed. It doesn't react to events: it compares `main` with the commit of the last successful deployment, which GitHub records for each environment. So it's safe to run at any time, and a run that failed halfway is finished by the next one. It leaves an environment alone while a deployment there is running or waiting for approval, and it doesn't retry a deployment that failed until something changes. Taking the change back counts: a deployment that failed may have stopped partway, with some of its settings live, so the old state is deployed again.
 
 To see the plan without waiting, run **Actions > gitops > Run workflow**. The summary has one line for each environment, with the reason.
 
