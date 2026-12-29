@@ -7,6 +7,7 @@ What changes for the people who run the kit. The newest release comes first. A r
 ### Fixed
 
 - An undo card that was open while the same account or device came up in another incident could still be approved, and it then lifted the containment the new incident had just asked for. Approving it now does nothing for that action, says so, and asks for the undo to be run again, which names the other incident.
+- A very long name on an inbox rule or an app could push the forwarding address or the permissions off an approval card, leaving only the name to decide from.
 
 ## v0.1.1
 

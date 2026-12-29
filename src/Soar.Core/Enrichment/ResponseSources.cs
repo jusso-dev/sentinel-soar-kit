@@ -489,13 +489,13 @@ public sealed class OAuthGrantEnrichmentSource(IOAuthGrantClient grants, IUserDi
                     grant.ConsentType, principal, principal is null ? null : users.GetValueOrDefault(principal), scopes, risky));
                 if (allPrincipals)
                 {
-                    notes.Add($"{sp.DisplayName ?? sp.AppId} has tenant-wide admin consent. Revoking it affects every user; review it manually.");
+                    notes.Add($"{Cards.CardText.Name(sp.DisplayName ?? sp.AppId)} has tenant-wide admin consent. Revoking it affects every user; review it manually.");
                 }
             }
 
             if (!sp.VerifiedPublisher)
             {
-                notes.Add($"{sp.DisplayName ?? sp.AppId} has no verified publisher.");
+                notes.Add($"{Cards.CardText.Name(sp.DisplayName ?? sp.AppId)} has no verified publisher.");
             }
         }
 

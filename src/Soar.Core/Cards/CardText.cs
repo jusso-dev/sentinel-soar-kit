@@ -12,6 +12,14 @@ namespace Soar.Core.Cards;
 /// </summary>
 public static class CardText
 {
+    /// <summary>
+    /// A name somebody else chose, such as an inbox rule's or an app's, cut short enough that what follows it still gets read. An
+    /// attacker who names a forwarding rule with a paragraph would otherwise push "forwards to" off the card.
+    /// </summary>
+    public static string Name(string? value) => Safe(value, MaxName);
+
+    public const int MaxName = 80;
+
     public static string Safe(string? value, int max = 300)
     {
         if (string.IsNullOrEmpty(value) || max <= 0)

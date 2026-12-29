@@ -29,6 +29,12 @@ public sealed record PlannedStep(
     /// <summary>Set when the guards refused the step while it was planned, so it isn't run and nobody is asked about it.</summary>
     public GuardResult? Refused { get; init; }
 
+    /// <summary>
+    /// For an undo step: the names of the other incidents its card told the approver about. Null in runs from before this was
+    /// kept.
+    /// </summary>
+    public IReadOnlyList<string>? Acknowledged { get; init; }
+
     /// <summary>For cards and comments: the action name, or "undo" and the action name.</summary>
     public string Describe() => Undo is null ? ActionName : $"undo {ActionName}";
 }
@@ -376,7 +382,7 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         var findings = incident.Enrichment?.InboxRules ?? [];
         var steps = findings.Where(f => f.Suspicious)
             .Select(f => new PlannedStep(ActionNames.DeleteInboxRule, TargetKind.User, f.UserTarget, ActionMode.RequiresApproval,
-                $"Suspicious inbox rule \"{f.DisplayName}\": {string.Join("; ", f.Reasons)}",
+                $"Suspicious inbox rule \"{CardText.Name(f.DisplayName)}\": {string.Join("; ", f.Reasons)}",
                 new Dictionary<string, string>
                 {
                     [DeleteInboxRuleAction.RuleIdParameter] = f.RuleId,
@@ -429,12 +435,12 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
 
             if (grant.HighRiskScopes.Count == 0)
             {
-                ctx.Notes.Add($"{grant.AppName ?? grant.AppId} grant for {grant.PrincipalUpn ?? grant.PrincipalId} has no high-risk scopes, so it isn't revoked.");
+                ctx.Notes.Add($"{CardText.Name(grant.AppName ?? grant.AppId)} grant for {grant.PrincipalUpn ?? grant.PrincipalId} has no high-risk scopes, so it isn't revoked.");
                 continue;
             }
 
             steps.Add(new(ActionNames.RevokeOAuthGrant, TargetKind.Grant, grant.GrantId, ActionMode.RequiresApproval,
-                $"Consent to {grant.AppName ?? grant.AppId} with high-risk scopes",
+                $"Consent to {CardText.Name(grant.AppName ?? grant.AppId)} with high-risk scopes",
                 new Dictionary<string, string>
                 {
                     [RevokeOAuthGrantAction.PrincipalIdParameter] = grant.PrincipalId,

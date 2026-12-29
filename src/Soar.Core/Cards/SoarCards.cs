@@ -475,7 +475,7 @@ public static partial class SoarCards
             TargetKind.Email when (incident?.MailMessages.FirstOrDefault(m => Is(m.NetworkMessageId))?.Subject
                 ?? incident?.Enrichment?.Email?.Copies.FirstOrDefault(c => Is(c.NetworkMessageId))?.Subject) is { Length: > 0 } subject => $"\"{CardText.Safe(subject, MaxSubject)}\"",
             TargetKind.Grant => incident?.Enrichment?.OAuthGrants.FirstOrDefault(g => Is(g.GrantId)) is { } grant
-                ? $"{CardText.Safe(grant.AppName ?? grant.AppId, MaxSubject)} for {grant.PrincipalUpn ?? grant.PrincipalId ?? "everyone"}" : null,
+                ? $"{CardText.Name(grant.AppName ?? grant.AppId)} for {grant.PrincipalUpn ?? grant.PrincipalId ?? "everyone"}" : null,
             _ => null,
         };
         return step.TargetKind == TargetKind.Incident ? name! : string.IsNullOrWhiteSpace(name) || Is(name) ? step.TargetId : $"{name} ({step.TargetId})";
@@ -514,8 +514,8 @@ public static partial class SoarCards
             lines.Add(string.Create(CultureInfo.InvariantCulture, $"{email.Copies.Count} copies in mailboxes, {email.Clicks.Count(c => c.Reached)} click(s) that reached the URL"));
         }
 
-        lines.AddRange(e.InboxRules.Where(r => r.Suspicious).Select(r => $"Inbox rule \"{r.DisplayName}\" for {r.UserTarget}: {r.Summary}"));
-        lines.AddRange(e.OAuthGrants.Select(g => $"{g.AppName ?? g.AppId} consented by {g.PrincipalUpn ?? g.ConsentType}: {string.Join(" ", g.HighRiskScopes)}"));
+        lines.AddRange(e.InboxRules.Where(r => r.Suspicious).Select(r => $"Inbox rule \"{CardText.Name(r.DisplayName)}\" for {r.UserTarget}: {r.Summary}"));
+        lines.AddRange(e.OAuthGrants.Select(g => $"{CardText.Name(g.AppName ?? g.AppId)} consented by {g.PrincipalUpn ?? g.ConsentType}: {string.Join(" ", g.HighRiskScopes)}"));
         lines.AddRange(e.RelatedIncidents.Take(5).Select(r => string.Create(CultureInfo.InvariantCulture, $"Related: #{r.IncidentNumber} {r.Title} ({r.Status})")));
 
         if (lines.Count > 0 && detail.EnrichmentLines > 0)

@@ -2,7 +2,9 @@ using System.Text.Json.Nodes;
 using Soar.Core.Approvals;
 using Soar.Core.Cards;
 using Soar.Core.Decisions;
+using Soar.Core.Enrichment;
 using Soar.Core.Model;
+using Soar.Core.Playbooks;
 using Soar.Testing;
 
 namespace Soar.Core.Tests.Cards;
@@ -33,6 +35,41 @@ public class CardTextTests
             var bytes = System.Text.Encoding.UTF8.GetByteCount(json.ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
             Assert.True(bytes <= SoarCards.MaxCardBytes, $"{bytes} bytes for {card.Count} steps");
         }
+    }
+
+    /// <summary>
+    /// Whoever takes over a mailbox chooses the name of its forwarding rule, and whoever registers an app chooses its name. A
+    /// long one must not push what the thing does off the line an approver reads.
+    /// </summary>
+    [Fact]
+    public void A_long_name_chosen_by_an_attacker_doesnt_push_out_what_the_thing_does()
+    {
+        var kit = new Kit();
+        var name = "Weekly newsletter from the finance team " + new string('.', 480);
+        var rules = Fixtures.Incident("inbox-rule") with
+        {
+            Accounts = [new(Kit.AliceUpn, Kit.AliceId)],
+            Enrichment = new IncidentEnrichment
+            {
+                Sources = [SourceNames.InboxRules],
+                InboxRules = [new(Kit.AliceId, "r1", name, true, true, ["forwards to external address drop@attacker.example"], "forward to drop@attacker.example")],
+            },
+        };
+        var consents = Fixtures.Incident("oauth-consent") with
+        {
+            Enrichment = new IncidentEnrichment
+            {
+                Sources = [SourceNames.OAuthGrants],
+                OAuthGrants = [new("grantAliceAbcdef", "app", name, null, "sp", "res", "Principal", Kit.AliceId, Kit.AliceUpn, ["Mail.ReadWrite"], ["Mail.ReadWrite"])],
+            },
+        };
+        var forward = Assert.Single(kit.Decisions.Plan(rules, PlaybookTypes.RespondInboxRule).Steps);
+        var revoke = kit.Decisions.Plan(consents, PlaybookTypes.RespondOAuthConsent).Steps.First(s => s.ActionName == ActionNames.RevokeOAuthGrant);
+
+        // What the card shows of a step (SoarCards.Approval).
+        static string Line(PlannedStep step, IncidentContext incident) => CardText.Safe(SoarCards.DescribeStep(step, incident), 400);
+        Assert.Contains("drop@attacker.example", Line(forward, rules), StringComparison.Ordinal);
+        Assert.Contains("Mail.ReadWrite", Line(revoke, consents), StringComparison.Ordinal);
     }
 
     [Fact]

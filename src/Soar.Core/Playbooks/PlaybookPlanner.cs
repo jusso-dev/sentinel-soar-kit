@@ -322,7 +322,7 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
                 && !string.IsNullOrWhiteSpace(r.RuleId)
                 && !string.IsNullOrWhiteSpace(r.UserTarget)
                 && string.Equals(r.UserTarget, c.Account!.TargetId, StringComparison.OrdinalIgnoreCase))
-            .Select(r => new Target(TargetKind.User, r.UserTarget, $"{c.Upn ?? r.UserTarget}: \"{r.DisplayName}\", {r.Summary}", c,
+            .Select(r => new Target(TargetKind.User, r.UserTarget, $"{c.Upn ?? r.UserTarget}: \"{CardText.Name(r.DisplayName)}\", {r.Summary}", c,
                 new Dictionary<string, string> { [DeleteInboxRuleAction.RuleIdParameter] = r.RuleId })))];
     }
 
@@ -337,7 +337,7 @@ public sealed class PlaybookPlanner(IOptionsMonitor<SoarOptions> options)
         return [.. context.Enrichment!.OAuthGrants
             .Where(g => !string.IsNullOrWhiteSpace(g.GrantId) && EntityValidator.IsGuid(g.PrincipalId) && g.HighRiskScopes.Count > 0)
             .Select(g => new Target(
-            TargetKind.Grant, g.GrantId, $"{g.PrincipalUpn ?? g.PrincipalId}: {g.AppName ?? g.AppId} ({string.Join(' ', g.HighRiskScopes)})",
+            TargetKind.Grant, g.GrantId, $"{g.PrincipalUpn ?? g.PrincipalId}: {CardText.Name(g.AppName ?? g.AppId)} ({string.Join(' ', g.HighRiskScopes)})",
             context with { Account = new AccountEntity(g.PrincipalUpn, g.PrincipalId) },
             new Dictionary<string, string>
             {
