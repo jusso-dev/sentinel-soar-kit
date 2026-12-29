@@ -279,4 +279,32 @@ Describe 'Test-ClientConfig' {
         $LASTEXITCODE | Should -Be 1
         $out | Should -Match "doesn't match schemas/soar\.config\.schema\.json"
     }
+
+    It 'rejects secret-shaped values in soar.config.json (including deployment, PEM keys, and echoed fields) and release.json without printing the value' {
+        $token = 'ghp_' + ('A' * 36)
+        $sas = 'api://soar-responder-acme?sig=supersecretvalue123'
+        $pem = "-----BEGIN PRIVATE KEY-----`nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCtestsecretbody`n-----END PRIVATE KEY-----"
+        $root = Get-TestRepo -Edit {
+            param($c)
+            Complete-TestConfig $c
+            $c.protectedDevices.devices = @($pem)
+            $c.deployment.responderAppIdUri = $sas
+            $c.deployment.breakGlassAccounts = @($token)
+        }
+        $release = @{
+            updates      = @{ automatic = $true; pause = "hold $token" }
+            environments = @{ prod = @{ version = '' } }
+        }
+        Set-Content (Join-Path $root 'clients/acme/release.json') (ConvertTo-Json $release -Depth 5)
+
+        $out = & $script:Script -Root $root -Client acme 6>&1 | Out-String
+        $LASTEXITCODE | Should -Be 1
+        $out | Should -Match 'protectedDevices\.devices\[0\] looks like a private key'
+        $out | Should -Match 'deployment\.responderAppIdUri looks like a SAS signature'
+        $out | Should -Match 'deployment\.breakGlassAccounts\[0\] looks like a GitHub token'
+        $out | Should -Match 'updates\.pause looks like a GitHub token'
+        $out | Should -Not -Match 'supersecretvalue123'
+        $out | Should -Not -Match 'testsecretbody'
+        $out | Should -Not -Match ([regex]::Escape($token))
+    }
 }

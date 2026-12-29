@@ -49,6 +49,45 @@ $placeholderPatterns = [ordered]@{
     'an example.com placeholder' = '(?i)(^|[@.])example\.com$'
 }
 
+# Same credential patterns ConvertTo-AppSettings.ps1 rejects, applied to the whole config (including deployment and
+# network) and release.json so a secret fails PR validation immediately without ever printing the value.
+$secretValuePatterns = [ordered]@{
+    'a JWT'                  = '\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.'
+    'a SAS signature'        = '(?i)[?&]sig=[^&\s]+'
+    'a storage or bus key'   = '(?i)\b(AccountKey|SharedAccessKey|SharedAccessSignature)='
+    'a private key'          = '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+    'an Entra client secret' = '\b[A-Za-z0-9_.~-]{3}\dQ~[A-Za-z0-9_.~-]{31,34}\b'
+    'a GitHub token'         = '\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b'
+}
+$keyVaultReference = '(?i)^@Microsoft\.KeyVault\((SecretUri=https://[a-z0-9-]+\.(vault|managedhsm)\.(azure\.net|usgovcloudapi\.net|azure\.cn)/secrets/[a-z0-9-]+(/[a-z0-9-]+)?/?|VaultName=[a-z0-9-]+;SecretName=[a-z0-9-]+(;SecretVersion=[a-z0-9-]+)?)\)$'
+
+function Find-SecretValue {
+    # Walks parsed JSON and reports any string that looks like a credential, naming the JSON path and kind only.
+    param([object] $Node, [string] $Path)
+
+    if ($Node -is [System.Collections.IDictionary]) {
+        foreach ($key in $Node.Keys) {
+            if ($key -eq '$schema') { continue }
+            Find-SecretValue -Node $Node[$key] -Path ($Path ? "$Path.$key" : $key)
+        }
+        return
+    }
+    if ($Node -is [System.Collections.IList] -and $Node -isnot [string]) {
+        for ($i = 0; $i -lt $Node.Count; $i++) {
+            Find-SecretValue -Node $Node[$i] -Path "$Path[$i]"
+        }
+        return
+    }
+    if ($Node -is [string] -and $Node -notmatch $keyVaultReference) {
+        foreach ($kind in $secretValuePatterns.Keys) {
+            if ($Node -match $secretValuePatterns[$kind]) {
+                "$Path looks like $kind. Client config holds IDs only, never secrets"
+                return
+            }
+        }
+    }
+}
+
 # As Soar.Core's EntityValidator reads it, and a test checks that. The responder leaves out an address it can't read.
 $emailPattern = '^(?=.{1,256}$)[A-Za-z0-9!#$%&''*+/=?^_`{|}~.-]{1,64}@(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{0,62}$'
 
@@ -297,12 +336,22 @@ $failed = 0
 foreach ($file in $files) {
     $folder = $file.Directory.Name
     $json = Get-Content -Path $file.FullName -Raw
+    $parsed = try { $json | ConvertFrom-Json -AsHashtable } catch { $null }
+    $secrets = @(if ($null -ne $parsed) { Find-SecretValue $parsed '' })
+    if ($secrets.Count -gt 0) {
+        # Stop before any validator that quotes field values (invisible-char, unusable-value, placeholder) so a secret is never printed to logs.
+        $failed++
+        Write-Host "FAIL  $($file.FullName)"
+        $secrets | ForEach-Object { Write-Host "      $_" }
+        continue
+    }
+
     $problems = @(Get-SoarSchemaProblem -Json $json -SchemaPath $schema)
     $valid = $problems.Count -eq 0
 
     # Here rather than in the schema, which can only say it in a way that shows up next to every other mistake.
     if ($valid) {
-        foreach ($rule in @((($json | ConvertFrom-Json -AsHashtable)['noiseReduction'] ?? @{})['knownBenign'] | Where-Object { $_ })) {
+        foreach ($rule in @(($parsed['noiseReduction'] ?? @{})['knownBenign'] | Where-Object { $_ })) {
             $patterns = @('alertNamePattern', 'titlePattern' | Where-Object { $rule.Contains($_) })
             if ($patterns.Count -ne 1) {
                 $valid = $false
@@ -312,14 +361,13 @@ foreach ($file in $files) {
     }
 
     if ($valid) {
-        $config = $json | ConvertFrom-Json -AsHashtable
-        $unusable = @(Find-InvisibleText $config '') + @(Find-UnusableValue $config)
+        $unusable = @(Find-InvisibleText $parsed '') + @(Find-UnusableValue $parsed)
         $problems += $unusable
         $valid = $unusable.Count -eq 0
     }
 
     if ($valid -and $folder -ne '_template') {
-        $config = $json | ConvertFrom-Json -AsHashtable
+        $config = $parsed
         if ($config.client -ne $folder) {
             $valid = $false
             $problems += "client '$($config.client)' does not match folder '$folder'"
@@ -352,9 +400,18 @@ foreach ($file in $files) {
 $releaseSchema = Join-Path $Root 'schemas/release.schema.json'
 foreach ($file in @(Get-ChildItem -Path $searchRoot -Filter 'release.json' -Recurse)) {
     $json = Get-Content -Path $file.FullName -Raw
+    $parsedRelease = try { $json | ConvertFrom-Json -AsHashtable } catch { $null }
+    $releaseSecrets = @(if ($null -ne $parsedRelease) { Find-SecretValue $parsedRelease '' })
+    if ($releaseSecrets.Count -gt 0) {
+        $failed++
+        Write-Host "FAIL  $($file.FullName)"
+        $releaseSecrets | ForEach-Object { Write-Host "      $_" }
+        continue
+    }
+
     $problems = @(Get-SoarSchemaProblem -Json $json -SchemaPath $releaseSchema)
     if ($problems.Count -eq 0) {
-        $environments = ($json | ConvertFrom-Json -AsHashtable).environments
+        $environments = $parsedRelease.environments
         foreach ($name in $environments.Keys) {
             $follows = $environments[$name]['follows']
             if ($follows -and ($follows -eq $name -or -not $environments.Contains($follows))) {

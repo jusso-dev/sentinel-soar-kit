@@ -56,6 +56,21 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
     /// <summary>The device is switched off: Defender accepts an action and it stays pending.</summary>
     public bool DeviceOff { get; set; }
 
+    /// <summary>Simulates the post-card workflow failing to post to Teams (502 TeamsPostFailed) while still sending email.</summary>
+    public bool TeamsPostCardFails { get; set; }
+
+    /// <summary>Optional VPN IP reported for Defender machines.</summary>
+    public string? MachineIp { get; set; }
+
+    /// <summary>When true, hunting queries return a clean user-reported mail with no threats.</summary>
+    public bool CleanPhishReport { get; set; }
+
+    /// <summary>Optional path substring that persistently returns 403 Forbidden (simulating a missing Entra/Defender app role).</summary>
+    public string? ForbiddenPath { get; set; }
+
+    /// <summary>Optional extra observables treated as Threat Intelligence hits.</summary>
+    public List<string> ExtraTiHits { get; } = [];
+
     /// <summary>What's blocked, by ID.</summary>
     public ConcurrentDictionary<string, JsonNode> Blocks { get; } = new(StringComparer.Ordinal);
 
@@ -130,6 +145,12 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
             return Later(request, down.Status);
         }
 
+        if (ForbiddenPath is { Length: > 0 } forbidden && url.AbsolutePath.Contains(forbidden, StringComparison.OrdinalIgnoreCase))
+        {
+            Failed ??= $"{request.Method} {url.Host}{url.AbsolutePath}";
+            return Reply(request, HttpStatusCode.Forbidden, """{"error":{"code":"Authorization_RequestDenied","message":"Insufficient privileges to complete the operation."}}""");
+        }
+
         if (!url.Host.EndsWith("logic.example", StringComparison.Ordinal) && !Credential.Accepts(request.Headers.Authorization?.Parameter))
         {
             Interlocked.Increment(ref Refused);
@@ -192,10 +213,18 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
                 "management.azure.com" => AnswerSentinel(method, path, body, request),
                 "api.loganalytics.io" => (HttpStatusCode.OK, LogRows(body!["query"]!.ToString())),
                 "approval.logic.example" => Accept(ApprovalCards, body!),
-                "post.logic.example" => Accept(Cards, body!),
+                "post.logic.example" => AnswerPostCard(body!),
                 _ => Lost(method, path),
             };
         }
+    }
+
+    private (HttpStatusCode, string) AnswerPostCard(JsonNode body)
+    {
+        Cards.Enqueue(body);
+        return TeamsPostCardFails
+            ? (HttpStatusCode.BadGateway, """{"error":"TeamsPostFailed","message":"The Teams card was not posted."}""")
+            : (HttpStatusCode.Accepted, "");
     }
 
     private static (HttpStatusCode, string) Accept(ConcurrentQueue<JsonNode> to, JsonNode body)
@@ -331,8 +360,28 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
         return Ok(page);
     }
 
-    private static string HuntingRows(string query)
+    private string HuntingRows(string query)
     {
+        if (CleanPhishReport)
+        {
+            const string CleanId = "5f1c0e2a-7b3d-4c8e-9a10-2b3c4d5e6f70";
+            JsonObject[] clean = query.Contains("\"unlisted\"", StringComparison.Ordinal)
+                ? [
+                    new() { ["Kind"] = "domain", ["Value"] = "fresh-lookalike.example" },
+                    new() { ["Kind"] = "url", ["Value"] = "https://fresh-lookalike.example/login" },
+                    new() { ["Kind"] = "ip", ["Value"] = "203.0.113.99" },
+                ]
+                : query.Contains("EmailPostDeliveryEvents", StringComparison.Ordinal) ? [new()
+                {
+                    ["NetworkMessageId"] = CleanId, ["RecipientEmailAddress"] = "carol@contoso.com", ["SenderFromAddress"] = "newsletter@marketing.example",
+                    ["Subject"] = "Your account", ["ThreatTypes"] = "", ["LatestDeliveryLocation"] = "Inbox/folder",
+                    ["Spf"] = "pass", ["Dkim"] = "pass", ["Dmarc"] = "pass", ["CompAuth"] = "pass",
+                    ["IsNearCopy"] = false, ["SameSenderAndSubject"] = true,
+                }]
+                : [];
+            return new JsonObject { ["results"] = new JsonArray(clean) }.ToJsonString();
+        }
+
         const string Id = "73ca4154-58d8-43d0-a890-08dc18c52e6d";
         static JsonObject Copy(string to, string folder = "Inbox/folder") => new()
         {
@@ -365,7 +414,14 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
         switch (segments)
         {
             case ["machines", var id]:
-                return Ok(new JsonObject { ["id"] = id, ["computerDnsName"] = "ws-0042.corp.contoso.com", ["machineTags"] = new JsonArray(), ["rbacGroupName"] = "Workstations", ["riskScore"] = "High" });
+                var m = new JsonObject { ["id"] = id, ["computerDnsName"] = "ws-0042.corp.contoso.com", ["machineTags"] = new JsonArray(), ["rbacGroupName"] = "Workstations", ["riskScore"] = "High" };
+                if (MachineIp is not null)
+                {
+                    m["lastIpAddress"] = MachineIp;
+                    m["ipAddresses"] = new JsonArray(new JsonObject { ["ipAddress"] = MachineIp, ["operationalStatus"] = "Up" });
+                }
+
+                return Ok(m);
             // Defender takes one of a kind at a time.
             case ["machines", _, var again] when MachineActions.GetValueOrDefault(again) == "Pending":
                 return (HttpStatusCode.BadRequest, """{"error":{"code":"BadRequest","message":"Action is already in progress"}}""");
@@ -450,11 +506,11 @@ internal sealed class FakeMicrosoft(Trouble trouble) : HttpMessageHandler
         });
     }
 
-    private static string LogRows(string query)
+    private string LogRows(string query)
     {
         // Threat intelligence knows the file and the phishing link. Nothing else is asked for one column.
         var known = query.Contains("ObservableValue", StringComparison.Ordinal);
-        string[] hits = ["275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f", "https://evil-invoices.example/pay", "198.51.100.23", "bad.example"];
+        string[] hits = ["275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f", "https://evil-invoices.example/pay", "198.51.100.23", "bad.example", .. ExtraTiHits];
         return new JsonObject
         {
             ["tables"] = new JsonArray(new JsonObject

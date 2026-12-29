@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Threading.Channels;
 using Azure.Core.Pipeline;
 using Azure.Monitor.Query;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
@@ -29,12 +31,19 @@ internal sealed class World : IOrchestrationGateway, IDisposable
         && !change.StartsWith("run", StringComparison.Ordinal) && !change.StartsWith("collect", StringComparison.Ordinal) && !change.StartsWith("delete-rule", StringComparison.Ordinal);
 
     private readonly ServiceProvider _services;
+    private readonly IConfigurationRoot _configuration;
     private readonly ConcurrentDictionary<string, Lazy<Task<Run>>> _runs = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Channel<ApprovalDecision>> _events = new(StringComparer.Ordinal);
 
     public World(Trouble trouble, params string[] playbooks)
+        : this(trouble, null, playbooks)
+    {
+    }
+
+    public World(Trouble trouble, IReadOnlyDictionary<string, string?>? configOverrides, params string[] playbooks)
     {
         Microsoft = new FakeMicrosoft(trouble);
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        var settings = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
         {
             ["Soar:Mode"] = "Enforce",
             ["Soar:TenantId"] = Kit.TenantId,
@@ -44,12 +53,21 @@ internal sealed class World : IOrchestrationGateway, IDisposable
             ["Soar:Clients:SentinelWorkspaceId"] = "99999999-8888-7777-6666-555555555555",
             ["Soar:Clients:ApprovalWorkflowUrl"] = "https://approval.logic.example/",
             ["Soar:Clients:PostCardWorkflowUrl"] = "https://post.logic.example/",
-        }).Build();
+        };
+        if (configOverrides is not null)
+        {
+            foreach (var (k, v) in configOverrides)
+            {
+                settings[k] = v;
+            }
+        }
+
+        _configuration = new ConfigurationBuilder().Add(new MemoryConfigurationSource { InitialData = settings }).Build();
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton<IConfiguration>(configuration);
+        services.AddSingleton<IConfiguration>(_configuration);
         services.AddSingleton<IHostEnvironment>(new Development());
-        ResponderHost.ConfigureServices(services, configuration, new Development());
+        ResponderHost.ConfigureServices(services, _configuration, new Development());
         services.ConfigureHttpClientDefaults(b => b.ConfigurePrimaryHttpMessageHandler(() => Microsoft));
         services.Replace(ServiceDescriptor.Singleton<global::Azure.Core.TokenCredential>(Microsoft.Credential));
         services.Replace(ServiceDescriptor.Singleton(new LogsQueryClient(Microsoft.Credential, new LogsQueryClientOptions { Transport = new HttpClientTransport(new HttpClient(Microsoft, disposeHandler: false)) })));
@@ -64,8 +82,24 @@ internal sealed class World : IOrchestrationGateway, IDisposable
 
     public FakeMicrosoft Microsoft { get; }
 
-    /// <summary>What everyone who gets an approval card answers. Null is no answer.</summary>
+    /// <summary>What everyone who gets an approval card answers. Null is no answer. Ignored when <see cref="InteractiveApprovals"/> is true.</summary>
     public ApprovalDecision? Answer { get; set; } = new(true, Kit.ApproverUpn);
+
+    /// <summary>When true, approvals arrive through <see cref="PostApprovalAsync"/> (the real intake callback) instead of <see cref="Answer"/>.</summary>
+    public bool InteractiveApprovals { get; set; }
+
+    /// <summary>Short wait used for interactive approval timeouts so tests don't sleep for minutes.</summary>
+    public TimeSpan InteractiveTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Called as soon as an approval card has been requested (interactive mode).</summary>
+    public Func<ApprovalRequest, Task>? OnApprovalRequested { get; set; }
+
+    /// <summary>Changes a live setting and notifies <c>IOptionsMonitor&lt;SoarOptions&gt;</c>, like updating an Azure App Setting.</summary>
+    public void SetSetting(string key, string? value)
+    {
+        _configuration[key] = value;
+        _configuration.Reload();
+    }
 
     public string? Incident { get; private set; }
 
@@ -91,23 +125,49 @@ internal sealed class World : IOrchestrationGateway, IDisposable
     public Task<IntakeResult> PostJsonAsync(string json, string playbook) =>
         Task.Run(() => Get<IncidentIntake>().AcceptIncidentAsync(null, playbook, json, default));
 
+    public Task<IntakeResult> PostApprovalAsync(string instanceId, ApprovalDecision? decision) =>
+        Get<IncidentIntake>().AcceptApprovalAsync(null, instanceId, decision, default);
+
     public async Task<List<Run>> FinishedAsync() => [.. await Task.WhenAll(_runs.Values.Select(r => r.Value)).WaitAsync(TimeSpan.FromSeconds(60))];
 
     public Task<bool> StartIfNewAsync(string instanceId, WorkflowInput input, CancellationToken ct, bool again = false)
     {
-        var mine = new Lazy<Task<Run>>(() => Task.Run(async () => new Run(input, await IncidentWorkflow.RunAsync(World.Copy(input), instanceId, new Operations(this)))));
+        var mine = new Lazy<Task<Run>>(() => Task.Run(async () => new Run(input, await IncidentWorkflow.RunAsync(World.Copy(input), instanceId, new Operations(this, instanceId)))));
         // Undo can be run again once it has finished.
         var started = ReferenceEquals(_runs.AddOrUpdate(instanceId, mine, (_, old) => again && old.Value.IsCompleted ? mine : old), mine);
         if (started)
         {
+            _events[instanceId] = Channel.CreateUnbounded<ApprovalDecision>();
             _ = mine.Value;
         }
 
         return Task.FromResult(started);
     }
 
-    public Task<bool> IsRunningAsync(string instanceId, CancellationToken ct) => Task.FromResult(_runs.ContainsKey(instanceId));
-    public Task RaiseApprovalAsync(string instanceId, ApprovalDecision decision, CancellationToken ct) => throw new NotSupportedException();
+    public Task<bool> IsRunningAsync(string instanceId, CancellationToken ct) =>
+        Task.FromResult(_runs.TryGetValue(instanceId, out var run) && !run.Value.IsCompleted);
+
+    public Task RaiseApprovalAsync(string instanceId, ApprovalDecision decision, CancellationToken ct)
+    {
+        var channel = _events.GetOrAdd(instanceId, _ => Channel.CreateUnbounded<ApprovalDecision>());
+        channel.Writer.TryWrite(Copy(decision));
+        return Task.CompletedTask;
+    }
+
+    internal async Task<ApprovalDecision?> WaitInteractiveAsync(string instanceId)
+    {
+        var channel = _events.GetOrAdd(instanceId, _ => Channel.CreateUnbounded<ApprovalDecision>());
+        using var cts = new CancellationTokenSource(InteractiveTimeout);
+        try
+        {
+            return await channel.Reader.ReadAsync(cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
     public void Dispose()
     {
         Microsoft.Finish();
@@ -116,7 +176,7 @@ internal sealed class World : IOrchestrationGateway, IDisposable
 }
 
 /// <summary>What Durable does with an activity: its input and result go through JSON, and most are tried three times.</summary>
-internal sealed class Operations(World world) : IWorkflowOperations
+internal sealed class Operations(World world, string instanceId) : IWorkflowOperations
 {
     private string? _card;
 
@@ -133,17 +193,24 @@ internal sealed class Operations(World world) : IWorkflowOperations
         return World.Copy(alive && await Task.WhenAny(step, died) == died ? await Workflow.RunStepAsync(World.Copy(input), default) : await step);
     }
 
-    public Task RequestApprovalAsync(ApprovalRequest request)
+    public async Task RequestApprovalAsync(ApprovalRequest request)
     {
         _card = request.CardId;
-        return Retry(async () =>
+        await Retry(async () =>
         {
             await Workflow.RequestApprovalAsync(World.Copy(request), default);
             return 0;
         });
+        if (world.OnApprovalRequested is { } hook)
+        {
+            await hook(request);
+        }
     }
 
-    public Task<ApprovalDecision?> WaitForApprovalAsync(TimeSpan timeout) => Task.FromResult(world.Answer is { } answer ? answer with { CardId = _card } : null);
+    public Task<ApprovalDecision?> WaitForApprovalAsync(TimeSpan timeout) =>
+        world.InteractiveApprovals
+            ? world.WaitInteractiveAsync(instanceId)
+            : Task.FromResult(world.Answer is { } answer ? answer with { CardId = _card } : null);
     public Task<ApprovalCheck> ValidateApprovalAsync(ValidateApprovalInput input) => Retry(() => world.Get<ApprovalValidator>().ValidateAsync(input.Decision, World.Copy(input).Steps, default));
     public Task AuditNotRunAsync(WriteBackInput input) => Retry(async () => { await Workflow.AuditNotRunAsync(World.Copy(input), default); return 0; });
     public Task WriteBackAsync(WriteBackInput input) => Retry(async () => { await Workflow.WriteBackAsync(World.Copy(input), default); return 0; });
