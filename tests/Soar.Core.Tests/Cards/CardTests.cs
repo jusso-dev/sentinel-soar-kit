@@ -54,6 +54,21 @@ public class CardTextTests
         Assert.Equal($"\"{new string('é', 80)}…\" (m1)", Name(TargetKind.Email, "m1"));
         // Not on this incident, for example when undoing something from one that was merged into it.
         Assert.Equal(Kit.GlobalAdminId, Name(TargetKind.User, Kit.GlobalAdminId));
+
+        // A near copy isn't on the incident, and an app chooses its own name and how many scopes it asks for.
+        var grant = new OAuthGrantFinding("grant1", "app", "Mail Helper", null, "sp", "res", "Principal", Kit.BobId, Kit.BobUpn, [], ["Mail.Read"]);
+        incident = incident with
+        {
+            Accounts = [],
+            Enrichment = new IncidentEnrichment { OAuthGrants = [grant], Email = new EmailEnrichment { Copies = [new("m2", Kit.BobUpn, null, "Invoice", [], null, new(null, null, null, null), null, true)] } },
+        };
+        Assert.Equal("\"Invoice\" (m2)", Name(TargetKind.Email, "m2"));
+        Assert.Equal($"{Kit.BobUpn} ({Kit.BobId})", Name(TargetKind.User, Kit.BobId));
+        var revoke = new PlannedStep(ActionNames.RevokeOAuthGrant, TargetKind.Grant, "grant1", ActionMode.RequiresApproval, "Consent", new Dictionary<string, string>
+        {
+            ["principalId"] = Kit.BobId, ["scope"] = new string('s', 500), ["summary"] = "Mail.Read",
+        });
+        Assert.Equal($"revoke-oauth-grant on Mail Helper for {Kit.BobUpn} (grant1). Consent. Mail.Read", SoarCards.DescribeStep(revoke, incident));
         Assert.Equal("this incident", Name(TargetKind.Incident, "/subscriptions/x"));
     }
 

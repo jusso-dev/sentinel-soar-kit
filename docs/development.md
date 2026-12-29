@@ -225,7 +225,7 @@ All settings are app settings with `__` as the separator. Client values come fro
 | `Soar__BusinessHours__TimeZone`, `Start`, `End`, `Days__n` | none | For Medium-severity cards (7.3). Windows or IANA time zone. An unknown zone counts as in hours. |
 | `Soar__NoiseReduction__KnownBenign__n__*` | none | `name`, `alertNamePattern` (or its old name, `titlePattern`), `owner`, `addedOn`, `reviewBy`, `dryRunUntil` (7.10) |
 | `Soar__NoiseReduction__DuplicateWindow` / `DefaultDryRunPeriod` | 1 day / 14 days | 7.10 |
-| `Soar__Phishing__CopySearchWindow`, `MaxCopies`, `ForcePasswordChangeWithoutRiskPolicy`, `CloseClean` | `7 days`, `200`, `false`, `true` | 7.1. The password change is off by default; it needs `User-PasswordProfile.ReadWrite.All`. |
+| `Soar__Phishing__CopySearchWindow`, `MaxCopies`, `ForcePasswordChangeWithoutRiskPolicy`, `CloseClean` | `7 days`, `200`, `false`, `false` | 7.1. The password change is off by default; it needs `User-PasswordProfile.ReadWrite.All`. |
 | `Soar__Enrichment__SignInTable`, `SignInLookback`, `RelatedIncidentLookback`, `MaxEntities` | `EntraIdSignInEvents`, `7 days`, `7 days`, `10` | 7.2 |
 | `Soar__Enrichment__VpnRanges__n` | none | Full-tunnel VPN ranges: isolation cards warn when the device is on one (6.3) |
 | `Soar__Licences__*` | see schema | `EntraIdP2` gates confirm compromised and user risk; `DefenderForOffice365Plan` 2 gates click follow-up; `DefenderForEndpointPlan` 0 skips device actions and enrichment. `DefenderForCloudApps` and `WorkloadIdPremium` are reserved. |

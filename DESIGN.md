@@ -423,7 +423,7 @@ Justin rates phishing as the biggest win: it comes up often and the response is 
 |---|---|
 | Value | Very high. Frequent, and removal plus click follow-up is where small clients usually fall short. |
 | Risk | Low for soft delete (recoverable by moving back to the inbox). Medium for user escalation, which is why it's approval-gated. |
-| Auto vs approval | Auto: soft delete on Defender malicious verdict, close when clean. Approval: soft delete on suspicious, all user escalation. Manual: sender block. |
+| Auto vs approval | Auto: soft delete on Defender malicious verdict; closing when nothing was found only with `closeClean` (C30). Approval: soft delete on suspicious, all user escalation. Manual: sender block. |
 | Licence | Best with Defender for Office 365 Plan 2 (AIR, Threat Explorer data, `UrlClickEvents`). Entra ID P2 for confirm compromised. Plan 1 gives a reduced flow (**to verify**). |
 | Permissions | Graph `ThreatHunting.Read.All`, `SecurityAnalyzedMessage.ReadWrite.All`, `User.RevokeSessions.All`, `IdentityRiskyUser.ReadWrite.All` |
 
@@ -1288,7 +1288,7 @@ Two tracks: building the kit once, then onboarding each client.
 | C0. Questionnaire and access (week 1) | Section 18 questionnaire, Lighthouse offer accepted, GDAP or accounts for Defender, admin consent for app roles, protected and approver groups, attack disruption exclusions for break-glass, `clients/<name>/` created | Checklist complete |
 | C1. Deploy in DryRun (week 1 to 2) | Deploy the current release, all quick wins enabled in DryRun | A week of real incidents with correct enrichment and "would have done" audit rows, reviewed with the client |
 | C2. Pilot (week 2 to 3) | `ApprovalOnly` against the pilot group; a short phishing simulation to pilot users | Approvers have used the Teams cards; no guard failures |
-| C3. Full scope (week 3 to 4) | Remove pilot scope; move agreed Auto actions (phishing soft delete on malicious verdict, scan and collect, clean close) to `Enforce` | Client sign-off |
+| C3. Full scope (week 3 to 4) | Remove pilot scope; move agreed Auto actions (phishing soft delete on malicious verdict, scan and collect) to `Enforce` | Client sign-off |
 | C4. Tune (ongoing) | Monthly audit review, move more actions to Auto based on data, upgrade to new kit releases | Agreed quarterly |
 
 ## 18. Per-client onboarding questionnaire and checklist

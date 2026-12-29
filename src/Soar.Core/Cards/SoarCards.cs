@@ -463,10 +463,14 @@ public static partial class SoarCards
             TargetKind.Incident => "this incident",
             // What Entra ID and Defender say first: the incident's own words come from an alert.
             TargetKind.User => incident?.Enrichment?.Users.FirstOrDefault(u => Is(u.TargetId))?.UserPrincipalName
-                ?? incident?.Accounts.FirstOrDefault(a => Is(a.ObjectId))?.Upn,
+                ?? incident?.Accounts.FirstOrDefault(a => Is(a.ObjectId))?.Upn
+                ?? incident?.Enrichment?.OAuthGrants.FirstOrDefault(g => Is(g.PrincipalId))?.PrincipalUpn,
             TargetKind.Device => incident?.Enrichment?.Devices.FirstOrDefault(d => Is(d.MachineId))?.ComputerDnsName
                 ?? incident?.Hosts.FirstOrDefault(h => Is(h.MachineId))?.HostName,
-            TargetKind.Email when incident?.MailMessages.FirstOrDefault(m => Is(m.NetworkMessageId))?.Subject is { Length: > 0 } subject => $"\"{CardText.Safe(subject, MaxSubject)}\"",
+            TargetKind.Email when (incident?.MailMessages.FirstOrDefault(m => Is(m.NetworkMessageId))?.Subject
+                ?? incident?.Enrichment?.Email?.Copies.FirstOrDefault(c => Is(c.NetworkMessageId))?.Subject) is { Length: > 0 } subject => $"\"{CardText.Safe(subject, MaxSubject)}\"",
+            TargetKind.Grant => incident?.Enrichment?.OAuthGrants.FirstOrDefault(g => Is(g.GrantId)) is { } grant
+                ? $"{CardText.Safe(grant.AppName ?? grant.AppId, MaxSubject)} for {grant.PrincipalUpn ?? grant.PrincipalId ?? "everyone"}" : null,
             _ => null,
         };
         return step.TargetKind == TargetKind.Incident ? name! : string.IsNullOrWhiteSpace(name) || Is(name) ? step.TargetId : $"{name} ({step.TargetId})";
@@ -475,7 +479,10 @@ public static partial class SoarCards
     public static string DescribeStep(PlannedStep step, IncidentContext? incident = null)
     {
         ArgumentNullException.ThrowIfNull(step);
-        var shown = step.Parameters?.Where(kv => kv.Key != "summary").Select(kv => $"{kv.Key}: {Shorten(kv.Key, kv.Value)}").ToList() ?? [];
+        // An app's grant has three more IDs and every scope it asked for, and the app chooses how long that is. The name says whose
+        // it is and the summary has the scopes that matter, so with a name the rest only pushes those off the card.
+        var named = step.TargetKind == TargetKind.Grant && TargetName(step, incident) != step.TargetId;
+        var shown = step.Parameters?.Where(kv => kv.Key != "summary" && !named).Select(kv => $"{kv.Key}: {Shorten(kv.Key, kv.Value)}").ToList() ?? [];
         var detail = shown.Count > 0 ? $" ({string.Join(", ", shown)})" : "";
         var summary = step.Parameters?.GetValueOrDefault("summary");
         return $"{step.Describe()} on {TargetName(step, incident)}{detail}. {step.Reason}" + (summary is null ? "" : $". {summary}");
