@@ -19,6 +19,7 @@ public class JsonPlaybookRunTests
     {
         public List<ApprovalRequest> Asked { get; } = [];
         public TimeSpan? WaitedFor { get; private set; }
+        public Action? WhileWaiting { get; init; }
         public Task<PlanResult> PlanAsync(WorkflowInput input) => kit.Workflow.PlanAsync(input, default);
         public Task<ActionResult> RunStepAsync(RunStepInput input) => kit.Workflow.RunStepAsync(input, default);
 
@@ -31,6 +32,7 @@ public class JsonPlaybookRunTests
         public Task<ApprovalDecision?> WaitForApprovalAsync(TimeSpan timeout)
         {
             WaitedFor = timeout;
+            WhileWaiting?.Invoke();
             return Task.FromResult(decision);
         }
 
@@ -90,6 +92,41 @@ public class JsonPlaybookRunTests
         Assert.Contains("isolate-device", cards[0], StringComparison.Ordinal);
         Assert.Contains("restrict-app-execution", cards[1], StringComparison.Ordinal);
         Assert.Contains("ended as Failed", cards[1], StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// "Off" is how one playbook is stopped (docs/runbook.md). Its card can be open for hours, and whoever approves it doesn't
+    /// know that somebody has stopped the playbook since.
+    /// </summary>
+    [Theory]
+    [InlineData("off", ActionStatus.Skipped)]
+    [InlineData("deleted", ActionStatus.Skipped)]
+    [InlineData("DryRun", ActionStatus.Skipped)]
+    [InlineData("unchanged", ActionStatus.Succeeded)]
+    [InlineData("unreadable", ActionStatus.Succeeded)]
+    [InlineData("needs a newer release", ActionStatus.Succeeded)]
+    public async Task A_playbook_that_is_stopped_while_its_card_is_open_does_nothing_more(string change, ActionStatus expected)
+    {
+        _kit.Use(Playbook(SignOutAndDisable));
+        var ops = new Operations(_kit, Approved)
+        {
+            WhileWaiting = () =>
+            {
+                switch (change)
+                {
+                    case "off" or "deleted": _kit.Playbooks.Current = PlaybookSet.Empty; break;
+                    case "DryRun": _kit.Playbooks.Current = PlaybookSet.Empty; _kit.Use(Playbook(SignOutAndDisable), SoarMode.DryRun); break;
+                    case "unreadable": _kit.Playbooks.Current = null!; break;
+                    case "needs a newer release": _kit.Playbooks.Current = PlaybookSet.Empty with { Rejected = ["travel: There's no action called \"x\"."] }; break;
+                }
+            },
+        };
+        var outcomes = await IncidentWorkflow.RunAsync(new WorkflowInput(Fixtures.Incident("identity-high"), "travel", "corr"), "inst", ops);
+
+        Assert.Equal(expected, Assert.Single(outcomes, o => o.Step.ActionName == ActionNames.DisableUser).Result.Status);
+        Assert.Equal(expected == ActionStatus.Succeeded, _kit.Identity.Calls.Contains($"enabled=False:{Kit.AliceId}"));
+        // The approver said yes, so they hear that it didn't happen.
+        Assert.Equal(expected == ActionStatus.Skipped, _kit.Notifications.Posted.Any(p => p.Card.ToJsonString().Contains("switched off", StringComparison.Ordinal)));
     }
 
     [Fact]

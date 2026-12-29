@@ -39,7 +39,7 @@ To make the change permanent, change `mode` in `soar.config.json` as well. Level
 
    The mode is read on every action, so an orchestration already waiting for approval also stops: the approved action is recorded as `Disabled`.
 
-2. **One action only.** `Soar__Actions__<Key>__Enabled=false`, where `<Key>` is `RevokeSessions`, `DisableUser`, `ConfirmCompromised`, `ForcePasswordChange`, `IsolateDevice`, `RunAvScan`, `CollectPackage`, `BlockIndicator`, `SoftDeleteEmail`, `DeleteInboxRule`, `RevokeOauthGrant`, `CloseIncident`, `NotifyTeams`, `RestrictAppExecution`, `QuarantineFile`, `AddIncidentTask`, `TagIncident`, `AssignIncident` or `SetIncidentSeverity`. To turn off a whole quick win, set it to `false` under `quickWins` in `soar.config.json` and redeploy. To turn off one JSON playbook, set it to `Off` under `playbooks`: no deployment needed.
+2. **One action only.** `Soar__Actions__<Key>__Enabled=false`, where `<Key>` is `RevokeSessions`, `DisableUser`, `ConfirmCompromised`, `ForcePasswordChange`, `IsolateDevice`, `RunAvScan`, `CollectPackage`, `BlockIndicator`, `SoftDeleteEmail`, `DeleteInboxRule`, `RevokeOauthGrant`, `CloseIncident`, `NotifyTeams`, `RestrictAppExecution`, `QuarantineFile`, `AddIncidentTask`, `TagIncident`, `AssignIncident` or `SetIncidentSeverity`. To turn off a whole quick win, set it to `false` under `quickWins` in `soar.config.json` and redeploy. To turn off one JSON playbook, set it to `Off` under `playbooks`: no deployment needed. Either one also stops what's waiting on an approval card: approving it then does nothing, and a card says so.
 
 3. **Disable the automation rules** in Sentinel, then **disable the Logic App workflows**.
 
@@ -127,6 +127,7 @@ An undone action is audited as `<action>:rollback`, with who approved it.
 | `soar-skipped:timed-out` | Nobody approved in time. No action taken. |
 | `soar-skipped:denied` | An approver said no |
 | `soar-skipped:incident-closed` | The incident was closed as a false positive or benign after the kit asked for approval, so the action wasn't done, although it was approved |
+| `soar-skipped:playbook-off` | The playbook was switched off or set to DryRun, or its quick win was switched off, after the kit asked for approval, so the action wasn't done, although it was approved |
 | `soar-skipped:not-approver` | The response came from someone outside `SOAR-Approvers` |
 | `soar-skipped:self-approval` | Someone tried to approve an action on their own account |
 | `soar-skipped:allowlisted` | Indicator on the client allowlist, or the hash of an empty file |

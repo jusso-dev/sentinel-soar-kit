@@ -38,6 +38,7 @@ The second and third go to the priority channel for a High incident and the SOC 
 
 ### Fixed
 
+- Switching a playbook off didn't stop what was already waiting on an approval card: approving it still acted. Nothing happens now, and a card tells the approver. The same goes for a quick win.
 - With two changes to one client merged close together, or an old GitOps job run again, the older settings or playbooks could go live over the newer ones, until the next scheduled run. An older commit never replaces a newer one now. If you call `deploy-client.yml` from a workflow of your own, give it `deployments: read`.
 - When a deployment failed halfway and the change was then taken back in Git, GitOps said that what's live matched and did nothing, though the failed deployment may already have changed the mode or the release. It deploys the old state again now.
 - Deleting a client's files said nothing about the kit still running in that tenant. The comment on the pull request warns now, and `docs/gitops.md` says how to remove a client.

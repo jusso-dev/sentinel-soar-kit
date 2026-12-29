@@ -86,4 +86,7 @@ public static class GuardCodes
 
     /// <summary>The incident was closed as a false positive or benign while its approval card was open.</summary>
     public const string IncidentClosed = "incident-closed";
+
+    /// <summary>Somebody switched the playbook off, or set it to DryRun, while its approval card was open.</summary>
+    public const string PlaybookOff = "playbook-off";
 }

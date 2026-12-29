@@ -27,6 +27,7 @@ public static class NotDoneCard
         NotChecked,
         SharedService,
         Undecided,
+        SwitchedOff,
         Closed,
     }
 
@@ -133,6 +134,11 @@ public static class NotDoneCard
                 : $"Nobody who can approve decided within {SoarCards.FormatDuration(timeout)}.");
         }
 
+        if (Any(Why.SwitchedOff))
+        {
+            message.Add("This playbook was switched off, or set to DryRun, after the kit asked for approval, so what's marked \"Switched off\" wasn't done, although it was approved.");
+        }
+
         if (Any(Why.Closed))
         {
             message.Add("This incident was closed as a false positive or benign after the kit asked for approval, so what's marked \"Incident closed\" wasn't done, although it was approved.");
@@ -199,6 +205,7 @@ public static class NotDoneCard
             (ActionStatus.Skipped, GuardCodes.NotConfirmed) => Why.NotConfirmed,
             (ActionStatus.Skipped, GuardCodes.SharedService) => Why.SharedService,
             (ActionStatus.Skipped, GuardCodes.IncidentClosed) => Why.Closed,
+            (ActionStatus.Skipped, GuardCodes.PlaybookOff) => Why.SwitchedOff,
             _ => null,
         };
     }
@@ -217,6 +224,7 @@ public static class NotDoneCard
         };
         return why == Why.NotConfirmed ? $"Not confirmed: {step}"
             : why == Why.Closed ? $"Incident closed: {step}"
+            : why == Why.SwitchedOff ? $"Switched off: {step}"
             : label is null ? step
             : $"{label}: {CardText.Safe(o.Result.Message, MaxReason)} {step}";
     }

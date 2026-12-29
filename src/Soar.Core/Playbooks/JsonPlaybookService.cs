@@ -70,6 +70,26 @@ public sealed class JsonPlaybookService(
         return new PlanResult(plan, ModePolicy.Cap(config.Mode, active.Mode), playbook.ApprovalTimeout ?? config.Approvals.TimeoutFor(incident.Severity), incident);
     }
 
+    /// <summary>
+    /// The mode the client gives this playbook now: Off when it was switched off or deleted. Null when that can't be told, or
+    /// when it's still wanted and this release can't read its newest version.
+    /// </summary>
+    public async Task<SoarMode?> ModeNowAsync(string id, CancellationToken ct)
+    {
+        try
+        {
+            var set = await source.GetAsync(ct).ConfigureAwait(false);
+            return set.Find(id) is { } active ? active.Mode
+                : set.Rejected.Any(r => r.StartsWith(id + ":", StringComparison.Ordinal)) ? null
+                : SoarMode.Off;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Couldn't check whether playbook {Playbook} is still switched on", id);
+            return null;
+        }
+    }
+
     private async Task<bool> IsOverLimitAsync(PlaybookDefinition playbook, CancellationToken ct)
     {
         try

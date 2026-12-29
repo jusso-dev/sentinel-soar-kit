@@ -226,15 +226,51 @@ public sealed class WorkflowServices(
 
         var run = input.Workflow;
         var request = Request(run.Incident.IncidentArmId, run.Incident, run.Playbook, run.CorrelationId, input.Step, input.ApprovedBy);
-        if (await ClosedMeanwhileAsync(input, action, request, ct).ConfigureAwait(false) is { } closed)
+        var refused = await StoppedMeanwhileAsync(run, action, request, ct).ConfigureAwait(false)
+            ?? await ClosedMeanwhileAsync(input, action, request, ct).ConfigureAwait(false);
+        if (refused is not null)
         {
-            await AuditAsync(run, ModePolicy.Cap(options.CurrentValue.Mode, input.Step.ModeCap), new(input.Step, closed, input.ApprovedBy), ct).ConfigureAwait(false);
-            // The approval wasn't used. If an alert reopens the incident, the next run may ask again.
+            await AuditAsync(run, ModePolicy.Cap(options.CurrentValue.Mode, input.Step.ModeCap), new(input.Step, refused, input.ApprovedBy), ct).ConfigureAwait(false);
+            // The approval wasn't used. If an alert reopens the incident, or another playbook wants the same, it may ask again.
             await ForgetAskedAsync(run, input.Step, ct).ConfigureAwait(false);
-            return closed;
+            return refused;
         }
 
         return await action.ExecuteAsync(request, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Off is how a playbook that does harm is stopped, and an open card mustn't get round it. The same for one that was lowered
+    /// to DryRun: the approver has to hear that nothing happened. The client's own mode is read by the action itself.
+    /// </summary>
+    private async Task<ActionResult?> StoppedMeanwhileAsync(WorkflowInput run, IResponseAction action, ActionRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.ApprovedBy) || options.CurrentValue.Mode <= SoarMode.DryRun)
+        {
+            return null;
+        }
+
+        var now = PlaybookTypes.IsKnown(run.Playbook)
+            ? QuickWins.ForPlaybook(run.Playbook) is { } quickWin && !options.CurrentValue.IsQuickWinEnabled(quickWin) ? SoarMode.Off : null
+            : await playbooks.ModeNowAsync(run.Playbook, ct).ConfigureAwait(false);
+        if (now is not (SoarMode.Off or SoarMode.DryRun))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (await action.HasBegunAsync(request, ct).ConfigureAwait(false))
+            {
+                return null;
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Couldn't check whether {Action} on {Target} had begun", action.Name, request.TargetId);
+        }
+
+        return ActionResult.Skipped($"Not done: the playbook had been {(now == SoarMode.Off ? "switched off" : "set to DryRun")} by then.", GuardCodes.PlaybookOff);
     }
 
     /// <summary>How long an approved action waits to hear whether its incident is still open.</summary>

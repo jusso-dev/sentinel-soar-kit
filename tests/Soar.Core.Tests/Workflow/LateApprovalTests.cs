@@ -76,6 +76,28 @@ public class LateApprovalTests
         Assert.Equal(ActionStatus.Succeeded, (await Run(Disable with { Undo = done })).Status);
     }
 
+    /// <summary>The same as for a JSON playbook that's switched off (JsonPlaybookRunTests).</summary>
+    [Fact]
+    public async Task A_quick_win_that_was_switched_off_does_nothing_more()
+    {
+        _kit.Config.QuickWins[Soar.Core.Model.QuickWins.RiskySignIn] = false;
+        var result = await Run();
+        Assert.Equal((ActionStatus.Skipped, GuardCodes.PlaybookOff), (result.Status, result.ErrorCode));
+        Assert.Empty(_kit.Identity.Calls);
+        Assert.Single(_kit.Audit.Records, r => r.Decision == "skip:playbook-off" && r.ApprovedBy == Kit.ApproverUpn);
+    }
+
+    [Fact]
+    public async Task Switching_it_off_doesnt_hide_what_was_done_or_stop_undo()
+    {
+        Assert.Equal(ActionStatus.Succeeded, (await Run()).Status);
+        _kit.Config.QuickWins[Soar.Core.Model.QuickWins.RiskySignIn] = false;
+        Assert.Equal(ActionStatus.Succeeded, (await Run()).Status);
+        Assert.Single(_kit.Identity.Calls);
+        var done = Assert.Single(await _kit.History.ListAsync(Kit.IncidentArmId, default));
+        Assert.Equal(ActionStatus.Succeeded, (await Run(Disable with { Undo = done })).Status);
+    }
+
     /// <summary>The app stopped after disabling the account, and the incident was closed before the step was tried again.</summary>
     [Fact]
     public async Task What_was_done_already_isnt_reported_as_not_done()
