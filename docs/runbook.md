@@ -133,7 +133,7 @@ An undone action is audited as `<action>:rollback`, with who approved it.
 | `soar-skipped:allowlisted` | Indicator on the client allowlist, or the hash of an empty file |
 | `soar-skipped:shared-service` | An address everybody needs, such as a Microsoft sign-in page. It isn't blocked, and a card says so. **Don't block it by hand.** Look at what the link does: it can ask people to give a malicious app access |
 | `soar-skipped:already-pending` | The same Defender machine action was already pending |
-| `soar-clean` | Phishing report judged clean (7.1) and closed as false positive |
+| `soar-clean` | A phishing report with nothing found against it (7.1). **That isn't proof it's harmless**, so look at the message and close it yourself. With `phishing.closeClean` on, the kit closes it as a false positive |
 | `soar-duplicate` | Likely duplicate of an earlier incident with the same alerts and a shared entity (7.10). No Teams card if the earlier one would have had one |
 | `soar-would-close` | Matches a known-benign rule still in its DryRun period (7.10); comment only |
 | `soar-audit` | The kit raised this incident about itself: a protected target, runaway automation or a failed action. JSON playbooks skip these, so they can't set themselves off |

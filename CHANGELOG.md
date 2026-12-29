@@ -6,6 +6,7 @@ What changes for the people who run the kit. The newest release comes first. A r
 
 ### Do this when you update
 
+- Set `phishing.closeClean` to `false` in `soar.config.json`, unless the client wants phishing reports closed without anybody looking. The template used to set it to `true`.
 - Set `onCall.emailTo` in `soar.config.json`. Every priority card is emailed there as well, even when Teams is down. Until it's set, an expired Teams connection can still keep a break-glass sign-in quiet.
 - Turn on auditing and health monitoring in the client's Sentinel settings. The weekly report needs it to name data connectors that have stopped working.
 - If the client has a full-tunnel VPN, list its ranges in `enrichment.vpnRanges`.
@@ -38,6 +39,7 @@ The second and third go to the priority channel for a High incident and the SOC 
 
 ### Fixed
 
+- A phishing report was closed as a false positive when nothing was found against the mail. A phish from a new domain passes all of those checks, and users report the mail Defender missed. Such a report now stays open, tagged `soar-clean`, for a person to look at.
 - Approval cards and incident comments named users and devices only by their ID, so an approver couldn't tell whose account they were disabling. They show the sign-in name, device name or mail subject as well, and the comment says whose mailboxes an email was removed from.
 - Switching a playbook off didn't stop what was already waiting on an approval card: approving it still acted. Nothing happens now, and a card tells the approver. The same goes for a quick win.
 - The comment on a pull request showed a deleted setting as "not set". It now says what applies instead, warns that a quick win taken out of the list is on, and warns when the pilot limits are removed.

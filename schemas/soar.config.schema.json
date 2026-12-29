@@ -444,7 +444,7 @@
         },
         "closeClean": {
           "type": "boolean",
-          "description": "Close clean reports as FalsePositive. Default true."
+          "description": "Close a reported mail as FalsePositive when nothing was found against it. Default false: a phish from a new domain passes every check, so a person should look."
         }
       }
     },

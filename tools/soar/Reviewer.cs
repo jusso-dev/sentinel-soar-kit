@@ -298,7 +298,7 @@ internal static class Reviewer
                 warnings.Add($"**{client.Name}**: The pilot limits are gone, so the kit acts on everyone and every device there, as far as its mode allows.");
             }
 
-            if (key is "protectedIdentities" or "protectedDevices" or "allowlist" or "approvals" or "fanOut" or "callers" or "pilot" or "actions" or "noiseReduction"
+            if (key is "protectedIdentities" or "protectedDevices" or "allowlist" or "approvals" or "fanOut" or "callers" or "pilot" or "actions" or "noiseReduction" or "phishing"
                 // Who's told, which accounts are watched as break-glass, and how closed the network is.
                 or "deployment" or "onCall" or "network")
             {

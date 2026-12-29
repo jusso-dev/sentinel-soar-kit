@@ -212,8 +212,11 @@ public sealed class PhishingOptions
     /// </summary>
     public bool ForcePasswordChangeWithoutRiskPolicy { get; set; }
 
-    /// <summary>Close clean reports as FalsePositive (DESIGN.md 7.1 step 4).</summary>
-    public bool CloseClean { get; set; } = true;
+    /// <summary>
+    /// Close a report as FalsePositive when nothing was found against the mail (DESIGN.md 7.1 step 4, C30). Off: a phish from a
+    /// new domain passes every check there is, and somebody reported this one because Defender let it through.
+    /// </summary>
+    public bool CloseClean { get; set; }
 }
 
 /// <summary>Enrichment sources (DESIGN.md 5.4).</summary>

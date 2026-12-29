@@ -253,7 +253,8 @@ public sealed class DecisionEngine(IOptionsMonitor<SoarOptions> options)
         if (!malicious && !tiMatch && tiChecked && authPassed && clicksKnownClean && email is { CopiesTruncated: false, UnreadCopies: 0, ArtefactsTruncated: false, FlaggedAttachments: 0 })
         {
             ctx.Labels.Add(IncidentLabels.Clean);
-            ctx.Notes.Add("Clean: no malicious Defender verdict, no threat intel match, authentication passed, no flagged clicks.");
+            ctx.Notes.Add("Clean: no malicious Defender verdict, no threat intel match, authentication passed, no flagged clicks."
+                + (ctx.Config.Phishing.CloseClean ? "" : " That isn't proof: a phish from a new domain can pass all of it. Look at the message before closing this."));
             return ctx.Config.Phishing.CloseClean
                 ? [CloseStep(incident, IncidentClassification.FalsePositive, "Phishing report checked and clean.")]
                 : [];

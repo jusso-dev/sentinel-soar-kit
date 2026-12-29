@@ -411,9 +411,23 @@ public class PhishingDecisionTests
     private static EmailCopy Copy(string id, string recipient, EmailAuthResult auth, bool near = false, params string[] threats) =>
         new(id, recipient, "newsletter@marketing.example", "Your account", threats, "Inbox", auth, null, near);
 
+    /// <summary>
+    /// The phish Defender missed, which is why somebody reported it: a new domain that looks like a supplier's, set up properly, so
+    /// it passes every authentication check, and that no threat intelligence knows yet. Finding nothing isn't a clean verdict.
+    /// </summary>
     [Fact]
-    public void Clean_report_is_tagged_and_closed_as_false_positive()
+    public void A_reported_phish_that_nothing_knows_yet_isnt_closed()
     {
+        var plan = Plan("phish-user-reported", new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true });
+
+        Assert.DoesNotContain(plan.Steps, s => s.ActionName == ActionNames.CloseIncident);
+        Assert.Contains(plan.Notes, n => n.Contains("isn't proof", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_client_can_choose_to_have_clean_reports_closed()
+    {
+        _kit.Config.Phishing.CloseClean = true;
         var plan = Plan("phish-user-reported", new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true });
 
         var step = Assert.Single(plan.Steps);
@@ -422,9 +436,8 @@ public class PhishingDecisionTests
     }
 
     [Fact]
-    public void Clean_close_can_be_turned_off()
+    public void A_clean_report_that_stays_open_is_tagged_and_nothing_else()
     {
-        _kit.Config.Phishing.CloseClean = false;
         var plan = Plan("phish-user-reported", new EmailEnrichment { Copies = [Copy(Reported, "carol@contoso.com", Pass)], ClicksChecked = true });
         Assert.Empty(plan.Steps);
         Assert.Contains(IncidentLabels.Clean, plan.Labels);

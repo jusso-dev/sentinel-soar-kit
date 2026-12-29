@@ -112,7 +112,7 @@
     "copySearchWindow": "7.00:00:00",
     "maxCopies": 200,
     "forcePasswordChangeWithoutRiskPolicy": false,
-    "closeClean": true
+    "closeClean": false
   },
   "enrichment": {
     "signInTable": "EntraIdSignInEvents",
