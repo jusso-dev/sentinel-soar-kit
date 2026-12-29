@@ -38,6 +38,7 @@ The second and third go to the priority channel for a High incident and the SOC 
 
 ### Fixed
 
+- Approval cards and incident comments named users and devices only by their ID, so an approver couldn't tell whose account they were disabling. They show the sign-in name, device name or mail subject as well, and the comment says whose mailboxes an email was removed from.
 - Switching a playbook off didn't stop what was already waiting on an approval card: approving it still acted. Nothing happens now, and a card tells the approver. The same goes for a quick win.
 - The comment on a pull request showed a deleted setting as "not set". It now says what applies instead, warns that a quick win taken out of the list is on, and warns when the pilot limits are removed.
 - With two changes to one client merged close together, or an old GitOps job run again, the older settings or playbooks could go live over the newer ones, until the next scheduled run. An older commit never replaces a newer one now. If you call `deploy-client.yml` from a workflow of your own, give it `deployments: read`.

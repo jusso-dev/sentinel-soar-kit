@@ -63,7 +63,7 @@ public static class NotDoneCard
             return null;
         }
 
-        var lines = done.Take(Listed).Select(o => SoarCards.DescribeStep(o.Step)).ToList();
+        var lines = done.Take(Listed).Select(o => SoarCards.DescribeStep(o.Step, input.Incident)).ToList();
         if (done.Count > Listed)
         {
             lines.Add($"And {done.Count - Listed} more, in the audit table.");
@@ -152,7 +152,7 @@ public static class NotDoneCard
         }
 
         // The incident's comment lists every action. This is enough to see what's at stake.
-        var lines = missed.Take(Listed).Select(m => Line(m.Outcome, m.Why)).ToList();
+        var lines = missed.Take(Listed).Select(m => Line(m.Outcome, m.Why, input.Incident)).ToList();
         if (missed.Count > Listed)
         {
             lines.Add($"And {missed.Count - Listed} more, listed in the audit table and the incident's comment.");
@@ -211,9 +211,9 @@ public static class NotDoneCard
     }
 
     // The reason comes first, so a long description can't push it off the card.
-    private static string Line(StepOutcome o, Why why)
+    private static string Line(StepOutcome o, Why why, IncidentContext incident)
     {
-        var step = SoarCards.DescribeStep(o.Step);
+        var step = SoarCards.DescribeStep(o.Step, incident);
         var label = why switch
         {
             Why.Protected => "Protected",

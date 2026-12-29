@@ -40,7 +40,7 @@ public static class IncidentCommentBuilder
             sb.Append("<p><b>Actions</b></p><ul>");
             foreach (var o in outcomes)
             {
-                sb.Append("<li>").Append(E(o.Step.Describe())).Append(" on <code>").Append(E(o.Step.TargetId)).Append("</code>: ")
+                sb.Append("<li>").Append(E(o.Step.Describe())).Append(" on <code>").Append(E(Cards.SoarCards.TargetName(o.Step, incident))).Append("</code>").Append(E(Whose(o.Step))).Append(": ")
                     .Append(o.Result.Status).Append(". ").Append(E(o.Result.Message));
                 if (!string.IsNullOrWhiteSpace(o.ApprovedBy))
                 {
@@ -128,17 +128,21 @@ public static class IncidentCommentBuilder
         return html[..cut] + TruncatedSuffix;
     }
 
+    /// <summary>One message is several actions when its copies were in different folders, so say which mailboxes each is about.</summary>
+    private static string Whose(Decisions.PlannedStep step) =>
+        step.Parameters?.GetValueOrDefault(Actions.Email.SoftDeleteEmailAction.RecipientsParameter) is { Length: > 0 } recipients ? $" for {Cards.SoarCards.Mailboxes(recipients, 20)}" : "";
+
     private const int MaxTagLength = 100;
     private const string ApprovedByPrefix = "soar-approved-by:";
     private const string SkippedPrefix = "soar-skipped:";
 
     /// <summary>Tags from DESIGN.md 5.6: <c>soar-actioned</c>, <c>soar-approved-by:&lt;upn&gt;</c>, <c>soar-skipped:&lt;reason&gt;</c>, <c>soar-failed</c>, <c>soar-dryrun</c>.</summary>
     /// <summary>Whether the actions Defender had accepted took effect.</summary>
-    public static string Confirmation(string playbook, IReadOnlyList<StepOutcome> outcomes, string correlationId)
+    public static string Confirmation(IncidentContext incident, string playbook, IReadOnlyList<StepOutcome> outcomes, string correlationId)
     {
         ArgumentNullException.ThrowIfNull(outcomes);
         return $"<p><b>SOAR {E(playbook)}</b>: did the device actions take effect? (correlation {E(correlationId)})</p><ul>"
-            + string.Concat(outcomes.Select(o => $"<li>{E(o.Step.Describe())} on <code>{E(o.Step.TargetId)}</code>: {E(o.Result.Message)}</li>")) + "</ul>";
+            + string.Concat(outcomes.Select(o => $"<li>{E(o.Step.Describe())} on <code>{E(Cards.SoarCards.TargetName(o.Step, incident))}</code>: {E(o.Result.Message)}</li>")) + "</ul>";
     }
 
     public static IReadOnlyList<string> Tags(SoarMode mode, IReadOnlyList<StepOutcome> outcomes)

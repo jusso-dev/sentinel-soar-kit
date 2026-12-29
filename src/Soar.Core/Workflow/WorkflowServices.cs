@@ -413,7 +413,7 @@ public sealed class WorkflowServices(
     {
         ArgumentNullException.ThrowIfNull(input);
         var armId = input.Workflow.Incident.IncidentArmId;
-        await incidents.AddCommentAsync(armId, IncidentCommentBuilder.Confirmation(input.Workflow.Playbook, input.Outcomes, input.Workflow.CorrelationId), ct).ConfigureAwait(false);
+        await incidents.AddCommentAsync(armId, IncidentCommentBuilder.Confirmation(input.Workflow.Incident, input.Workflow.Playbook, input.Outcomes, input.Workflow.CorrelationId), ct).ConfigureAwait(false);
         if (input.Outcomes.Any(o => o.Result.Status == ActionStatus.Failed))
         {
             await AddLabelsAsync(armId, ["soar-failed"], ct).ConfigureAwait(false);

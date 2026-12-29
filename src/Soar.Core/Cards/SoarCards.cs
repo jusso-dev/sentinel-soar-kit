@@ -129,6 +129,8 @@ public static partial class SoarCards
         }
     }
 
+    // Without the names, which are short and which the rest of the card leaves room for. Counting them would split a card
+    // differently from before, and a run that was waiting for an answer during an update couldn't go on.
     private static int BytesOnCard(PlannedStep step) =>
         System.Text.Encoding.UTF8.GetByteCount(CardText.Safe("• " + DescribeStep(step), MaxStepText)) + LineOverhead;
 
@@ -214,7 +216,7 @@ public static partial class SoarCards
             .Heading($"Proposed actions ({request.Steps.Count})", size: "Default")
             .Text("Approve runs every action listed here, and nothing else.", subtle: true)
             // Never shortened: an approver can't agree to what isn't on the card. SplitForApproval keeps it short enough.
-            .List(request.Steps.Select(DescribeStep), int.MaxValue, MaxStepText);
+            .List(request.Steps.Select(s => DescribeStep(s, incident)), int.MaxValue, MaxStepText);
 
         var toIsolate = request.Steps.Where(s => s.ActionName == ActionNames.IsolateDevice && s.Undo is null).Select(s => s.TargetId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var onVpn = (incident?.Enrichment?.Devices ?? []).Where(d => d.VpnAddress is not null && toIsolate.Contains(d.MachineId)).ToList();
@@ -431,25 +433,52 @@ public static partial class SoarCards
     /// <summary>A message can have hundreds of recipients. The number is what matters, and has to survive the length limit.</summary>
     private static string Shorten(string key, string value)
     {
-        const int Shown = 3;
         if (key != Actions.Email.SoftDeleteEmailAction.RecipientsParameter)
         {
             return value;
         }
 
-        var recipients = Actions.Email.SoftDeleteEmailAction.ParseRecipients(value);
-        return recipients.Count <= Shown ? string.Join(", ", recipients) : $"{recipients.Count} mailboxes ({string.Join(", ", recipients.Take(Shown))}, ...)";
+        return Mailboxes(value, 3);
     }
 
-    public static string DescribeStep(PlannedStep step)
+    /// <summary>Whose mailboxes an email action is about: all of them, or how many and the first few.</summary>
+    public static string Mailboxes(string? value, int shown)
+    {
+        var recipients = Actions.Email.SoftDeleteEmailAction.ParseRecipients(value);
+        return recipients.Count <= shown ? string.Join(", ", recipients) : $"{recipients.Count} mailboxes ({string.Join(", ", recipients.Take(shown))}, ...)";
+    }
+
+    /// <summary>
+    /// Who or what an action is about, for a person: the sign-in name, device name or subject, and the ID. Only the ID when the
+    /// incident doesn't say. Nobody can tell from an object ID whose account they're about to disable.
+    /// </summary>
+    public static string TargetName(PlannedStep step, IncidentContext? incident)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        const int MaxSubject = 80;
+        bool Is(string? id) => string.Equals(id, step.TargetId, StringComparison.OrdinalIgnoreCase);
+        var name = step.TargetKind switch
+        {
+            // The incident's ARM ID means nothing to an approver.
+            TargetKind.Incident => "this incident",
+            // What Entra ID and Defender say first: the incident's own words come from an alert.
+            TargetKind.User => incident?.Enrichment?.Users.FirstOrDefault(u => Is(u.TargetId))?.UserPrincipalName
+                ?? incident?.Accounts.FirstOrDefault(a => Is(a.ObjectId))?.Upn,
+            TargetKind.Device => incident?.Enrichment?.Devices.FirstOrDefault(d => Is(d.MachineId))?.ComputerDnsName
+                ?? incident?.Hosts.FirstOrDefault(h => Is(h.MachineId))?.HostName,
+            TargetKind.Email when incident?.MailMessages.FirstOrDefault(m => Is(m.NetworkMessageId))?.Subject is { Length: > 0 } subject => $"\"{CardText.Safe(subject, MaxSubject)}\"",
+            _ => null,
+        };
+        return step.TargetKind == TargetKind.Incident ? name! : string.IsNullOrWhiteSpace(name) || Is(name) ? step.TargetId : $"{name} ({step.TargetId})";
+    }
+
+    public static string DescribeStep(PlannedStep step, IncidentContext? incident = null)
     {
         ArgumentNullException.ThrowIfNull(step);
         var shown = step.Parameters?.Where(kv => kv.Key != "summary").Select(kv => $"{kv.Key}: {Shorten(kv.Key, kv.Value)}").ToList() ?? [];
         var detail = shown.Count > 0 ? $" ({string.Join(", ", shown)})" : "";
         var summary = step.Parameters?.GetValueOrDefault("summary");
-        // The incident's ARM ID means nothing to an approver.
-        var target = step.TargetKind == TargetKind.Incident ? "this incident" : step.TargetId;
-        return $"{step.Describe()} on {target}{detail}. {step.Reason}" + (summary is null ? "" : $". {summary}");
+        return $"{step.Describe()} on {TargetName(step, incident)}{detail}. {step.Reason}" + (summary is null ? "" : $". {summary}");
     }
 
     private static void AddEnrichment(AdaptiveCardBuilder card, IncidentEnrichment e, Detail detail)

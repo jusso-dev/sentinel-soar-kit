@@ -10,6 +10,53 @@ namespace Soar.Core.Tests.Cards;
 public class CardTextTests
 {
     /// <summary>An app can be called "Payroll" followed by a character that shows the rest of the line back to front.</summary>
+    /// <summary>Names aren't counted when a plan is split over cards. Teams refuses a card that's too big, and then nobody is asked.</summary>
+    [Theory]
+    [InlineData(TargetKind.User, 600)]
+    [InlineData(TargetKind.User, 40)]
+    [InlineData(TargetKind.Email, 600)]
+    [InlineData(TargetKind.Email, 40)]
+    public void Full_cards_with_the_longest_names_still_fit(TargetKind kind, int reason)
+    {
+        var ids = Enumerable.Range(0, 60).Select(i => $"{i:00000000}-1111-2222-3333-444444444444").ToList();
+        var incident = Fixtures.Incident("identity-high") with
+        {
+            Title = new string('語', 300),
+            Accounts = [.. ids.Select(i => new AccountEntity(new string('a', 64) + "@" + string.Join('.', Enumerable.Repeat(new string('b', 60), 3)) + ".example", i))],
+            MailMessages = [.. ids.Select(i => new MailMessageEntity(i, Kit.AliceUpn, $"{i}@{new string('b', 60)}.example", new string('語', 300), [], null))],
+            Enrichment = new IncidentEnrichment { InboxRules = [.. ids.Select(i => new InboxRuleFinding(Kit.AliceId, i, new string('語', 200), true, true, ["y"], new string('語', 200)))] },
+        };
+        var steps = ids.Select(i => new PlannedStep(ActionNames.DisableUser, kind, i, ActionMode.RequiresApproval, new string('語', reason))).ToList();
+        foreach (var card in SoarCards.SplitForApproval(steps))
+        {
+            var json = SoarCards.Approval(new ApprovalRequest("inst", incident.IncidentArmId, incident.Title, incident.Severity, card, [.. ids.Select(_ => new string('語', 400))], TimeSpan.FromHours(4), "c") { Incident = incident });
+            var bytes = System.Text.Encoding.UTF8.GetByteCount(json.ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            Assert.True(bytes <= SoarCards.MaxCardBytes, $"{bytes} bytes for {card.Count} steps");
+        }
+    }
+
+    [Fact]
+    public void Each_target_gets_the_name_that_belongs_to_it()
+    {
+        var incident = Fixtures.Incident("identity-high") with
+        {
+            Accounts = [new(Kit.AliceUpn, Kit.AliceId), new(null, Kit.BobId)],
+            Hosts = [new(Kit.Workstation, "ws-0042")],
+            MailMessages = [new("m1", Kit.AliceUpn, "a@b.example", new string('é', 300), [], null)],
+            Enrichment = new IncidentEnrichment { Users = [new(Kit.BobId, Kit.BobUpn, null, null, null, true, null, [])] },
+        };
+        string Name(TargetKind kind, string target) => SoarCards.TargetName(new(ActionNames.DisableUser, kind, target, ActionMode.Auto, "r"), incident);
+
+        Assert.Equal($"{Kit.AliceUpn} ({Kit.AliceId})", Name(TargetKind.User, Kit.AliceId.ToUpperInvariant().ToLowerInvariant()));
+        Assert.Equal($"{Kit.BobUpn} ({Kit.BobId})", Name(TargetKind.User, Kit.BobId));
+        Assert.Equal(Kit.AliceUpn, Name(TargetKind.User, Kit.AliceUpn));
+        Assert.Equal($"ws-0042 ({Kit.Workstation})", Name(TargetKind.Device, Kit.Workstation));
+        Assert.Equal($"\"{new string('é', 80)}…\" (m1)", Name(TargetKind.Email, "m1"));
+        // Not on this incident, for example when undoing something from one that was merged into it.
+        Assert.Equal(Kit.GlobalAdminId, Name(TargetKind.User, Kit.GlobalAdminId));
+        Assert.Equal("this incident", Name(TargetKind.Incident, "/subscriptions/x"));
+    }
+
     [Fact]
     public void Text_cant_turn_itself_around_in_an_email()
     {

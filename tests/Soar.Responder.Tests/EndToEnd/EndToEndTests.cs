@@ -236,6 +236,19 @@ public class EndToEndTests
     }
 
     /// <summary>An account somebody else disabled is never called the kit's work, or undo would switch it on again.</summary>
+    /// <summary>Nobody can tell whom they're disabling from an object ID, least of all with two people on the incident.</summary>
+    [Theory]
+    [InlineData("identity-high", PlaybookTypes.RespondUser, "disable-user on alice@contoso.com (aaaaaaaa-1111-2222-3333-444444444444)", "disable-user on <code>alice@contoso.com (aaaaaaaa-1111-2222-3333-444444444444)</code>")]
+    [InlineData("device-malware", PlaybookTypes.RespondDevice, "isolate-device on ws-0042.corp.contoso.com (0123456789abcdef", "isolate-device on <code>ws-0042.corp.contoso.com (0123456789abcdef")]
+    [InlineData("phish-malicious", PlaybookTypes.RespondEmail, "revoke-sessions on carol@contoso.com.", "</code> for hannah.jarvis@contoso.com")]
+    public async Task People_are_told_who_and_what_an_action_is_about(string fixture, string playbook, string card, string comment)
+    {
+        using var world = new World(Trouble.None);
+        await world.RunAsync(fixture, playbook);
+        Assert.Contains(card, System.Text.RegularExpressions.Regex.Unescape(Assert.Single(world.Microsoft.ApprovalCards).ToJsonString()), StringComparison.Ordinal);
+        Assert.Contains(world.Microsoft.Comments, c => c.Contains(comment, StringComparison.Ordinal));
+    }
+
     /// <summary>The approver sees the card, not that an analyst has closed the incident since.</summary>
     [Theory]
     [InlineData("FalsePositive", false)]
