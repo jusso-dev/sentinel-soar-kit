@@ -4,6 +4,12 @@ What changes for the people who run the kit. The newest release comes first. A r
 
 ## Unreleased
 
+## v0.1.0
+
+> **Licence notice:** No licence has been granted yet (all rights reserved). Choosing a licence remains with the repository owner; do not redistribute or deploy outside authorised evaluation until a licence is added.
+
+First packaged release of the Sentinel SOAR kit (`soar-responder`, `main.json`, `soar-workflows`, `soar-cli`, `release-manifest.json`, and `SHA256SUMS`). Verified locally with stand-ins and in a dev tenant without Defender licences; see [docs/verification.md](docs/verification.md) and [docs/tenant-tests.md](docs/tenant-tests.md) for what still requires real-tenant testing before client enforcement.
+
 ### Do this when you update
 
 - Set `phishing.closeClean` to `false` in `soar.config.json`, unless the client wants phishing reports closed without anybody looking. The template used to set it to `true`.
@@ -27,6 +33,8 @@ The second and third go to the priority channel for a High incident and the SOC 
 
 ### Added
 
+- `Test-ClientConfig.ps1` now rejects secret-shaped values (JWTs, SAS signatures, storage keys, private keys, Entra client secrets and GitHub tokens) across all of `soar.config.json` and `release.json` in CI before a pull request can merge, without printing the value.
+- Expanded production documentation in `docs/deployment.md` (complete settings reference and per-permission justification), `docs/runbook.md` (daily use, monitoring alerts, troubleshooting, data handling and known limits) and `docs/verification.md` (test and scan evidence).
 - Cards and incident comments say why a user is at risk: the type, level, time and place of ID Protection's detections in the last 30 days. This needs Entra ID P2.
 - Isolating a device, restricting its apps and quarantining a file are checked after 1, 5 and 15 minutes, and a second comment on the incident says whether they took effect. One that failed can be tried again by a later alert. Releasing a device is checked too, and undo offers it again if it failed.
 - Approval cards say how many devices have had a file in the last 30 days, and warn when a device to be isolated is on the VPN.

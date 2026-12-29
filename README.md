@@ -32,6 +32,7 @@ Guides: [playbooks](docs/playbooks.md), [going live, updates and setup](docs/git
 - **New here? Start with the phishing starter**: one Function, one Logic App and an approval email that soft deletes a phish, with its own design doc, diagrams, Bicep and tests: [samples/phishing-starter/DESIGN.md](samples/phishing-starter/DESIGN.md)
 - **Adding a new action or enrichment source in C#**, with starter templates: [docs/extending.md](docs/extending.md) and [templates/](templates/README.md)
 - Dev tenant testing without Defender licences: [docs/dev-testing.md](docs/dev-testing.md)
+- Verification evidence (local end-to-end tests, scans, and what remains untested): [docs/verification.md](docs/verification.md)
 - What still needs a real tenant, with a test plan for each: [docs/tenant-tests.md](docs/tenant-tests.md)
 - Runbook (kill switch, rollback, protected targets): [docs/runbook.md](docs/runbook.md)
 

@@ -2,7 +2,18 @@
 
 Shared runbook for every client deployment (DESIGN.md section 15). Client-specific values (resource names, groups, approvers) are in `clients/<name>/soar.config.json` and `ONBOARDING.md`.
 
-Status: matches the code and Bicep as built. Exercised in the dev tenant (tier `none`, no Defender licences; see [dev-testing.md](dev-testing.md)); confirm private-network and Defender-licensed steps during the first client onboarding. Deployment and onboarding are in [deployment.md](deployment.md).
+Status: matches the code and Bicep as built. Exercised locally with stand-ins (see [verification.md](verification.md)) and in the dev tenant (tier `none`, no Defender licences; see [dev-testing.md](dev-testing.md)); confirm private-network and Defender-licensed steps during the first client onboarding. Deployment and onboarding are in [deployment.md](deployment.md).
+
+## Daily use
+
+What an analyst does during a normal shift:
+
+1. **Triage incidents with SOAR comments and tags.** Check the enrichment comment and `soar-*` tags first. In `DryRun`, verify the planned actions match what you would have done before promoting the client or playbook.
+2. **Handle Teams approval cards.** Confirm the named user, device, email subject, or OAuth app on the card. Before approving device isolation, check for the VPN warning and confirm the host is not a critical server. Only members of `SOAR-Approvers` can approve or deny, and you cannot approve actions on your own account.
+3. **Review `soar-clean` phishing reports.** By default (`phishing.closeClean: false`), user-reported emails with no malicious verdict or TI hit stay open tagged `soar-clean` because a phish from a fresh lookalike domain passes all automated checks. Inspect the message before closing.
+4. **Act immediately on priority cards.** Break-glass sign-ins, privileged roles assigned outside PIM, protected targets (`soar-skipped:protected`), and High-severity `Not everything was done` / `Nobody decided` cards require manual intervention. Priority cards are also emailed to `onCall.emailTo`.
+5. **Make routine configuration changes through Git.** Use **New issue > SOAR change** to toggle a playbook, allowlist a domain, or protect a user/device, or use [`studio/index.html`](../studio/index.html) to author a JSON playbook. Review the plain-English PR comment before merging ([gitops.md](gitops.md)).
+6. **Watch operational health.** Check the **SOAR operations** workbook during the week and review the **Weekly report** on Monday morning for failing connectors, expiring blocks, unposted cards, and known-benign rules due for review.
 
 ## Kill switch
 
@@ -179,6 +190,51 @@ Azure Monitor > Workbooks, in the SOAR resource group. It shows what was done, b
 ## Weekly report (7.11)
 
 Posted to Teams (and emailed if `report.emailTo` is set) on the `report.schedule` NCRONTAB, which is in UTC. If it stops arriving, check the Function app's `WeeklyReport` invocations and the post-card workflow's run history.
+
+## Monitoring and alerts
+
+Bicep deploys five Azure Monitor alerts (emailed to `deployment.alertEmailAddresses`) and three Sentinel audit analytics rules (raised as incidents tagged `soar-audit`):
+
+| Alert / Rule | Condition | First response |
+|---|---|---|
+| `alert-<prefix>-logic-run-failures` (Sev 1) | Any Logic App workflow run fails (5m window) | Open the Logic App run history; check `teams` / `office365` connection status and responder HTTP status |
+| `alert-<prefix>-function-exceptions` (Sev 2) | More than 5 Function exceptions in 1h | Query Application Insights exceptions by `CorrelationId` |
+| `alert-<prefix>-zero-invocations` (Sev 1) | Sentinel incidents created 4h–30m ago but 0 `IncidentHttpTrigger` calls in 4h (disabled when `handlesIncidents` is `false`) | Check Sentinel automation rules, Logic App runs, `azuresentinel` connection, and Function app health |
+| `alert-<prefix>-playbook-rejected` (Sev 2) | Function logged a rejected JSON playbook or unreadable bundle | Check the message in `FunctionAppLogs`; update the client release or turn the playbook off in `soar.config.json` |
+| `alert-<prefix>-lock-removed` (Activity Log) | `Microsoft.Authorization/locks/delete` succeeded in the SOAR RG | Verify who removed the `CanNotDelete` lock and why; redeploy to restore locks |
+| `SOAR: automation attempted an action on a protected target` (High) | `SoarAudit_CL` row with `ErrorCode == "protected"` | Investigate why a break-glass, admin, or protected device appeared on an incident |
+| `SOAR: runaway automation (disables or isolations)` (High) | More than 5 `disable-user` + `isolate-device` actions (`Succeeded` or `DryRun`) in 1h | Consider pressing **Kill switch** immediately and check for noisy rules or mass compromise |
+| `SOAR: automated action failed` (Medium) | Any `SoarAudit_CL` row with `Result == "Failed"` | Look up `CorrelationId` and `ErrorCode` in `SoarAudit_CL` and Application Insights |
+
+## Troubleshooting
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| Approval card never arrives, or `Nobody decided` says card couldn't be posted (`approval-request-failed`) | `teams` API connection expired/unauthorised, or Teams outage | Check `approval` workflow run history and re-authorise `teams-<logicApp>` in Azure Portal. Priority incidents still email `onCall.emailTo`. The kit releases its `asked-` lease so a retry can ask again once Teams recovers |
+| `post-card` returns `502 TeamsPostFailed` | Teams channel post failed while Office 365 email fallback may still have succeeded | Re-authorise `teams-<logicApp>`. Retries will not duplicate the on-call email (tracked separately by `:email` idempotency key) |
+| Approval callback returns `404 No running orchestration` | Late approval arrived after the timeout expired (or the run already completed) | No action was taken. Check the incident (`soar-skipped:timed-out`) and perform containment manually in Defender or Entra if still required |
+| Same approval submitted twice on a multi-card plan | Teams/Logic App redelivered an answer for Card 1 | Safe by design: each callback carries `cardId` (`1.1`, `2.1`, etc.); duplicate answers for Card 1 are discarded and never approve Card 2 |
+| Actions refused with `soar-skipped:guard-error` or failing with `403` | Missing Microsoft Graph or Defender app role (or Graph/Defender outage) | Guards fail closed on doubt. Run `./scripts/Test-AppRoles.ps1` to identify missing roles, then have a client admin run `./scripts/Grant-AppRoles.ps1` through PIM |
+| Actions delayed or failing with `429` | Microsoft Graph or Defender request throttling | The responder retries `429` automatically honouring `Retry-After` (up to 4 retries) without tripping the circuit breaker. If throttling outlasts retries, failed actions are reported and can be retried or performed manually |
+| Deployment stops with `The kill switch is on` | Level 1 kill switch (`SOAR_KILL_SWITCH` app setting) is active | Intended protection so an update cannot re-enable automation mid-incident. Restore normal mode with `Set-KillSwitch.ps1` or run `deploy-client.yml` with `clear_kill_switch` checked |
+| Update or rollback fails validation on `params.*.bicepparam` or a setting | Client environment runs an older release whose schema/Bicep lacks a newer setting | Run `scripts/Set-ClientRelease.ps1` to bring the matching parameter file from the target release, and set `updates.pause` in `release.json` when rolling back ([gitops.md](gitops.md#automatic-updates)) |
+
+## Security, data handling and known limits
+
+Full architecture and threat analysis are in [architecture.md](architecture.md#14-data-state-and-retention) and [threat-model.md](threat-model.md). Key production properties:
+
+- **Least privilege and isolation:** Every client runs in its own tenant, subscription, resource group, and VNet with no shared runtime. Runtime (`id-soar-responder`), trigger (`la-soar-*`), and deploy (`gh-deploy-<client>`) identities are separate; Graph and Defender roles are granted only for enabled quick wins/playbooks by a client admin via PIM.
+- **No secrets in Git, config, or logs:** `soar.config.json` and `release.json` hold IDs only; `Test-ClientConfig.ps1` (in CI) and `ConvertTo-AppSettings.ps1` (at deploy time) refuse secret-shaped values without printing them. The only runtime secrets are the two Logic App callback URLs, stored in Key Vault (set-only for the deploy identity) and never logged.
+- **Fail closed on doubt:** Protected-identity, protected-device, allowlist, approver, and pilot checks all fail closed if Graph/Defender cannot be reached, returns `403`, or omits required fields. Unseen phishing reports stay open (`phishing.closeClean: false`).
+- **Data retention:** `SoarAudit_CL` (incident ID, playbook, action, target, decision, approver, outcome, correlation ID, Git SHA — no email bodies or secrets) is kept in the client's Sentinel workspace (90 days interactive, 730 days total). Application Insights telemetry is kept 30 days inside the SOAR resource group. Incident payloads stay inside the client's storage accounts (Durable state and Logic App run history).
+- **Known limits:**
+  - Human-in-the-loop by design for high-impact actions (disable user, isolate device, user escalation, OAuth revoke, inbox rule delete); sender blocking stays manual (DESIGN.md D2).
+  - Fan-out caps (default 5 users, 10 devices, 20 indicators) convert bulk Auto actions to Approval; approval cards split at 20 steps; JSON playbooks are capped at 20 steps and 1,000 lookup rows.
+  - PIM for Groups eligibility (eligible to join a role-assignable group, not yet active) is not visible without an extra permission (`threat-model.md` R11); add those users to `SOAR-Protected-Identities` or `upnPatterns`.
+  - Logic App Standard host storage keeps shared key enabled for Azure Files content share (`threat-model.md` R3); public network access is disabled on private tiers.
+  - Private GitHub repositories need Pro/Team for `main` branch protection and Enterprise for environment required reviewers ([gitops.md](gitops.md#what-it-needs-from-github)).
+  - `Azure.Monitor.Query` `1.7.1` is marked Legacy on NuGet (0 known vulnerabilities; replacement split packages are tracked for a later update).
+  - Real-tenant items still to verify before first live client enforcement are listed in [tenant-tests.md](tenant-tests.md) and summarized in [verification.md](verification.md).
 
 ## Quarterly review
 

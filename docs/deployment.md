@@ -60,7 +60,7 @@ pwsh scripts/Test-ClientConfig.ps1 -Client <client>
 #           ...
 ```
 
-CI and the deploy job run the same check, so a config with a leftover placeholder (the all-zero GUID, `REPLACE`, `contoso` or `example.com`) can't deploy.
+CI and the deploy job run the same check, so a config with a leftover placeholder (the all-zero GUID, `REPLACE`, `contoso` or `example.com`) or a secret-shaped value (JWT, SAS signature, storage key, private key, Entra client secret or GitHub token) fails before it can merge or deploy, without printing the value.
 
 | Key in `soar.config.json` | Where it comes from |
 |---|---|
@@ -69,11 +69,11 @@ CI and the deploy job run the same check, so a config with a leftover placeholde
 | `mode` | Leave as `DryRun` |
 | `protectedIdentities.groupId`, `approvals.approverGroupId` | `New-ProtectedGroups.ps1` output (section 1a) |
 | `protectedIdentities.upnPatterns`, `protectedDevices`, `allowlist` | The answers in `clients/<client>/ONBOARDING.md`. A domain in `allowlist.domains` is never blocked, nor any page on it. Think about the client's own SharePoint and OneDrive (`acme.sharepoint.com`, `acme-my.sharepoint.com`): listed, one entry in threat intelligence can't take them from everybody, but a malicious file there has to be removed by hand |
-| `deployment.location` | The Sentinel workspace's region |
+| `deployment.location` | The Sentinel workspace's region (optional; default `australiaeast`) |
 | `deployment.sentinelWorkspaceResourceId` | Workspace > Properties > Resource ID |
 | `deployment.responderAppClientId`, `deployment.responderAppIdUri` | `New-ResponderAppRegistration.ps1` output (section 1b). Leave the URI empty for `api://soar-responder-<client>` |
 | `deployment.teamsTeamId`, `deployment.teamsChannelId`, `deployment.priorityChannelId` | Teams > channel > Get link to channel (`groupId=` and the `19:...@thread.tacv2` part) |
-| `deployment.breakGlassAccounts` | The client's break-glass UPNs |
+| `deployment.breakGlassAccounts` | The client's break-glass UPNs or Entra object IDs |
 | `deployment.onCallOwnerObjectId` | Optional. Object ID of the on-call owner for High incidents |
 | `deployment.deployPrincipalObjectId` | Object ID of the `gh-deploy-<client>` service principal |
 | `deployment.deployVaultWriterRoleId` | `secretWriterRole.bicep` output (section 1c) |
@@ -169,7 +169,11 @@ It grants only what the enabled quick wins need (`scripts/SoarPermissionMap.psd1
 
 Then authorise the `teams` and `office365` API connections once, in the portal, as the Teams service account (API connection > Edit API connection > Authorize). Do it straight after the first deployment: the automation rules are already on, and until then no cards or emails go out (see section 4). Re-run `deploy-client.yml`, or check each connection's status shows `Connected`, to confirm.
 
-### Permission map
+### Every permission and why it is needed
+
+#### Microsoft Graph and Defender for Endpoint app roles (`id-soar-responder`)
+
+Single source of truth: `scripts/SoarPermissionMap.psd1`. `Grant-AppRoles.ps1` grants only what the client's enabled quick wins and JSON playbooks need, and `Test-AppRoles.ps1` fails the deployment on drift.
 
 | Quick win | Graph | WindowsDefenderATP |
 |---|---|---|
@@ -184,7 +188,128 @@ Then authorise the `teams` and `office365` API connections once, in the portal, 
 
 JSON playbooks add what their own actions and facts need, whatever the quick wins say. `quarantine-file` is the only action with a permission no quick win uses: WindowsDefenderATP `Machine.StopAndQuarantine`. `Get-PermissionMap.ps1 -ConfigPath <file>` lists a client's permissions with the reason for each.
 
-Azure roles (Log Analytics Reader, Sentinel Responder, Monitoring Metrics Publisher, Key Vault Secrets User, storage data roles) are assigned by Bicep.
+| Resource | Permission | Why it is needed |
+|---|---|---|
+| Microsoft Graph | `User.Read.All` | Read user profile (`id`, UPN, `accountEnabled`, `displayName`) for protected-identity guard, enrichment, and approval card names (`GET /users/{id}`) |
+| Microsoft Graph | `GroupMember.Read.All` | Check transitive membership in `SOAR-Protected-Identities`, `SOAR-Approvers`, and pilot groups (`POST /users/{id}/checkMemberGroups`, `getMemberGroups`) |
+| Microsoft Graph | `RoleManagement.Read.Directory` | Read active directory role template IDs and PIM role eligibility schedules so administrators are always protected (`transitiveMemberOf`, `roleEligibilitySchedules`) |
+| Microsoft Graph | `ThreatHunting.Read.All` | Run Advanced Hunting KQL for phishing copies/artefacts/clicks/attachment opens, sign-ins, and file prevalence (`POST /security/runHuntingQuery`) |
+| Microsoft Graph | `SecurityAnalyzedMessage.ReadWrite.All` | Soft-delete malicious emails and move them back on undo (`POST /security/collaboration/analyzedEmails/remediate`) |
+| Microsoft Graph | `User.RevokeSessions.All` | Invalidate refresh tokens after phishing click, risky sign-in, or OAuth compromise (`POST /users/{id}/revokeSignInSessions`) |
+| Microsoft Graph | `User.EnableDisableAccount.All` | Disable an account on approval and re-enable it on undo (`PATCH /users/{id}`) |
+| Microsoft Graph | `User-PasswordProfile.ReadWrite.All` | Optional (`phishing.forcePasswordChangeWithoutRiskPolicy: true`): require password reset at next sign-in (`PATCH /users/{id}`) |
+| Microsoft Graph | `IdentityRiskyUser.Read.All` / `ReadWrite.All` | Read user risk for enrichment (`Read.All`), or confirm compromised and dismiss on undo (`ReadWrite.All`; supersedes `Read.All`) |
+| Microsoft Graph | `IdentityRiskEvent.Read.All` | List Identity Protection risk detections from the last 30 days on incident comments and approval cards (`GET /identityProtection/riskDetections`) |
+| Microsoft Graph | `MailboxSettings.Read` / `ReadWrite` | Inspect suspicious inbox forwarding/hiding rules (`Read`), or delete them on approval (`ReadWrite`; supersedes `Read`) |
+| Microsoft Graph | `DelegatedPermissionGrant.ReadWrite.All` | List and delete risky OAuth delegated permission grants, and recreate them on undo (`oauth2PermissionGrants`) |
+| Microsoft Graph | `Application.Read.All` | Read OAuth app name, publisher, and permissions for consent cards (`servicePrincipals`). Also granted to `gh-deploy-<client>` so `Test-AppRoles.ps1` can audit responder grants |
+| WindowsDefenderATP | `Ti.ReadWrite.All` | Look up, submit, and delete Defender custom threat indicators (`GET/POST/DELETE /api/indicators`) |
+| WindowsDefenderATP | `Machine.Read.All` | Read device DNS name, tags, RBAC group, risk score, and IP addresses for the protected-device guard, VPN check, and enrichment (`GET /api/machines/{id}`) |
+| WindowsDefenderATP | `Machine.Scan` | Start quick antivirus scans (`POST /api/machines/{id}/runAntiVirusScan`) |
+| WindowsDefenderATP | `Machine.CollectForensics` | Collect Defender investigation packages (`POST /api/machines/{id}/collectInvestigationPackage`) |
+| WindowsDefenderATP | `Machine.Isolate` | Isolate a device on approval, release it on undo, and cancel pending isolations (`isolate`, `unisolate`, `machineactions/{id}/cancel`) |
+| WindowsDefenderATP | `Machine.RestrictExecution` | Restrict unsigned app execution and lift restriction on undo (`restrictCodeExecution`, `unrestrictCodeExecution`) |
+| WindowsDefenderATP | `Machine.StopAndQuarantine` | Only when a JSON playbook uses `quarantine-file`: stop and quarantine a file by SHA-1 (`StopAndQuarantineFile`) |
+| `soar-responder-<client>` | `Responder.Invoke` | Granted to the Logic App identity (and optionally `gh-deploy-<client>` for the smoke test) so Easy Auth and `CallerAuthorizer` accept its calls |
+
+#### Azure RBAC roles (assigned by Bicep)
+
+| Identity | Role | Scope | Why it is needed |
+|---|---|---|---|
+| `id-soar-responder` | Storage Blob Data Owner | Function storage account (`stsoarfn`) | Identity-based `AzureWebJobsStorage`, Durable task hub, Flex package reads, playbook bundle reads (shared key is off) |
+| `id-soar-responder` | Storage Queue Data Contributor | Function storage account | Durable Functions orchestration and work-item queues |
+| `id-soar-responder` | Storage Table Data Contributor | Function storage account | Durable history/instances, `SoarIdempotency`, undo history, and alert/asked leases |
+| `id-soar-responder` | Key Vault Secrets User | SOAR Key Vault (`kv-soar`) | Resolve Key Vault references for `approval-workflow-url` and `post-card-workflow-url` |
+| `id-soar-responder` | Monitoring Metrics Publisher | Application Insights & audit DCR | Entra-authenticated telemetry (local auth off) and Logs Ingestion writes to `SoarAudit_CL` |
+| `id-soar-responder` | Microsoft Sentinel Responder | Client Sentinel workspace | Write incident comments, add `soar-*` labels, add tasks, assign, change severity, and close incidents |
+| `id-soar-responder` | Log Analytics Reader | Client Sentinel workspace | Query `ThreatIntelIndicators`, `SecurityIncident`, `SecurityAlert`, `SoarAudit_CL`, and `SentinelHealth` |
+| Logic App system identity (`la-soar-*`) | Microsoft Sentinel Responder | Client Sentinel workspace | Authenticate the managed-identity Sentinel incident trigger connector |
+| Logic App system identity (`la-soar-*`) | Monitoring Metrics Publisher | Application Insights | Entra-authenticated Logic App telemetry |
+| `gh-deploy-<client>` | `SOAR Key Vault Secret Writer` (custom) | SOAR Key Vault | Set `approval-workflow-url` and `post-card-workflow-url` after zip deploy without permission to read any secret |
+| `gh-deploy-<client>` | Storage Blob Data Contributor | `soar-content` container only | Publish `playbooks.json` via `Publish-Playbooks.ps1` without access to Durable state or the Function package |
+| Azure Security Insights SP | Microsoft Sentinel Automation Contributor | SOAR resource group | Allow Sentinel automation rules to invoke the Logic App trigger workflows |
+
+#### One-off client admin rights and GitHub workflow permissions
+
+- **Client admin onboarding (delegated, through PIM):** Graph `Application.ReadWrite.All` (create `soar-responder-<client>`), `AppRoleAssignment.ReadWrite.All` (grant API app roles), `Group.ReadWrite.All` and `GroupMember.ReadWrite.All` (create and populate `SOAR-Protected-Identities` and `SOAR-Approvers`), `User.Read.All` (resolve member UPNs); plus Azure `Microsoft.Authorization/roleDefinitions/write` once on the subscription for `infra/onboarding/secretWriterRole.bicep`.
+- **GitHub Actions workflows:** Every job declares minimal `permissions:`. CI and release packaging use `contents: read`; release publishing uses `contents: write`; `review.yml` runs branch code with `contents: read` and posts comments in a separate job with `pull-requests: write`; `deploy-client.yml` and `sync-playbooks.yml` use `id-token: write` (Azure OIDC, no stored secrets), `contents: read`, and `deployments: read` (to prevent older commits from replacing newer deployments); `kill-switch.yml` uses `id-token: write` and `contents: read`; `auto-update.yml` uses `contents: write`, `pull-requests: write`, `deployments: read`, and `actions: write`, and `change-request.yml` uses `contents: write`, `issues: write`, `pull-requests: write`, and `actions: write` (both only when `GITOPS_ENABLED=true`).
+
+## Settings reference
+
+Every client-specific value is validated by `schemas/soar.config.schema.json` (or `schemas/release.schema.json`) and `scripts/Test-ClientConfig.ps1`. Missing optional keys use the code defaults below (`src/Soar.Core/Options/SoarOptions.cs`).
+
+### `clients/<client>/soar.config.json`
+
+| Setting | Default / required | Why it exists |
+|---|---|---|
+| `client` | Required (`^[a-z0-9][a-z0-9-]{1,30}$`) | Short name matching the folder; names Azure resources and runner labels |
+| `tenantId` | Required (GUID) | Client's Entra tenant ID; Easy Auth and `CallerAuthorizer` reject any other tenant |
+| `mode` | Required (`DryRun` on new clients) | Global kill switch: `Off`, `DryRun`, `ApprovalOnly`, or `Enforce` |
+| `actions.<Key>.enabled` | `true` (all 19 keys) | Per-action kill switch (`IsolateDevice`, `DisableUser`, etc.) without changing global `mode` |
+| `protectedIdentities.groupId` | Required (GUID) | `SOAR-Protected-Identities` group object ID; user actions fail closed if missing |
+| `protectedIdentities.roleTemplateIds` | 12 privileged built-in roles (+ 2 sync roles) | Extra Entra role template IDs to protect; added to defaults, never replaces them |
+| `protectedIdentities.upnPatterns` | `[]` | Case-insensitive UPN globs (e.g. `breakglass*@*`, `*-admin@*`) checked before any lookup |
+| `protectedDevices.tags` | `["soar-no-isolate"]` | Defender machine tags that refuse all device actions |
+| `protectedDevices.deviceGroups` | `[]` | Defender RBAC device group names (e.g. `Domain Controllers`) that refuse all device actions |
+| `protectedDevices.devices` | `[]` | Explicit Defender machine IDs or DNS hostnames that refuse all device actions |
+| `allowlist.domains` | `[]` | Domains (and their subdomains) never blocked as indicators |
+| `allowlist.ipRanges` | `[]` | IP addresses or CIDR ranges never blocked as indicators |
+| `allowlist.fileHashes` | `[]` | MD5, SHA-1, or SHA-256 hashes never blocked as indicators |
+| `approvals.approverGroupId` | Required (GUID) | `SOAR-Approvers` object ID; responder checks membership live and refuses self-approval |
+| `approvals.highSeverityTimeout` | `00:30:00` | Maximum wait for approval on High incidents before timing out with no action |
+| `approvals.defaultTimeout` | `04:00:00` | Maximum wait for approval on non-High incidents |
+| `fanOut.maxUsers` | `5` (1–100) | Beyond this many users on one incident, all user actions require approval |
+| `fanOut.maxDevices` | `10` (1–100) | Beyond this many devices on one incident, all device actions require approval |
+| `fanOut.maxIndicators` | `20` (1–500) | Beyond this many indicators on one incident, all indicator blocks require approval |
+| `indicators.expiryDays` | `30` (1–365) | Automatic expiry for Defender custom indicators created by the kit |
+| `callers.allowedAppIds` | Set by Bicep (Logic App + optional smoke test) | Extra client IDs allowed to call the responder HTTP triggers |
+| `callers.requiredRole` | `Responder.Invoke` | App role required in the caller's token |
+| `quickWins.<name>` | `true` for all 11 quick wins | Switches each built-in quick win (`phishing`, `enrichmentComment`, `severityNotify`, `deviceMalware`, `riskySignIn`, `inboxRules`, `breakGlassPage`, `privilegedRoleOutsidePim`, `riskyOAuthConsent`, `noiseReduction`, `weeklyReport`), its rules, and its API roles |
+| `playbooks.<id>` | `{}` (none enabled) | Enables a JSON playbook in `Off`, `DryRun`, `ApprovalOnly`, or `Enforce` (capped by global `mode`) |
+| `licences.defenderForOffice365Plan` | `2` (`0`, `1`, `2`) | Controls Defender for Office 365 phishing hunting and remediation steps |
+| `licences.defenderForEndpointPlan` | `2` (`0`, `1`, `2`) | Controls Defender for Endpoint device enrichment and containment actions |
+| `licences.entraIdP2` | `true` | Enables Identity Protection risk lookups and `confirm-compromised` |
+| `licences.defenderForCloudApps` | `true` | Reserved licence record for onboarding tracking |
+| `licences.workloadIdPremium` | `false` | Reserved licence record for Conditional Access on `gh-deploy-<client>` |
+| `businessHours.timeZone` | `UTC` | IANA (`Australia/Sydney`) or Windows (`AUS Eastern Standard Time`) time zone for Medium incident notifications |
+| `businessHours.start` / `end` | `08:00` / `18:00` | Local window when Medium incidents post a Teams card |
+| `businessHours.days` | Mon–Fri | Working days for Medium incident notifications |
+| `noiseReduction.duplicateWindow` | `1.00:00:00` | Window to tag incidents with the same alerts and a shared entity as `soar-duplicate` |
+| `noiseReduction.defaultDryRunPeriod` | `14.00:00:00` | Mandatory DryRun period after `addedOn` before a new known-benign rule can auto-close |
+| `noiseReduction.knownBenign[]` | `[]` (max 100) | Named rules (`name`, `alertNamePattern`, `owner`, `addedOn`, `reviewBy`, optional `dryRunUntil`) that close known noise; stop closing after `reviewBy` |
+| `phishing.copySearchWindow` | `7.00:00:00` | How far back Advanced Hunting searches for copies of a malicious email |
+| `phishing.maxCopies` | `200` (1–1000) | Cap on automatic email soft-deletes before approval is required |
+| `phishing.forcePasswordChangeWithoutRiskPolicy` | `false` | Plans `force-password-change` for phish clickers when risk-based CA isn't deployed (requires `User-PasswordProfile.ReadWrite.All`) |
+| `phishing.closeClean` | `false` | When `false`, clean-looking user reports stay open tagged `soar-clean` for human review; set `true` only if the client accepts auto-closing unseen lookalike phish |
+| `enrichment.signInTable` | `EntraIdSignInEvents` | Advanced Hunting sign-in table (`EntraIdSignInEvents` or `AADSignInEventsBeta`) |
+| `enrichment.signInLookback` | `7.00:00:00` | Lookback for sign-in enrichment queries |
+| `enrichment.relatedIncidentLookback` | `7.00:00:00` | Lookback for related Sentinel incidents |
+| `enrichment.maxEntities` | `10` (1–50) | Maximum users and devices enriched per incident |
+| `enrichment.vpnRanges` | `[]` | Full-tunnel VPN CIDR ranges; adds a warning on device isolation cards when a device IP matches |
+| `onCall.emailTo` | `[]` | Addresses emailed for every priority card (break-glass, protected target, non-PIM role, High failure/undecided), even when Teams is down |
+| `report.schedule` | `0 0 22 * * 0` | 6-field UTC NCRONTAB for the weekly operations report (Flex Consumption runs in UTC) |
+| `report.emailTo` | `[]` | Addresses emailed a copy of the weekly operations report |
+| `pilot.userGroupId` / `deviceTag` | unset (act on everyone) | Restricts live actions to listed pilot users/devices; everyone else stays in DryRun |
+| `network.tier` | Required (`standard`, `strict`, `none`) | Private VNet + NAT (`standard`), VNet + Azure Firewall allowlist (`strict`), or public test-only (`none`) |
+| `network.testTenant` | `false` | Must be `true` to allow `network.tier: none` |
+| `network.addressSpace` | Required (CIDR) | SOAR VNet CIDR (`/24` minimum for `standard`, `/23` minimum for `strict`) |
+| `network.centralPrivateDnsResourceGroupId` | `""` | Optional resource group of existing central private DNS zones |
+| `network.egressAllowlistAdditions` | `[]` | Optional extra FQDNs allowed through the `strict` Azure Firewall |
+| `deployment.*` | Deploy-time only (see section 2 table) | Passed to Bicep via `params.<env>.bicepparam`; excluded from Function app settings |
+
+### `clients/<client>/release.json`
+
+| Setting | Default / required | Why it exists |
+|---|---|---|
+| `updates.automatic` | Required (`boolean`) | Enables nightly update PRs from `auto-update.yml` |
+| `updates.allow` | `minor` (`patch`, `minor`, `major`) | Largest version step automatic updates may propose |
+| `updates.waitDays` | `3` (0–90) | Days a release must be published before proposing it |
+| `updates.merge` | `review` (`review`, `automatic`) | Whether a person merges update PRs or GitHub auto-merges after required checks pass |
+| `updates.pause` | `""` | Non-empty reason pauses all automatic update PRs for the client (e.g. during rollback or change freeze) |
+| `environments.<env>.version` | Required (`""` or `vX.Y.Z`) | Release tag deployed to `dev`, `pilot`, or `prod`; empty until first manual deploy |
+| `environments.<env>.since` | `YYYY-MM-DD` | Date this environment moved to `version`, used to calculate soak time |
+| `environments.<env>.follows` | unset (`dev` or `pilot`) | Requires the release to run successfully in the leader environment first |
+| `environments.<env>.soakDays` | `7` (0–90) | Minimum days the release must soak in `follows` before proposing it here |
 
 ## 6. Go live
 
