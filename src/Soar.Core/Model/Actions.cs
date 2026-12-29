@@ -89,4 +89,7 @@ public static class GuardCodes
 
     /// <summary>Somebody switched the playbook off, or set it to DryRun, while its approval card was open.</summary>
     public const string PlaybookOff = "playbook-off";
+
+    /// <summary>Another incident came to rely on the containment after the undo card was made.</summary>
+    public const string ReliedOn = "relied-on";
 }

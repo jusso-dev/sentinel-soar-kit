@@ -220,9 +220,19 @@ public sealed class WorkflowServices(
         if (input.Step.Undo is { } record)
         {
             // Undo is always approval-gated. The workflow asked; check again here, as the action pipeline does.
-            return options.CurrentValue.Mode > SoarMode.DryRun && string.IsNullOrWhiteSpace(input.ApprovedBy)
-                ? ActionResult.Skipped($"Undoing {input.Step.ActionName} needs an approval.", GuardCodes.ApprovalRequired)
-                : await action.RollbackAsync(record, ct, input.ApprovedBy).ConfigureAwait(false);
+            if (options.CurrentValue.Mode > SoarMode.DryRun && string.IsNullOrWhiteSpace(input.ApprovedBy))
+            {
+                return ActionResult.Skipped($"Undoing {input.Step.ActionName} needs an approval.", GuardCodes.ApprovalRequired);
+            }
+
+            if (options.CurrentValue.Mode > SoarMode.DryRun
+                && await undo.ReliedOnSinceAsync(input.Step, input.Workflow.Incident, ct).ConfigureAwait(false) is { } relied)
+            {
+                await AuditAsync(input.Workflow, options.CurrentValue.Mode, new(input.Step, relied, input.ApprovedBy), ct).ConfigureAwait(false);
+                return relied;
+            }
+
+            return await action.RollbackAsync(record, ct, input.ApprovedBy).ConfigureAwait(false);
         }
 
         var run = input.Workflow;

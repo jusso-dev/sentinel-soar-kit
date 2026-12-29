@@ -120,6 +120,61 @@ public class UndoTests
         AssertUndone(world, done, "undo");
     }
 
+    /// <summary>
+    /// The undo card is open, and meanwhile the account is back in another incident. The kit finds it disabled already and
+    /// leaves it, which is right, but the approver's card was made before that and says nothing about it.
+    /// </summary>
+    [Theory]
+    [InlineData("identity-high", PlaybookTypes.RespondUser, "enable", "disable alice@contoso.com")]
+    public async Task An_undo_card_made_before_another_incident_doesnt_lift_what_that_one_relies_on(string fixture, string playbook, string restore, string done)
+    {
+        using var world = new World(Trouble.None);
+        await world.RunAsync(fixture, playbook);
+        var second = AnotherIncident(fixture);
+        var asked = 0;
+        world.OnApprovalRequested = async request =>
+        {
+            if (request.Playbook == PlaybookTypes.RespondUndo && Interlocked.Increment(ref asked) == 1)
+            {
+                await world.PostJsonAsync(second, playbook);
+                await world.FinishedOtherThanAsync(PlaybookTypes.RespondUndo);
+            }
+        };
+
+        var before = world.Microsoft.Changes.Count(c => c.StartsWith(restore, StringComparison.Ordinal));
+        var undo = await world.UndoAsync(fixture);
+
+        Assert.Contains(done, world.Microsoft.Changes);
+        Assert.True(world.Microsoft.Disabled.ContainsKey(Kit.AliceId), "The account was enabled again, against the second incident.");
+        Assert.Equal(before, world.Microsoft.Changes.Count(c => c.StartsWith(restore, StringComparison.Ordinal)));
+        var disable = Assert.Single(undo.Outcomes, o => o.Step.ActionName == ActionNames.DisableUser);
+        Assert.Equal((ActionStatus.Skipped, GuardCodes.ReliedOn), (disable.Result.Status, disable.Result.ErrorCode));
+        Assert.Contains(world.Microsoft.Cards, c => c.ToJsonString().Contains("since the card was made", StringComparison.Ordinal));
+
+        // Running undo again names the other incident, and whoever approves that means it.
+        world.OnApprovalRequested = null;
+        var again = await world.UndoAsync(fixture);
+        var step = Assert.Single(again.Outcomes, o => o.Step.ActionName == ActionNames.DisableUser);
+        Assert.Contains("CAREFUL", step.Step.Reason, StringComparison.Ordinal);
+        Assert.Equal(ActionStatus.Succeeded, step.Result.Status);
+        Assert.False(world.Microsoft.Disabled.ContainsKey(Kit.AliceId));
+    }
+
+    private static string AnotherIncident(string fixture)
+    {
+        var json = System.Text.Json.Nodes.JsonNode.Parse(Fixtures.Json(fixture))!;
+        var incident = json["object"]!;
+        var name = "b0b0b0b0-0000-4000-8000-000000000001";
+        incident["id"] = $"{incident["id"]!.ToString()[..^36]}{name}";
+        incident["name"] = name;
+        foreach (var alert in incident["properties"]!["alerts"]!.AsArray())
+        {
+            alert!["properties"]!["systemAlertId"] = $"e1{alert["properties"]!["systemAlertId"]!.ToString()[2..]}";
+        }
+
+        return json.ToJsonString();
+    }
+
     [Fact]
     public async Task A_block_somebody_removed_already_is_off_the_list()
     {

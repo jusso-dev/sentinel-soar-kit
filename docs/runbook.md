@@ -68,6 +68,8 @@ An approval card lists everything on that incident that can be reversed, newest 
 
 If Defender merged another incident into this one, what the kit did for the alerts that came with it is on the card too. You can't open the old incident in the Defender portal.
 
+**A card can be out of date by the time somebody approves it.** If another incident asks for the same containment after the card was posted, such as disabling the same account again, the kit doesn't lift it. It says so on the incident and in Teams (`soar-skipped:relied-on`). Run undo again: the new card names the other incident, and approving that lifts it everywhere.
+
 Only actions taken since the release that added this are listed. For anything else, or to reverse just one action, use the table below.
 
 ## Incidents that grow or merge
@@ -139,6 +141,7 @@ An undone action is audited as `<action>:rollback`, with who approved it.
 | `soar-skipped:denied` | An approver said no |
 | `soar-skipped:incident-closed` | The incident was closed as a false positive or benign after the kit asked for approval, so the action wasn't done, although it was approved |
 | `soar-skipped:playbook-off` | The playbook was switched off or set to DryRun, or its quick win was switched off, after the kit asked for approval, so the action wasn't done, although it was approved |
+| `soar-skipped:relied-on` | An undo was approved, but another incident had asked for the same containment since the card was posted, so it was left in place. Run undo again |
 | `soar-skipped:not-approver` | The response came from someone outside `SOAR-Approvers` |
 | `soar-skipped:self-approval` | Someone tried to approve an action on their own account |
 | `soar-skipped:allowlisted` | Indicator on the client allowlist, or the hash of an empty file |

@@ -437,7 +437,7 @@ Actions:
 | `add-incident-task`, `tag-incident`, `assign-incident`, `set-incident-severity`, `close-incident` | ARM Sentinel incident | incident |
 | `notify-teams` | `post-card` workflow | SOC channel, and optionally email |
 
-Actions that can be reversed leave an undo record. The `respond-undo` workflow, run by hand from an incident, puts them all on one approval card and reverses them once approved. If a reversal goes wrong, the kit first looks whether it was done after all, or whether there's nothing left to reverse: a block that's gone, or an isolation the device never started on, which it cancels. Only what still stands stays on the list. The card also names other incidents that rely on the same containment, from 90 days of `SoarAudit_CL`, or says that it couldn't look.
+Actions that can be reversed leave an undo record. The `respond-undo` workflow, run by hand from an incident, puts them all on one approval card and reverses them once approved. A step another incident has asked for since the card was posted is skipped with `relied-on`. If a reversal goes wrong, the kit first looks whether it was done after all, or whether there's nothing left to reverse: a block that's gone, or an isolation the device never started on, which it cancels. Only what still stands stays on the list. The card also names other incidents that rely on the same containment, from 90 days of `SoarAudit_CL`, or says that it couldn't look.
 
 ## 13. Playbook catalogue
 

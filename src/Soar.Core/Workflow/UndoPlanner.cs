@@ -90,15 +90,79 @@ public sealed class UndoPlanner(
 
         try
         {
-            return (new ResponsePlan(PlaybookTypes.RespondUndo, await WithOthersAsync(incident, steps, names, ct).ConfigureAwait(false), notes), enriched);
+            steps = await WithOthersAsync(incident, steps, names, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Undo may be urgent, so it isn't held up. The approver has to know that nobody looked.
             logger.LogWarning(ex, "Couldn't look for other incidents that rely on what {Incident} would undo", incident.IncidentArmId);
-            return (new ResponsePlan(PlaybookTypes.RespondUndo, steps, [.. notes, $"Couldn't check whether other incidents rely on this containment ({ex.GetType().Name}). Look for the same accounts and devices before approving."]), enriched);
+            notes.Add($"Couldn't check whether other incidents rely on this containment ({ex.GetType().Name}). Look for the same accounts and devices before approving.");
+        }
+
+        return (new ResponsePlan(PlaybookTypes.RespondUndo, await WithLatestAsync(incident, steps, names, ct).ConfigureAwait(false), notes), enriched);
+    }
+
+    /// <summary>
+    /// Adds an incident that only just asked for the same thing and isn't in the audit table yet, and remembers which ones the
+    /// card names.
+    /// </summary>
+    private async Task<List<PlannedStep>> WithLatestAsync(IncidentContext incident, List<PlannedStep> steps, Dictionary<string, HashSet<string>> names, CancellationToken ct)
+    {
+        var result = new List<PlannedStep>();
+        foreach (var step in steps)
+        {
+            var listed = step.Acknowledged?.ToList() ?? [];
+            var changed = step;
+            try
+            {
+                if (actions.TryGet(step.ActionName, out var action)
+                    && await action.LastReliedOnByAsync(step.Undo!, names[step.TargetId], ct).ConfigureAwait(false) is { } other
+                    && !string.Equals(other, incident.IncidentArmId, StringComparison.OrdinalIgnoreCase) && !listed.Contains(NameOf(other)))
+                {
+                    listed.Add(NameOf(other));
+                    changed = changed with { Reason = $"{changed.Reason}. CAREFUL: incident {NameOf(other)} has just asked for the same, and undoing this lifts it there too" };
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "Couldn't check what last asked for {Action} on {Target}", step.ActionName, step.TargetId);
+            }
+
+            result.Add(changed with { Acknowledged = listed });
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Null when the undo may go ahead. An account can be back in an incident while the card to enable it is still open, and the
+    /// approver can't know that.
+    /// </summary>
+    public async Task<ActionResult?> ReliedOnSinceAsync(PlannedStep step, IncidentContext incident, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        ArgumentNullException.ThrowIfNull(incident);
+        if (step.Acknowledged is not { } told || step.Undo is not { } record || !actions.TryGet(step.ActionName, out var action))
+        {
+            return null;
+        }
+
+        try
+        {
+            var (names, _, _) = await ResolveTargetsAsync([step], ct).ConfigureAwait(false);
+            var other = await action.LastReliedOnByAsync(record, names[step.TargetId], ct).ConfigureAwait(false);
+            return other is null || string.Equals(other, incident.IncidentArmId, StringComparison.OrdinalIgnoreCase) || told.Contains(NameOf(other), StringComparer.OrdinalIgnoreCase)
+                ? null
+                : ActionResult.Skipped($"Not undone: incident {NameOf(other)} has asked for the same since the card was made. Run undo again, and the card will name it.", GuardCodes.ReliedOn);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Couldn't check what last asked for {Action} on {Target}", step.ActionName, step.TargetId);
+            return ActionResult.Skipped("Not undone: the kit couldn't check whether another incident has asked for the same since the card was made. Run undo again.", GuardCodes.GuardError);
         }
     }
+
+    private static string NameOf(string incidentArmId) => incidentArmId.TrimEnd('/').Split('/')[^1].ToLowerInvariant();
 
     private async Task<(Dictionary<string, HashSet<string>> Names, List<AccountEntity> Accounts, List<string> UnresolvedUsers)> ResolveTargetsAsync(List<PlannedStep> steps, CancellationToken ct)
     {
@@ -187,9 +251,12 @@ public sealed class UndoPlanner(
             var others = rows.Where(r => r.Str("ActionName") == step.ActionName && r.Str("Target") is { } t && names[step.TargetId].Contains(t))
                 .Select(r => (r.Int("IncidentNumber") is var n and > 0 ? $"incident {n}" : $"incident {r.Str("IncidentName")}") + (r.Str("Status") is { Length: > 0 } status ? $" ({status})" : ""))
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var named = rows.Where(r => r.Str("ActionName") == step.ActionName && r.Str("Target") is { } t && names[step.TargetId].Contains(t))
+                .Select(r => r.Str("IncidentName")?.ToLowerInvariant()).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
             return others.Count == 0 ? step : step with
             {
                 Reason = $"{step.Reason}. CAREFUL: {string.Join(", ", others.Take(MaxNamed))}{(others.Count > MaxNamed ? $" and {others.Count - MaxNamed} more" : "")} also rel{(others.Count == 1 ? "ies" : "y")} on this, and undoing it lifts it there too",
+                Acknowledged = named,
             };
         })];
     }

@@ -4,6 +4,10 @@ What changes for the people who run the kit. The newest release comes first. A r
 
 ## Unreleased
 
+### Fixed
+
+- An undo card that was open while the same account or device came up in another incident could still be approved, and it then lifted the containment the new incident had just asked for. Approving it now does nothing for that action, says so, and asks for the undo to be run again, which names the other incident.
+
 ## v0.1.1
 
 > **Licence notice:** No licence has been granted yet (all rights reserved). Choosing a licence remains with the repository owner; do not redistribute or deploy outside authorised evaluation until a licence is added.

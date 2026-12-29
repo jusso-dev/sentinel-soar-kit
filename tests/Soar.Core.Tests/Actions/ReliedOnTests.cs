@@ -1,0 +1,85 @@
+using Soar.Core.Actions;
+using Soar.Core.Actions.Apps;
+using Soar.Core.Actions.Email;
+using Soar.Core.Model;
+using Soar.Core.State;
+using Soar.Testing;
+
+namespace Soar.Core.Tests.Actions;
+
+/// <summary>Who last asked for a containment, so that undoing an older one doesn't lift it unnoticed.</summary>
+public class ReliedOnTests
+{
+    private const string Message = "73ca4154-58d8-43d0-a890-08dc18c52e6d";
+    private static readonly string Other = Kit.IncidentArmId + "-other";
+    private readonly Kit _kit = new();
+
+    private async Task<ActionRecord> Do(string action, string target, string incident, Dictionary<string, string>? parameters = null, string correlation = "one")
+    {
+        var request = Kit.Request(target, Kit.ApproverUpn, parameters) with { IncidentArmId = incident, CorrelationId = correlation };
+        var result = await _kit.Actions.Find(action).ExecuteAsync(request, default);
+        // "Already removed" still says somebody wants it gone. A refusal by a guard doesn't get this far.
+        Assert.True(result.Status == ActionStatus.Succeeded || result.ErrorCode is GuardCodes.AlreadySet or GuardCodes.NotFound, result.Message);
+        return new(incident, action, target, result.ExternalId, correlation, parameters);
+    }
+
+    private Task<string?> Latest(ActionRecord record) => _kit.Actions.Find(record.ActionName).LastReliedOnByAsync(record, [], default);
+
+    private static Dictionary<string, string> To(string recipients) => new() { [SoftDeleteEmailAction.RecipientsParameter] = recipients };
+
+    [Fact]
+    public async Task A_later_incident_on_the_same_account_is_named_and_the_same_incident_isnt()
+    {
+        var first = await Do(ActionNames.DisableUser, Kit.AliceId, Kit.IncidentArmId);
+        Assert.Null(await Latest(first));
+
+        await Do(ActionNames.DisableUser, Kit.AliceId, Other, correlation: "two");
+        Assert.Equal(Other, await Latest(first));
+    }
+
+    [Fact]
+    public async Task A_message_is_relied_on_only_for_the_mailboxes_both_removed_it_from()
+    {
+        var first = await Do(ActionNames.SoftDeleteEmail, Message, Kit.IncidentArmId, To("carol@contoso.com"));
+
+        await Do(ActionNames.SoftDeleteEmail, Message, Other, To("dan@contoso.com"), "two");
+        Assert.Null(await Latest(first));
+
+        await Do(ActionNames.SoftDeleteEmail, Message, Other, To("carol@contoso.com,dan@contoso.com"), "three");
+        Assert.Equal(Other, await Latest(first));
+    }
+
+    /// <summary>A consent given again is a new grant with a new ID. Restoring the old one gives the app its access back.</summary>
+    [Fact]
+    public async Task A_consent_given_again_and_revoked_again_counts_against_restoring_the_first()
+    {
+        Dictionary<string, string> Grant() => new()
+        {
+            [RevokeOAuthGrantAction.PrincipalIdParameter] = Kit.AliceId,
+            [RevokeOAuthGrantAction.ClientIdParameter] = "client-1",
+        };
+        var first = await Do(ActionNames.RevokeOAuthGrant, "grantAliceAbcdef", Kit.IncidentArmId, Grant());
+
+        await Do(ActionNames.RevokeOAuthGrant, "grantAliceGhijkl", Other, Grant(), "two");
+        Assert.Equal(Other, await Latest(first));
+    }
+
+    [Fact]
+    public async Task What_only_would_have_been_done_is_not_relied_on()
+    {
+        var first = await Do(ActionNames.DisableUser, Kit.AliceId, Kit.IncidentArmId);
+        _kit.Config.Mode = SoarMode.DryRun;
+        await _kit.Actions.Find(ActionNames.DisableUser).ExecuteAsync(Kit.Request(Kit.AliceId, Kit.ApproverUpn) with { IncidentArmId = Other, CorrelationId = "two" }, default);
+        Assert.Null(await Latest(first));
+    }
+
+    [Fact]
+    public async Task Lifting_it_clears_who_relied_on_it()
+    {
+        var first = await Do(ActionNames.DisableUser, Kit.AliceId, Kit.IncidentArmId);
+        await Do(ActionNames.DisableUser, Kit.AliceId, Other, correlation: "two");
+
+        Assert.Equal(ActionStatus.Succeeded, (await _kit.Actions.Find(ActionNames.DisableUser).RollbackAsync(first, default, Kit.ApproverUpn)).Status);
+        Assert.Null(await Latest(first));
+    }
+}

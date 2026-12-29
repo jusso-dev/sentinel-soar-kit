@@ -221,6 +221,7 @@ public abstract class ResponseActionBase : IResponseAction
                 return CantCheck(ex, request);
             }
 
+            await NoteReliedOnAsync(request, ct).ConfigureAwait(false);
             var result = await RunClaimedAsync(request, key, ct).ConfigureAwait(false);
             return ("execute", result);
         }
@@ -228,6 +229,54 @@ public abstract class ResponseActionBase : IResponseAction
         {
             await ReleaseAsync(key, request, CancellationToken.None).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// What a note of "somebody wants this" is filed under. Normally the target. A consent is a new grant each time it's given,
+    /// so it goes by who gave it and to which app.
+    /// </summary>
+    protected virtual string ReliedOnTarget(string targetId, IReadOnlyDictionary<string, string>? parameters) => targetId;
+
+    /// <summary>Whether a note left by another run is about this record. An email is one message in many mailboxes.</summary>
+    protected virtual bool SameReliance(string noted, ActionRecord record) => true;
+
+    /// <summary>What to keep with the note, for <see cref="SameReliance"/>.</summary>
+    protected virtual string ReliedOnDetail(ActionRequest request) => "";
+
+    private string ReliedOnKey(string target) => IdempotencyKey.Compute("relied-on", Name, target);
+
+    /// <summary>
+    /// Written whenever a run goes ahead, whatever comes of it: "already disabled" and "didn't work" want it contained as much as
+    /// success does. The audit table says the same, but minutes later, and an undo can be approved in between.
+    /// </summary>
+    private async Task NoteReliedOnAsync(ActionRequest request, CancellationToken ct)
+    {
+        if (!CanUndo)
+        {
+            return;
+        }
+
+        var note = new DoneAction(new ActionResult(ActionStatus.Succeeded, ReliedOnDetail(request), request.IncidentArmId), Time.GetUtcNow());
+        await TryAsync(() => _services.Idempotency.SetAsync(ReliedOnKey(ReliedOnTarget(request.TargetId, request.Parameters)), note, ct), request).ConfigureAwait(false);
+    }
+
+    public async Task<string?> LastReliedOnByAsync(ActionRecord record, IReadOnlyCollection<string> alsoKnownAs, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(alsoKnownAs);
+        var targets = alsoKnownAs.Append(record.TargetId).Select(t => ReliedOnTarget(t, record.Parameters)).Distinct(StringComparer.OrdinalIgnoreCase);
+        DoneAction? latest = null;
+        foreach (var target in targets)
+        {
+            if (await _services.Idempotency.GetAsync(ReliedOnKey(target), ct).ConfigureAwait(false) is { } note
+                && SameReliance(note.Result.Message, record) && (latest is null || note.At > latest.At))
+            {
+                latest = note;
+            }
+        }
+
+        return latest?.Result.ExternalId is { Length: > 0 } incident && !string.Equals(incident, record.IncidentArmId, StringComparison.OrdinalIgnoreCase)
+            ? incident : null;
     }
 
     public async Task<bool> HasBegunAsync(ActionRequest request, CancellationToken ct)
@@ -516,6 +565,18 @@ public abstract class ResponseActionBase : IResponseAction
         }
     }
 
+    private async Task TryForgetReliedOnAsync(ActionRecord record)
+    {
+        try
+        {
+            await _services.Idempotency.RemoveAsync(ReliedOnKey(ReliedOnTarget(record.TargetId, record.Parameters)), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogWarning(ex, "Clearing who relies on {Action} on {Target} failed", Name, record.TargetId);
+        }
+    }
+
     private async Task ForgetAsync(ActionRecord record, CancellationToken ct)
     {
         try
@@ -570,6 +631,8 @@ public abstract class ResponseActionBase : IResponseAction
             if (result.Status == ActionStatus.Succeeded)
             {
                 await ForgetAsync(record, ct).ConfigureAwait(false);
+                // Lifted, so nobody's containment is left. Whoever approved this was told about the others.
+                await TryForgetReliedOnAsync(record).ConfigureAwait(false);
             }
         }
 

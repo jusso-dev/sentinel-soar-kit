@@ -128,6 +128,9 @@ internal sealed class World : IOrchestrationGateway, IDisposable
     public Task<IntakeResult> PostApprovalAsync(string instanceId, ApprovalDecision? decision) =>
         Get<IncidentIntake>().AcceptApprovalAsync(null, instanceId, decision, default);
 
+    /// <summary>Every run but the ones of this playbook. For use while one of those is waiting.</summary>
+    public async Task FinishedOtherThanAsync(string playbook) => await Task.WhenAll(_runs.Where(r => !r.Key.StartsWith(playbook + "-", StringComparison.Ordinal)).Select(r => r.Value.Value)).WaitAsync(TimeSpan.FromSeconds(60));
+
     public async Task<List<Run>> FinishedAsync() => [.. await Task.WhenAll(_runs.Values.Select(r => r.Value)).WaitAsync(TimeSpan.FromSeconds(60))];
 
     public Task<bool> StartIfNewAsync(string instanceId, WorkflowInput input, CancellationToken ct, bool again = false)
