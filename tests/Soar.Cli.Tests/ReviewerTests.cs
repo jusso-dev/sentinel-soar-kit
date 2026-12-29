@@ -167,6 +167,29 @@ public sealed class ReviewerTests : IDisposable
         Assert.DoesNotContain("No playbooks or client settings.", text, StringComparison.Ordinal);
     }
 
+    /// <summary>Taking a line out isn't switching it off: the kit then uses its default, and for these that's on.</summary>
+    [Theory]
+    [InlineData("""{ "quickWins": { "phishing": false } }""", """{ "quickWins": {} }""", "quick win `phishing` is switched on", "`phishing`: `false` → (not set, so `true`)")]
+    [InlineData("""{ "quickWins": { "phishing": false } }""", """{ }""", "quick win `phishing` is switched on", "`phishing`: `false` → (not set, so `true`)")]
+    [InlineData("""{ "quickWins": { "phishing": false } }""", """{ "quickWins": { "phishing": true } }""", "quick win `phishing` is switched on", "`phishing`: `false` → `true`")]
+    [InlineData("""{ "phishing": { "closeClean": false } }""", """{ "phishing": {} }""", null, "`closeClean`: `false` → (not set, so `true`)")]
+    [InlineData("""{ "actions": { "IsolateDevice": { "enabled": false } } }""", """{ "actions": {} }""", "`actions` changed", "`IsolateDevice.enabled`: `false` → (not set, so `true`)")]
+    [InlineData("""{ "approvals": { "defaultTimeout": "00:20:00" } }""", """{ "approvals": {} }""", "`approvals` changed", "`defaultTimeout`: `00:20:00` → (not set, so `04:00:00`)")]
+    [InlineData("""{ "pilot": { "userGroupId": "g" } }""", """{ }""", "The pilot limits are gone", "`userGroupId`: `g` → (not set)")]
+    [InlineData("""{ "deployment": { "location": "x" } }""", """{ "deployment": {} }""", null, "`location`: `x` → (not set)")]
+    public void A_setting_that_is_taken_out_says_what_applies_now(string before, string after, string? warning, string line)
+    {
+        static string Config(string s) => s.TrimEnd()[..^1].TrimEnd() + (s.Contains(':', StringComparison.Ordinal) ? ", " : "") + "\"client\": \"acme\", \"mode\": \"Enforce\" }";
+        var repo = SetupRepo(new() { ["clients/acme/soar.config.json"] = Config(after) });
+        var text = Reviewer.Review(repo, ["clients/acme/soar.config.json"], _ => Config(before), new PlaybookTester(_root));
+
+        Assert.Contains(line, text, StringComparison.Ordinal);
+        if (warning is not null)
+        {
+            Assert.Contains(warning, text[..text.IndexOf("### Client", StringComparison.Ordinal)], StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void Only_a_client_whose_files_are_all_gone_is_reported_as_left_running()
     {

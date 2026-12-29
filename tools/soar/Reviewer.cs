@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using Soar.Core.Model;
+using Soar.Core.Options;
 using Soar.Core.Playbooks;
 
 namespace Soar.Cli;
@@ -286,6 +287,15 @@ internal static class Reviewer
             if (key == "quickWins")
             {
                 warnings.AddRange(SwitchedOff(oldJson, currentJson).Select(q => $"**{client.Name}**: quick win `{q}` is switched off, so the kit stops doing that there."));
+                if (oldJson is not null)
+                {
+                    warnings.AddRange(SwitchedOff(currentJson, oldJson).Select(q => $"**{client.Name}**: quick win `{q}` is switched on, so the kit starts doing that there. One that isn't listed is on."));
+                }
+            }
+
+            if (key == "pilot" && HasPilot(oldJson) && !HasPilot(currentJson))
+            {
+                warnings.Add($"**{client.Name}**: The pilot limits are gone, so the kit acts on everyone and every device there, as far as its mode allows.");
             }
 
             if (key is "protectedIdentities" or "protectedDevices" or "allowlist" or "approvals" or "fanOut" or "callers" or "pilot" or "actions" or "noiseReduction"
@@ -348,14 +358,14 @@ internal static class Reviewer
     {
         try
         {
-            return before is null ? [] : [.. Walk(JsonNode.Parse(before)?[key], JsonNode.Parse(after)?[key], "")];
+            return before is null ? [] : [.. Walk(JsonNode.Parse(before)?[key], JsonNode.Parse(after)?[key], "", key)];
         }
         catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException)
         {
             return [];
         }
 
-        static IEnumerable<string> Walk(JsonNode? a, JsonNode? b, string path)
+        static IEnumerable<string> Walk(JsonNode? a, JsonNode? b, string path, string key)
         {
             if (JsonNode.DeepEquals(a, b))
             {
@@ -366,7 +376,7 @@ internal static class Reviewer
             {
                 var (x, y) = (a as JsonObject, b as JsonObject);
                 return (x?.Select(p => p.Key) ?? []).Concat(y?.Select(p => p.Key) ?? []).Distinct(StringComparer.Ordinal)
-                    .SelectMany(k => Walk(x?[k], y?[k], path.Length == 0 ? k : $"{path}.{k}"));
+                    .SelectMany(k => Walk(x?[k], y?[k], path.Length == 0 ? k : $"{path}.{k}", key));
             }
 
             var label = path.Length == 0 ? "" : $"{Code(path)}: ";
@@ -380,13 +390,55 @@ internal static class Reviewer
                     : string.Join("; ", new[] { added.Count > 0 ? $"added {Named(added)}" : null, removed.Count > 0 ? $"**removed** {Named(removed)}" : null }.OfType<string>()))];
             }
 
-            return [$"{label}{(a is null ? "(not set)" : Code(Text(a)))} → {(b is null ? "(not set)" : Code(Text(b)))}"];
+            return [$"{label}{(a is null ? "(not set)" : Code(Text(a)))} → {(b is not null ? Code(Text(b)) : DefaultOf($"{key}.{path}") is { } applies ? $"(not set, so {Code(applies)})" : "(not set)")}"];
         }
 
         static string Text(JsonNode? n) => TryString(n) ?? n?.ToJsonString(Plain) ?? "null";
     }
 
     private static readonly System.Text.Json.JsonSerializerOptions Plain = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>What the responder uses when a setting isn't there. Null for a list, for nothing, and for what only the deployment reads.</summary>
+    private static string? DefaultOf(string path)
+    {
+        var parts = path.TrimEnd('.').Split('.');
+        // Named by the client's file, so the options have no property for them. Both are on unless it says otherwise.
+        if (parts is ["quickWins", var quickWin])
+        {
+            return QuickWins.All.Contains(quickWin) ? "true" : null;
+        }
+
+        if (parts is ["actions", _, "enabled"])
+        {
+            return "true";
+        }
+
+        object? at = new SoarOptions();
+        foreach (var part in parts)
+        {
+            at = at?.GetType().GetProperties().FirstOrDefault(p => p.GetIndexParameters().Length == 0 && p.CanWrite && p.Name.Equals(part, StringComparison.OrdinalIgnoreCase))?.GetValue(at);
+        }
+
+        return at switch
+        {
+            bool on => on ? "true" : "false",
+            int or TimeSpan => Convert.ToString(at, CultureInfo.InvariantCulture),
+            string { Length: > 0 } text => text,
+            _ => null,
+        };
+    }
+
+    private static bool HasPilot(string? json)
+    {
+        try
+        {
+            return json is not null && JsonNode.Parse(json)?["pilot"] is JsonObject pilot && pilot.Any(p => !string.IsNullOrWhiteSpace(TryString(p.Value)));
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>Quick wins that were on, which includes not being mentioned, and are off now.</summary>
     private static List<string> SwitchedOff(string? before, string after)
