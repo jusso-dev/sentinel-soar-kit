@@ -7,6 +7,7 @@ using Kusto.Language;
 using Soar.Core.Audit;
 using Soar.Core.Model;
 using Soar.Core.Options;
+using Soar.Core.Queries;
 
 namespace Soar.Cli.Tests;
 
@@ -174,6 +175,12 @@ public sealed partial class InfraContractTests
         }
 
         Assert.True(totalCodesChecked >= 10, $"Expected at least 10 ErrorCode references across workbook and analytics rules, found {totalCodesChecked}.");
+
+        // An audit row can arrive twice. Whatever counts actions says so in the same words, or two places give two numbers.
+        Assert.Contains(SentinelQueries.OncePerAction, SentinelQueries.AuditSummary(TimeSpan.FromDays(7)), StringComparison.Ordinal);
+        var counting = itemMap.Where(i => i.Value.Contains("countif(Result == \"Succeeded\"", StringComparison.Ordinal) || i.Value.Contains("Actions = count()", StringComparison.Ordinal)).ToList();
+        Assert.Equal(4, counting.Count);
+        Assert.All(counting, i => Assert.Contains(SentinelQueries.OncePerAction, i.Value, StringComparison.Ordinal));
 
         // Ensure Denied counts in the workbook stay aligned with SentinelQueries.AuditSummary.
         foreach (var itemName in new[] { "summary", "by-playbook" })

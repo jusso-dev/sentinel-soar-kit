@@ -38,6 +38,7 @@ The second and third go to the priority channel for a High incident and the SOC 
 
 ### Fixed
 
+- The weekly report and the workbook could count an action twice, when its audit row arrived twice or the kit restarted just after it. Deploy the workbook as well for this.
 - The playbook builder said "Nothing to fix" when a step or lookup was removed that a test still expected, and the pull request check then failed. It says so now, and has a button to remove the tests.
 - If the kit restarted just after isolating a device, it called that "already done" and never checked whether it took effect. It does now.
 - When one approved action failed at once and Defender reported minutes later that another, such as an isolation, had failed too, only the first got a card. Both do now.

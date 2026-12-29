@@ -218,6 +218,15 @@ public static class SentinelQueries
     private static readonly string NotAResponse = string.Join(", ", ActionNames.NotAResponse.Select(a => $"\"{a}\""));
 
     /// <summary>
+    /// One row for each thing a run did. A row can arrive twice: its upload is tried again when the answer to it got lost, and
+    /// Durable repeats a step when the app stops right after it. Undoing one mail from several folders gives rows that differ
+    /// only in their time and are different things, so for undo only an exact copy goes. The workbook has the same line.
+    /// </summary>
+    public const string OncePerAction = """
+        | summarize arg_min(TimeGenerated, *) by CorrelationId, IdempotencyKey, Action, Result, ErrorCode, Apart = iff(Action endswith ":rollback", TimeGenerated, datetime(null))
+        """;
+
+    /// <summary>
     /// Rows for actions Defender accepted that then didn't happen. Each still has its earlier "Succeeded" row, which would count
     /// as an action taken.
     /// </summary>
@@ -261,6 +270,7 @@ public static class SentinelQueries
         SoarAudit_CL
         | where TimeGenerated > ago({Kql.Minutes(window)})
         | join kind=leftanti notApplied on CorrelationId, IdempotencyKey, Result
+        {OncePerAction}
         | extend Response = Action !in ({NotAResponse})
         | summarize Actions = countif(Response and Result == "Succeeded"),
             Approved = countif(Response and Result == "Succeeded" and isnotempty(ApprovedBy)),
