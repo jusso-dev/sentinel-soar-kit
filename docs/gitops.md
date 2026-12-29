@@ -55,7 +55,9 @@ Every night, `auto-update.yml` opens a pull request for each environment that's 
 | `pause` | Any text stops updates for this client, for example `"change freeze until 10 January"` |
 | `follows`, `soakDays` | Only take a release that has run in that environment for this many days |
 
-**To go back**, set the version to the earlier release (`scripts/Set-ClientRelease.ps1` does it) and merge. Also set `pause`, or the update comes back the next night.
+**To go back**, run `git fetch --tags` and `scripts/Set-ClientRelease.ps1 -Client <client> -Environment <environment> -Version <earlier version>`, and merge the change. It sets the version and brings back the parameter file of that release. Also set `pause`, or the update comes back the next night.
+
+**A client's files have to fit the release it runs**, because the deployment uses that release's schema and templates. The pull request check compares them, and names a setting that release doesn't know. That happens when you go back past the release that added it, or when pilot is ahead of production: both read the same `soar.config.json`, so leave a new setting out until production has caught up.
 
 The kit's own dependencies are kept up to date by Dependabot: GitHub Actions, and NuGet packages apart from major versions. They reach clients in the next release, which you still make by pushing a `vX.Y.Z` tag.
 

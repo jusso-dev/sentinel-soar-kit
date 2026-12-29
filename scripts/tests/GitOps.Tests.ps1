@@ -247,6 +247,31 @@ Describe 'Set-ClientRelease' {
         Test-Json -Json $after -SchemaFile (Join-Path $script:RepoRoot 'schemas/release.schema.json') | Should -BeTrue
         { & (Join-Path $script:ScriptsRoot 'Set-ClientRelease.ps1') -Client acme -Environment dev -Version v1.2.0 -Root $root } | Should -Throw '*no dev environment*'
     }
+
+    It 'going from <From> to <To> with <What> parameter file: <Then>' -ForEach @(
+        @{ From = 'v2.0.0'; To = 'v1.0.0'; What = 'an untouched'; Edit = ''; Then = 'fits' }
+        @{ From = 'v1.0.0'; To = 'v2.0.0'; What = 'an untouched'; Edit = ''; Then = 'fits' }
+        @{ From = 'v2.0.0'; To = 'v1.0.0'; What = 'an edited'; Edit = '// ours'; Then = 'left alone' }
+        @{ From = 'v2.0.0'; To = 'v3.0.0'; What = 'an untouched'; Edit = ''; Then = 'left alone' }
+    ) {
+        $root = Join-Path $TestDrive ([guid]::NewGuid())
+        New-ReleasedRepo -Path $root -Config @{ client = 'acme' } -Versions @{ prod = $From }
+        $file = Join-Path $root 'clients/acme/params.prod.bicepparam'
+        if ($Edit) { Add-Content $file $Edit }
+        $before = Get-Content $file -Raw
+        $PSNativeCommandUseErrorActionPreference = $true # as auto-update.yml sets it
+        $warned = & (Join-Path $script:ScriptsRoot 'Set-ClientRelease.ps1') -Client acme -Environment prod -Version $To -Root $root 3>&1
+        $PSNativeCommandUseErrorActionPreference = $false
+        (Get-Content (Join-Path $root 'clients/acme/release.json') -Raw | ConvertFrom-Json).environments.prod.version | Should -Be $To
+        if ($Then -eq 'fits') {
+            Get-Content $file -Raw | Should -BeExactly ((git -C $root show "${To}:clients/_template/params.prod.bicepparam") -join "`n" | ForEach-Object { "$_`n" })
+            $warned | Should -BeNullOrEmpty
+        }
+        else {
+            Get-Content $file -Raw | Should -BeExactly $before
+            "$warned" | Should -Match 'stays as it is'
+        }
+    }
 }
 
 Describe 'Publish-Playbooks' {

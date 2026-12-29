@@ -15,6 +15,8 @@
         A date or duration that doesn't exist stops it from starting work on any incident.
     Also refuses a client's params.<environment>.bicepparam that was copied from an older template and doesn't read a
     setting the template reads now: the setting would be accepted and do nothing.
+    An environment whose release.json names an older release is compared with that release, when its tag is in the checkout:
+    the deployment uses that release's schema and main.bicep, and stops at anything they don't know.
     Also checks clients/*/release.json against schemas/release.schema.json, and that a client with two environments says
     which one handles incidents.
 .PARAMETER Root
@@ -192,31 +194,93 @@ function Find-UnusableValue {
 }
 
 function Get-ParameterLine {
-    # name -> value of each "param x = y" in a .bicepparam.
-    param([string] $Path)
+    # name -> value of each "param x = y" in the text of a .bicepparam.
+    param([string] $Text)
 
     $found = [ordered]@{}
-    foreach ($m in [regex]::Matches((Get-Content -LiteralPath $Path -Raw), '(?m)^param[ \t]+(\w+)[ \t]*=[ \t]*(.*?)[ \t\r]*$')) { $found[$m.Groups[1].Value] = $m.Groups[2].Value }
+    foreach ($m in [regex]::Matches($Text, '(?m)^param[ \t]+(\w+)[ \t]*=[ \t]*(.*?)[ \t\r]*$')) { $found[$m.Groups[1].Value] = $m.Groups[2].Value }
     return $found
 }
 
-function Find-IgnoredSetting {
-    # What the template's parameter file takes from soar.config.json, and this client's older copy doesn't. Only what this
-    # release's main.bicep knows: during a deployment the template can be newer than the release.
+function Get-ReleaseVersion {
+    # environment -> the release it runs, from release.json. Empty for a client that's deployed by hand.
     param([System.IO.DirectoryInfo] $Folder)
 
-    $bicep = Join-Path $Root 'infra/main.bicep'
-    if ($Folder.Name -eq '_template' -or -not (Test-Path -LiteralPath $bicep)) { return }
-    $known = @([regex]::Matches((Get-Content -LiteralPath $bicep -Raw), '(?m)^param[ \t]+(\w+)') | ForEach-Object { $_.Groups[1].Value })
+    $versions = @{}
+    $path = Join-Path $Folder.FullName 'release.json'
+    if ($Folder.Name -ne '_template' -and (Test-Path -LiteralPath $path)) {
+        # What's wrong with the file itself is said further down.
+        $environments = try { (Read-SoarJson -Path $path)['environments'] } catch { $null }
+        if ($environments -is [System.Collections.IDictionary]) {
+            foreach ($name in $environments.Keys) { $versions[$name] = $environments[$name] -is [System.Collections.IDictionary] ? [string]$environments[$name]['version'] : '' }
+        }
+    }
+    return $versions
+}
+
+function Find-WrongParameterFile {
+    # A parameter file has to fit the release it's deployed with: that release's main.bicep refuses a parameter it doesn't
+    # know, and one that's missing makes it ignore what soar.config.json says. Without a release, or when its tag isn't in
+    # this checkout, that's the release in this folder. During a deployment the template can be newer than that one.
+    param([System.IO.DirectoryInfo] $Folder, [hashtable] $Versions)
+
+    if ($Folder.Name -eq '_template') { return }
     foreach ($file in Get-ChildItem -LiteralPath $Folder.FullName -Filter 'params.*.bicepparam') {
-        $template = Join-Path $clientsDir "_template/$($file.Name)"
-        if (-not (Test-Path -LiteralPath $template)) { continue }
+        $release = $Versions[$file.Name.Split('.')[1]]
+        $template = Get-SoarReleaseFile -Root $Root -Release $release -Path "clients/_template/$($file.Name)"
+        $bicep = Get-SoarReleaseFile -Root $Root -Release $release -Path 'infra/main.bicep'
+        $here = -not ($template -and $bicep)
+        if ($here) {
+            $paths = (Join-Path $clientsDir "_template/$($file.Name)"), (Join-Path $Root 'infra/main.bicep')
+            if ($paths | Where-Object { -not (Test-Path -LiteralPath $_) }) { continue }
+            $template, $bicep = $paths | ForEach-Object { Get-Content -LiteralPath $_ -Raw }
+        }
+        $known = @([regex]::Matches($bicep, '(?m)^param[ \t]+(\w+)') | ForEach-Object { $_.Groups[1].Value })
         $now = Get-ParameterLine $template
-        $theirs = Get-ParameterLine $file.FullName
+        $theirs = Get-ParameterLine (Get-Content -LiteralPath $file.FullName -Raw)
+        $copy = $here ? "Copy the file from clients/_template again: there's nothing in it to edit" :
+            "Use the file from that release, there's nothing in it to edit: git show ${release}:clients/_template/$($file.Name) > clients/$($Folder.Name)/$($file.Name)"
         $missing = @($now.Keys | Where-Object { $_ -in $known -and -not $theirs.Contains($_) -and $now[$_] -match '\b(config|deployment|network)\b' })
         if ($missing.Count -gt 0) {
-            "$($file.Name) is from an older template and doesn't read $($missing -join ', '), so what soar.config.json says about that is ignored. Copy the file from clients/_template again: there's nothing in it to edit"
+            "$($file.Name) is from an older template and doesn't read $($missing -join ', '), so what soar.config.json says about that is ignored. $copy"
         }
+        $unknown = @($here ? @() : ($theirs.Keys | Where-Object { $_ -notin $known }))
+        if ($unknown.Count -gt 0) {
+            "$($file.Name) sets $($unknown -join ', '), which $release doesn't know, so that deployment would stop. $copy"
+        }
+    }
+}
+
+function Find-UnknownName {
+    # Dotted paths of the names in a config that a schema doesn't have.
+    param([object] $Node, [object] $Schema, [string] $Path)
+
+    if ($Node -isnot [System.Collections.IDictionary] -or $Schema -isnot [System.Collections.IDictionary] -or -not $Schema['properties']) { return }
+    foreach ($key in $Node.Keys) {
+        $at = $Path ? "$Path.$key" : $key
+        if ($Schema.properties.Contains($key)) { Find-UnknownName -Node $Node[$key] -Schema $Schema.properties[$key] -Path $at }
+        elseif ($Schema['additionalProperties'] -eq $false) { $at }
+    }
+}
+
+function Find-NewerSetting {
+    # The deployment checks soar.config.json with the schema of the release it deploys, which can be an older one: pilot runs
+    # ahead of production, updates can be paused, and somebody can go back a release.
+    param([string] $Json, [hashtable] $Versions)
+
+    foreach ($name in $Versions.Keys | Sort-Object) {
+        $text = Get-SoarReleaseFile -Root $Root -Release $Versions[$name] -Path 'schemas/soar.config.schema.json'
+        if (-not $text) { continue }
+        $file = New-TemporaryFile
+        try {
+            Set-Content -LiteralPath $file -Value $text
+            $problems = @(Get-SoarSchemaProblem -Json $Json -SchemaPath $file)
+        }
+        finally { Remove-Item -LiteralPath $file }
+        if ($problems.Count -eq 0) { continue }
+        $unknown = @(Find-UnknownName -Node ($Json | ConvertFrom-Json -AsHashtable) -Schema ($text | ConvertFrom-Json -AsHashtable) -Path '')
+        $what = $unknown.Count -gt 0 ? "doesn't know $($unknown -join ', ')" : "can't use this config: $($problems -join ' ')"
+        "$name runs $($Versions[$name]), which $what, so its next deployment would stop. Leave that out until $name runs a release that has it"
     }
 }
 
@@ -266,10 +330,11 @@ foreach ($file in $files) {
             $problems += "$($left.Count) template value(s) still to fill in:"
             $problems += $left | ForEach-Object { "  $_" }
         }
-        $ignored = @(Find-IgnoredSetting $file.Directory)
-        if ($ignored.Count -gt 0) {
+        $versions = Get-ReleaseVersion $file.Directory
+        $wrong = @(Find-WrongParameterFile $file.Directory $versions) + @(Find-NewerSetting $json $versions)
+        if ($wrong.Count -gt 0) {
             $valid = $false
-            $problems += $ignored
+            $problems += $wrong
         }
     }
 

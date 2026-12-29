@@ -437,6 +437,22 @@ function Write-SoarJson {
     [System.IO.File]::WriteAllText((Join-Path (Resolve-Path -LiteralPath (Split-Path -Parent $Path)) (Split-Path -Leaf $Path)), $json + "`n")
 }
 
+function Get-SoarReleaseFile {
+    <#
+    .SYNOPSIS
+        A file as it was in one release of the kit. Nothing when that release's tag or the file isn't in this checkout.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [string] $Root, [AllowNull()] [AllowEmptyString()] [string] $Release, [Parameter(Mandatory)] [string] $Path)
+
+    if ($Release -notmatch '^v\d+\.\d+\.\d+$' -or -not (Test-Path -LiteralPath (Join-Path $Root '.git'))) { return }
+    # Not finding it is an answer, also for a caller that stops at any failing command.
+    $PSNativeCommandUseErrorActionPreference = $false
+    $lines = git -C $Root show "refs/tags/${Release}:$Path" 2>$null
+    if ($LASTEXITCODE -eq 0) { return ($lines -join "`n") + "`n" }
+}
+
 function ConvertTo-SoarVersion {
     <#
     .SYNOPSIS

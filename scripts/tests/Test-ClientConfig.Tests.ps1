@@ -230,6 +230,28 @@ Describe 'Test-ClientConfig' {
         $out | Should -Match $Say
     }
 
+    It 'a client whose production runs <Runs>, <What>: exit <Exit>' -ForEach @(
+        @{ Runs = 'v1.0.0'; What = 'with that release''s files'; OnCall = $false; From = 'v1.0.0'; Exit = 0; Says = '' }
+        @{ Runs = 'v1.0.0'; What = 'with a parameter file it does not know'; OnCall = $false; From = 'v2.0.0'; Exit = 1; Says = 'params.prod.bicepparam sets handlesIncidents, which v1.0.0 doesn''t know' }
+        @{ Runs = 'v1.0.0'; What = 'with a setting it does not know'; OnCall = $true; From = 'v1.0.0'; Exit = 1; Says = 'prod runs v1.0.0, which doesn''t know onCall' }
+        @{ Runs = 'v2.0.0'; What = 'with an older parameter file'; OnCall = $true; From = 'v1.0.0'; Exit = 1; Says = 'doesn''t read handlesIncidents.*git show v2.0.0:clients/_template/params.prod.bicepparam' }
+        @{ Runs = 'v2.0.0'; What = 'with that release''s files'; OnCall = $true; From = 'v2.0.0'; Exit = 0; Says = '' }
+        # Not fetched, or made elsewhere: compared with today's files, as for a client without a release.json.
+        @{ Runs = 'v9.9.9'; What = 'a release that is not here'; OnCall = $true; From = 'v2.0.0'; Exit = 0; Says = '' }
+    ) {
+        $config = Get-Content (Join-Path $script:RepoRoot 'clients/_template/soar.config.json') -Raw | ConvertFrom-Json -AsHashtable
+        $config.client = 'acme'
+        Complete-TestConfig $config
+        if (-not $OnCall) { $config.Remove('onCall') }
+        $root = Join-Path $TestDrive ([guid]::NewGuid())
+        New-ReleasedRepo -Path $root -Config $config -Versions @{ prod = $From }
+        $release = Join-Path $root 'clients/acme/release.json'
+        (Get-Content $release -Raw).Replace($From, $Runs) | Set-Content $release
+        $out = & $script:Script -Root $root -Client acme 6>&1 | Out-String
+        $LASTEXITCODE | Should -Be $Exit -Because $out
+        if ($Says) { $out | Should -Match $Says }
+    }
+
     It 'parameter file <What>: exit <Exit>' -ForEach @(
         @{ What = 'as in the template'; Without = $null; Known = $true; Exit = 0 }
         # Both environments would handle every incident, whatever incidentsHandledBy says.

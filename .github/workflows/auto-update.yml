@@ -32,6 +32,9 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # With the tags: Set-ClientRelease.ps1 takes the parameter file from the release.
+          fetch-depth: 0
 
       - name: Plan
         shell: pwsh
@@ -73,7 +76,7 @@ jobs:
 
             git switch --quiet --force-create $branch origin/main
             ./scripts/Set-ClientRelease.ps1 -Client $u.Client -Environment $u.Environment -Version $u.To
-            git commit --quiet --message $title -- "clients/$($u.Client)/release.json"
+            git commit --quiet --message $title -- "clients/$($u.Client)/release.json" "clients/$($u.Client)/params.$($u.Environment).bicepparam"
             # The branch is only ever written here, so a newer release replaces an unmerged older one.
             git push --quiet --force origin "HEAD:refs/heads/$branch"
 
@@ -84,7 +87,7 @@ jobs:
 
           Why now: $($u.Reason)
 
-          Merging this deploys it, once the reviewers of the ``$($u.Client)-$($u.Environment)`` environment approve. If the release needs new Graph or Defender permissions, the deployment stops and says which. To go back, set the version in ``clients/$($u.Client)/release.json`` to $($u.From).
+          Merging this deploys it, once the reviewers of the ``$($u.Client)-$($u.Environment)`` environment approve. If the release needs new Graph or Defender permissions, the deployment stops and says which. To go back: ``scripts/Set-ClientRelease.ps1 -Client $($u.Client) -Environment $($u.Environment) -Version $($u.From)`` (docs/gitops.md).
 
           To pause updates for this client, put a reason in ``updates.pause`` in the same file.
 

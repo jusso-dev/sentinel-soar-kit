@@ -263,3 +263,36 @@ function New-FakeContext {
 function Remove-SoarTestGlobal {
     Get-Variable -Scope Global -Name 'SoarTest*' -ErrorAction SilentlyContinue | Remove-Variable -Scope Global -Force
 }
+
+function New-ReleasedRepo {
+    # A git repo with two releases of the kit in it. v2.0.0 has a config section, onCall, and a parameter, handlesIncidents,
+    # that v1.0.0 doesn't know.
+    param([string] $Path, [System.Collections.IDictionary] $Config, [System.Collections.IDictionary] $Versions)
+
+    $null = New-Item -ItemType Directory -Force (Join-Path $Path 'infra'), (Join-Path $Path 'schemas'), (Join-Path $Path 'clients/_template'), (Join-Path $Path "clients/$($Config.client)")
+    Copy-Item (Join-Path $script:RepoRoot 'schemas/*.schema.json') (Join-Path $Path 'schemas')
+    $bicep = @(Get-Content (Join-Path $script:RepoRoot 'infra/main.bicep'))
+    $git = { git -C $Path -c user.name=t -c user.email=t@acme.example -c commit.gpgsign=false -c core.hooksPath=/dev/null @args | Out-Null; if ($LASTEXITCODE -ne 0) { throw "git $args" } }
+    & $git init --quiet
+    foreach ($release in 'v1.0.0', 'v2.0.0') {
+        $old = $release -eq 'v1.0.0'
+        $schema = Get-Content (Join-Path $script:RepoRoot 'schemas/soar.config.schema.json') -Raw | ConvertFrom-Json -AsHashtable
+        if ($old) { $schema.properties.Remove('onCall') }
+        $schema | ConvertTo-Json -Depth 40 | Set-Content (Join-Path $Path 'schemas/soar.config.schema.json')
+        $bicep | Where-Object { -not $old -or $_ -notmatch '^param handlesIncidents\b' } | Set-Content (Join-Path $Path 'infra/main.bicep')
+        foreach ($name in 'params.pilot.bicepparam', 'params.prod.bicepparam') {
+            Get-Content (Join-Path $script:RepoRoot "clients/_template/$name") | Where-Object { -not $old -or $_ -notmatch '^param handlesIncidents\b' } | Set-Content (Join-Path $Path "clients/_template/$name")
+        }
+        & $git add --all
+        & $git commit --quiet --message $release
+        & $git tag $release
+    }
+    $client = Join-Path $Path "clients/$($Config.client)"
+    $Config | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $client 'soar.config.json')
+    $environments = [ordered]@{}
+    foreach ($name in $Versions.Keys) {
+        $environments[$name] = [ordered]@{ version = $Versions[$name]; since = '2026-12-01' }
+        git -C $Path show "$($Versions[$name]):clients/_template/params.$name.bicepparam" | Set-Content (Join-Path $client "params.$name.bicepparam")
+    }
+    [ordered]@{ updates = [ordered]@{ automatic = $false }; environments = $environments } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $client 'release.json')
+}
