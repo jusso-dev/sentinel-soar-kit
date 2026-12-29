@@ -245,7 +245,7 @@
     }
 
     const tests = playbook.tests?.length || 0;
-    $('test-status').textContent = tests ? `It has ${tests} test${tests > 1 ? 's' : ''}. They run on every change, and say so if this playbook starts behaving differently.`
+    $('test-status').textContent = tests ? `It has ${tests} test${tests > 1 ? 's' : ''}. They run on every change, and say so if this playbook starts behaving differently. This page only checks that they still match your steps and lookups. If you wrote or edited one by hand, the pull request check finds the rest.`
       : 'A test is an example incident and what should happen. It needs one before it can run in Enforce.';
     $('write-test').disabled = problems.length > 0;
     $('write-test').textContent = tests ? 'Add another' : 'Write a test for me';
