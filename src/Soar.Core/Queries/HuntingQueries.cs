@@ -170,7 +170,10 @@ public static class SentinelQueries
     /// have the same alerts (DESIGN.md 5.4 related incidents, and 7.10 duplicates). Alerts are compared by rule
     /// name, or by display name when no rule raised them, as in <see cref="IncidentAlert.Kind"/>. Incidents Defender
     /// merged into another are left out: they're empty, and the other one is here. Let names avoid KQL keywords:
-    /// <c>let title = ...</c> doesn't parse (found against a real workspace).
+    /// <c>let title = ...</c> doesn't parse (found against a real workspace). Every identifier on an alert entity is
+    /// compared, not just the first one present. Since 1 July 2026 Sentinel stores an analytics rule's account as the UPN
+    /// prefix in <c>Name</c> with the domain in <c>UPNSuffix</c>, plus the full <c>UserPrincipalName</c>, so an account
+    /// without <c>AadUserId</c> is matched on <c>Name@UPNSuffix</c>.
     /// </summary>
     public static string RelatedIncidents(string incidentName, IReadOnlyCollection<string> alertKinds, IReadOnlyCollection<string> entityValues, TimeSpan lookback) =>
         $"""
@@ -183,8 +186,12 @@ public static class SentinelQueries
             | extend _alertId = tolower(SystemAlertId), alertKind = tolower(coalesce(tostring(parse_json(ExtendedProperties)["Analytic Rule Name"]), DisplayName)));
         let sharing = recent
             | mv-expand entity = parse_json(Entities)
-            | extend v = tolower(coalesce(tostring(entity.AadUserId), tostring(entity.Upn), tostring(entity.MdatpDeviceId),
-                tostring(entity.Address), tostring(entity.Url), tostring(entity.Value), tostring(entity.DomainName)))
+            | extend _name = tostring(entity.Name), _suffix = tostring(entity.UPNSuffix)
+            | extend _candidates = pack_array(tostring(entity.AadUserId), tostring(entity.UserPrincipalName), tostring(entity.Upn),
+                iff(isnotempty(_name) and isnotempty(_suffix), iff(_name contains "@", _name, strcat(_name, "@", _suffix)), ""),
+                tostring(entity.MdatpDeviceId), tostring(entity.Address), tostring(entity.Url), tostring(entity.Value), tostring(entity.DomainName))
+            | mv-expand v = _candidates to typeof(string)
+            | extend v = tolower(v)
             | where isnotempty(v) and v in (entities)
             | summarize shared = make_set(v, 20) by _alertId;
         let sameKind = recent | where alertKind in (selfKinds) | project _alertId, alertKind;

@@ -4,6 +4,10 @@ What changes for the people who run the kit. The newest release comes first. A r
 
 ## Unreleased
 
+### Fixed
+
+- Related incidents missed alerts whose account had no Entra object ID. Since 1 July 2026 Microsoft Sentinel stores an analytics rule's account as the part before the @ in `Name`, with the domain in `UPNSuffix`, so those accounts never matched. Related incidents now compare every identifier on an alert's entities, including `Name@UPNSuffix` and the new `UserPrincipalName` field.
+
 ## v0.1.2
 
 > **Licence notice:** No licence has been granted yet (all rights reserved). Choosing a licence remains with the repository owner; do not redistribute or deploy outside authorised evaluation until a licence is added.

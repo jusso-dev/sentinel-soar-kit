@@ -107,6 +107,21 @@ public partial class KqlTests
         Assert.Contains("join kind=leftouter sameKind on _alertId", relatedQuery, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Since 1 July 2026 an analytics rule's account entity holds the UPN prefix in Name and the domain in UPNSuffix.
+    /// An account with no AadUserId must still match on Name@UPNSuffix, a Name that already holds the full UPN must
+    /// not get the suffix twice, and every identifier is compared rather than only the first one present.
+    /// </summary>
+    [Fact]
+    public void Related_incidents_match_accounts_by_upn_prefix_and_suffix()
+    {
+        var query = SentinelQueries.RelatedIncidents("inc-1", ["Alert"], ["alice@contoso.com"], TimeSpan.FromDays(7));
+        Assert.Contains("tostring(entity.UserPrincipalName)", query, StringComparison.Ordinal);
+        Assert.Contains("""iff(_name contains "@", _name, strcat(_name, "@", _suffix))""", query, StringComparison.Ordinal);
+        Assert.Contains("mv-expand v = _candidates to typeof(string)", query, StringComparison.Ordinal);
+        Assert.DoesNotContain("coalesce(tostring(entity.AadUserId)", query, StringComparison.Ordinal);
+    }
+
     /// <summary>Undo is a "Manual remediation" too, and after it the mail is in the inbox again.</summary>
     [Fact]
     public void Mail_in_the_junk_folder_or_put_back_in_the_inbox_isnt_removed()
