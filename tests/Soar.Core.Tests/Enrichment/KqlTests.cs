@@ -117,7 +117,8 @@ public partial class KqlTests
     {
         var query = SentinelQueries.RelatedIncidents("inc-1", ["Alert"], ["alice@contoso.com"], TimeSpan.FromDays(7));
         Assert.Contains("tostring(entity.UserPrincipalName)", query, StringComparison.Ordinal);
-        Assert.Contains("""iff(_name contains "@", _name, strcat(_name, "@", _suffix))""", query, StringComparison.Ordinal);
+        Assert.Contains("extend _name = tostring(entity.Name), _suffix = tostring(entity.UPNSuffix)", query, StringComparison.Ordinal);
+        Assert.Contains("""iff(isnotempty(_name) and isnotempty(_suffix), iff(_name contains "@", _name, strcat(_name, "@", _suffix)), "")""", query, StringComparison.Ordinal);
         Assert.Contains("mv-expand v = _candidates to typeof(string)", query, StringComparison.Ordinal);
         Assert.DoesNotContain("coalesce(tostring(entity.AadUserId)", query, StringComparison.Ordinal);
     }
