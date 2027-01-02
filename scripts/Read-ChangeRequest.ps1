@@ -26,11 +26,18 @@ $changes = @{
     'Change how a playbook runs'              = 'playbook'
     'Change the client''s overall mode'       = 'mode'
     'Never block a domain'                    = 'allow-domain'
+    'Stop allowing a domain'                  = 'remove-allow-domain'
     'Never block an IP address or range'      = 'allow-ip'
+    'Stop allowing an IP address or range'    = 'remove-allow-ip'
     'Never block a file'                      = 'allow-file'
+    'Stop allowing a file'                    = 'remove-allow-file'
     'Never act on certain users'              = 'protect-user'
+    'Stop protecting certain users'           = 'remove-protect-user'
     'Never act on a device'                   = 'protect-device'
+    'Stop protecting a device'                = 'remove-protect-device'
     'Close a known-benign incident by itself' = 'known-benign'
+    'Renew a known-benign rule'               = 'renew-known-benign'
+    'Stop closing a known-benign incident'    = 'remove-known-benign'
 }
 
 $answers = @{}

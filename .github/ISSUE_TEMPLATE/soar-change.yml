@@ -1,5 +1,5 @@
 name: SOAR change
-description: Turn a playbook on or off, allow something the kit blocks, or protect a user or device. No JSON needed.
+description: Turn a playbook on or off, add or remove allowlist and protected entries, or manage known-benign rules. No JSON needed.
 title: "SOAR change: "
 labels: ["soar-change"]
 body:
@@ -25,11 +25,18 @@ body:
         - Change how a playbook runs
         - Change the client's overall mode
         - Never block a domain
+        - Stop allowing a domain
         - Never block an IP address or range
+        - Stop allowing an IP address or range
         - Never block a file
+        - Stop allowing a file
         - Never act on certain users
+        - Stop protecting certain users
         - Never act on a device
+        - Stop protecting a device
         - Close a known-benign incident by itself
+        - Renew a known-benign rule
+        - Stop closing a known-benign incident
     validations:
       required: true
   - type: input
@@ -37,7 +44,7 @@ body:
     attributes:
       label: Value
       description: |
-        The playbook's id (its file name in playbooks/), domain, IP address or range, file hash, sign-in name (can use *), device name, or the name of the alert (can use * at one end). Leave empty for the overall mode.
+        The playbook's id (its file name in playbooks/), domain, IP address or range, file hash, sign-in name (can use *), device name, or the known-benign alert pattern or rule name. Leave empty for the overall mode.
       placeholder: ransomware
   - type: dropdown
     id: mode
@@ -57,7 +64,7 @@ body:
     id: owner
     attributes:
       label: Owner
-      description: Only for a known-benign incident. The email address of the person who answers for it.
+      description: Only for adding or renewing a known-benign rule (optional when renewing to keep the current owner). The email address of the person who answers for it.
       placeholder: name@example.com
   - type: textarea
     id: why

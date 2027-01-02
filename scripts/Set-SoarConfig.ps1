@@ -7,14 +7,21 @@
     The result is checked against the schema first, and nothing is written if it wouldn't be valid.
 
     Changes:
-      playbook        Set how a JSON playbook runs:       -Value <playbook id> -Mode Off|DryRun|ApprovalOnly|Enforce
-      mode            Set the client's overall mode:      -Mode Off|DryRun|ApprovalOnly|Enforce
-      allow-domain    Never block this domain:            -Value contoso.com
-      allow-ip        Never block this IP or range:       -Value 203.0.113.0/24
-      allow-file      Never block this file hash:         -Value <MD5, SHA-1 or SHA-256>
-      protect-user    Never act on users matching this:   -Value svc-*@contoso.com
-      protect-device  Never act on this device:           -Value <name or Defender machine ID>
-      known-benign    Close incidents with this title:    -Value "Nessus scan from *" -Owner <email> [-ReviewInDays 90]
+      playbook               Set how a JSON playbook runs:        -Value <playbook id> -Mode Off|DryRun|ApprovalOnly|Enforce
+      mode                   Set the client's overall mode:       -Mode Off|DryRun|ApprovalOnly|Enforce
+      allow-domain           Never block this domain:             -Value contoso.com
+      remove-allow-domain    Stop allowing this domain:           -Value contoso.com
+      allow-ip               Never block this IP or range:        -Value 203.0.113.0/24
+      remove-allow-ip        Stop allowing this IP or range:      -Value 203.0.113.0/24
+      allow-file             Never block this file hash:          -Value <MD5, SHA-1 or SHA-256>
+      remove-allow-file      Stop allowing this file hash:        -Value <MD5, SHA-1 or SHA-256>
+      protect-user           Never act on users matching this:    -Value svc-*@contoso.com
+      remove-protect-user    Stop protecting users matching this: -Value svc-*@contoso.com
+      protect-device         Never act on this device:            -Value <name or Defender machine ID>
+      remove-protect-device  Stop protecting this device:         -Value <name or Defender machine ID>
+      known-benign           Close incidents with this alert:     -Value "Nessus scan from *" -Owner <email> [-ReviewInDays 90]
+      renew-known-benign     Extend a known-benign rule's review: -Value "<pattern or rule name>" [-Owner <email>] [-ReviewInDays 90]
+      remove-known-benign    Stop closing this known-benign rule: -Value "<pattern or rule name>"
 
     A known-benign rule starts in its own DryRun period (noiseReduction.defaultDryRunPeriod), so it only comments at first.
 .PARAMETER Client
@@ -22,13 +29,13 @@
 .PARAMETER Change
     Which change to make.
 .PARAMETER Value
-    What to add or set. See the list above.
+    What to add, set, renew or remove. See the list above.
 .PARAMETER Mode
     For playbook and mode.
 .PARAMETER Owner
-    For known-benign: who answers for the rule.
+    For known-benign (required) and renew-known-benign (optional): who answers for the rule.
 .PARAMETER ReviewInDays
-    For known-benign: the rule stops closing incidents after this many days unless someone reviews it.
+    For known-benign and renew-known-benign: the rule stops closing incidents after this many days unless someone reviews it.
 .PARAMETER Root
     Repo root. Defaults to the parent of this script's folder.
 .OUTPUTS
@@ -37,6 +44,8 @@
     ./scripts/Set-SoarConfig.ps1 -Client acme -Change playbook -Value ransomware -Mode DryRun
 .EXAMPLE
     ./scripts/Set-SoarConfig.ps1 -Client acme -Change allow-domain -Value partner.example
+.EXAMPLE
+    ./scripts/Set-SoarConfig.ps1 -Client acme -Change remove-allow-domain -Value partner.example
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -45,7 +54,15 @@ param(
     [string] $Client,
 
     [Parameter(Mandatory)]
-    [ValidateSet('playbook', 'mode', 'allow-domain', 'allow-ip', 'allow-file', 'protect-user', 'protect-device', 'known-benign')]
+    [ValidateSet(
+        'playbook', 'mode',
+        'allow-domain', 'remove-allow-domain',
+        'allow-ip', 'remove-allow-ip',
+        'allow-file', 'remove-allow-file',
+        'protect-user', 'remove-protect-user',
+        'protect-device', 'remove-protect-device',
+        'known-benign', 'renew-known-benign', 'remove-known-benign'
+    )]
     [string] $Change,
 
     [string] $Value,
@@ -96,6 +113,17 @@ function Add-ToList {
     return $true
 }
 
+function Select-RemainingList {
+    # Returns the list without $Item (case-insensitive), or Changed = $false when it wasn't present.
+    param([string] $Section, [string] $Name, [string] $Item)
+    if (-not $config.Contains($Section) -or -not $config[$Section].Contains($Name)) {
+        return [pscustomobject]@{ Changed = $false; Items = @() }
+    }
+    $list = @($config[$Section][$Name])
+    $kept = @($list | Where-Object { $_ -ne $Item })
+    return [pscustomobject]@{ Changed = ($kept.Count -ne $list.Count); Items = @($kept) }
+}
+
 $changed = $true
 $summary = switch ($Change) {
     'mode' {
@@ -137,6 +165,13 @@ $summary = switch ($Change) {
         $changed = Add-ToList -Section 'allowlist' -Name 'domains' -Item $Value
         "Never block $Value for $Client"
     }
+    'remove-allow-domain' {
+        $Value = $Value.ToLowerInvariant()
+        $remaining = Select-RemainingList -Section 'allowlist' -Name 'domains' -Item $Value
+        $changed = $remaining.Changed
+        if ($changed) { $config['allowlist']['domains'] = @($remaining.Items) }
+        "Stop allowing domain $Value for $Client"
+    }
     'allow-ip' {
         $parts = $Value.Split('/')
         if ($parts.Count -gt 2) { throw "'$Value' isn't an IP address or range." }
@@ -159,11 +194,24 @@ $summary = switch ($Change) {
         $changed = Add-ToList -Section 'allowlist' -Name 'ipRanges' -Item $Value
         "Never block $Value for $Client"
     }
+    'remove-allow-ip' {
+        $remaining = Select-RemainingList -Section 'allowlist' -Name 'ipRanges' -Item $Value
+        $changed = $remaining.Changed
+        if ($changed) { $config['allowlist']['ipRanges'] = @($remaining.Items) }
+        "Stop allowing IP or range $Value for $Client"
+    }
     'allow-file' {
         $Value = $Value.ToLowerInvariant()
         if ($Value -notmatch '^([0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64})$') { throw "'$Value' isn't an MD5, SHA-1 or SHA-256 hash." }
         $changed = Add-ToList -Section 'allowlist' -Name 'fileHashes' -Item $Value
         "Never block file $Value for $Client"
+    }
+    'remove-allow-file' {
+        $Value = $Value.ToLowerInvariant()
+        $remaining = Select-RemainingList -Section 'allowlist' -Name 'fileHashes' -Item $Value
+        $changed = $remaining.Changed
+        if ($changed) { $config['allowlist']['fileHashes'] = @($remaining.Items) }
+        "Stop allowing file $Value for $Client"
     }
     'protect-user' {
         if ($Value -notmatch '^[^@\s]+@[^@\s]+$' -or $Value -match '^[*?]+@[*?.]+$') {
@@ -177,10 +225,22 @@ $summary = switch ($Change) {
         $changed = Add-ToList -Section 'protectedIdentities' -Name 'upnPatterns' -Item $Value
         "Never act on users matching $Value for $Client"
     }
+    'remove-protect-user' {
+        $remaining = Select-RemainingList -Section 'protectedIdentities' -Name 'upnPatterns' -Item $Value
+        $changed = $remaining.Changed
+        if ($changed) { $config['protectedIdentities']['upnPatterns'] = @($remaining.Items) }
+        "Stop protecting users matching $Value for $Client"
+    }
     'protect-device' {
         if ($Value -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$') { throw "'$Value' isn't a device name or Defender machine ID." }
         $changed = Add-ToList -Section 'protectedDevices' -Name 'devices' -Item $Value
         "Never act on device $Value for $Client"
+    }
+    'remove-protect-device' {
+        $remaining = Select-RemainingList -Section 'protectedDevices' -Name 'devices' -Item $Value
+        $changed = $remaining.Changed
+        if ($changed) { $config['protectedDevices']['devices'] = @($remaining.Items) }
+        "Stop protecting device $Value for $Client"
     }
     'known-benign' {
         if ($Value.Length -gt 300) { throw "'$Value' is too long (maximum 300 characters)." }
@@ -201,6 +261,41 @@ $summary = switch ($Change) {
                 })
         }
         "Treat '$Value' alerts as known benign for $Client"
+    }
+    'renew-known-benign' {
+        if ($Owner -and $Owner -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') {
+            throw 'Owner must be an email address, or leave it empty to keep the current owner.'
+        }
+        $rules = @($config.Contains('noiseReduction') -and $config['noiseReduction'].Contains('knownBenign') ? $config['noiseReduction']['knownBenign'] : @())
+        $matched = @($rules | Where-Object { ($_['alertNamePattern'] ?? $_['titlePattern']) -eq $Value -or $_['name'] -eq $Value })
+        if ($matched.Count -eq 0) {
+            throw "There's no known-benign rule matching '$Value' for $Client."
+        }
+        $newReviewBy = (Get-Date).ToUniversalTime().Date.AddDays($ReviewInDays).ToString('yyyy-MM-dd')
+        $changed = $false
+        foreach ($rule in $matched) {
+            if ($rule['reviewBy'] -cne $newReviewBy) {
+                $rule['reviewBy'] = $newReviewBy
+                $changed = $true
+            }
+            if ($Owner -and $rule['owner'] -cne $Owner) {
+                $rule['owner'] = $Owner
+                $changed = $true
+            }
+        }
+        "Renew known-benign rule '$Value' for $Client until $newReviewBy"
+    }
+    'remove-known-benign' {
+        if ($config.Contains('noiseReduction') -and $config['noiseReduction'].Contains('knownBenign')) {
+            $rules = @($config['noiseReduction']['knownBenign'])
+            $kept = @($rules | Where-Object { ($_['alertNamePattern'] ?? $_['titlePattern']) -ne $Value -and $_['name'] -ne $Value })
+            $changed = $kept.Count -ne $rules.Count
+            if ($changed) { $config['noiseReduction']['knownBenign'] = @($kept) }
+        }
+        else {
+            $changed = $false
+        }
+        "Stop treating '$Value' alerts as known benign for $Client"
     }
 }
 
