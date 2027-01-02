@@ -1,0 +1,85 @@
+{
+  "$schema": "../schemas/playbook.schema.json",
+  "id": "mfa-method-tampering",
+  "name": "Suspicious MFA method change",
+  "description": "A new authentication method or security-info change looks suspicious. Attackers add their own authenticator app or phone to keep access after a phish. Pulls the recent Entra audit rows, signs out risky accounts, and asks before anything disruptive.",
+  "owner": "SOC team",
+  "trigger": {
+    "alertNameContains": ["suspicious security info", "MFA registration", "suspicious MFA method", "security info was changed", "authentication method added", "suspicious addition of MFA"],
+    "mustHave": ["account"]
+  },
+  "lookups": [
+    {
+      "name": "changes",
+      "source": "sentinel",
+      "query": [
+        "AuditLogs",
+        "| where OperationName has_any (\"security info\", \"authentication method\", \"strong authentication\")",
+        "| mv-expand TargetResources",
+        "| where tolower(tostring(TargetResources.userPrincipalName)) in (accounts)",
+        "| project TimeGenerated, OperationName, Result, Actor = tostring(InitiatedBy.user.userPrincipalName), ActorIp = tostring(InitiatedBy.user.ipAddress)",
+        "| order by TimeGenerated desc"
+      ],
+      "lookbackHours": 24
+    }
+  ],
+  "steps": [
+    {
+      "do": "revoke-sessions",
+      "when": { "fact": "user.riskLevel", "atLeast": "medium" },
+      "because": "Suspicious MFA or security-info change for {{user.name}} ({{user.riskLevel}} user risk)"
+    },
+    {
+      "do": "revoke-sessions",
+      "approval": "required",
+      "because": "Suspicious MFA or security-info change for {{user.name}} — verify whether they registered a new device"
+    },
+    {
+      "do": "force-password-change",
+      "when": { "fact": "user.riskLevel", "atLeast": "medium" },
+      "ifUnknown": "ask",
+      "because": "Whoever added an MFA method to {{user.name}} may also know the password"
+    },
+    {
+      "do": "add-incident-task",
+      "with": {
+        "title": "Confirm the new MFA method with the user",
+        "description": "Ring {{user.name}} on a known number to confirm whether they changed their security info. If not, delete the rogue method in Entra ID > Authentication methods, then check inbox rules and OAuth app consents."
+      }
+    },
+    {
+      "do": "notify-teams",
+      "when": { "fact": "user.riskLevel", "atLeast": "medium" },
+      "with": { "message": "Suspicious MFA or security-info change for {{user.name}} ({{user.riskLevel}} risk). Check the incident comment for the Entra audit rows.", "priority": true }
+    }
+  ],
+  "tests": [
+    {
+      "name": "Risky user is signed out automatically and asks for password change",
+      "incident": { "alertName": "Suspicious addition of MFA method", "severity": "High", "accounts": ["alice@contoso.com"] },
+      "given": { "user.riskLevel": "high" },
+      "expect": { "automatic": ["revoke-sessions", "add-incident-task", "notify-teams"], "approval": ["force-password-change"] }
+    },
+    {
+      "name": "Low risk user asks before signing out",
+      "incident": { "alertName": "User security info was changed from unfamiliar location", "severity": "Medium", "accounts": ["alice@contoso.com"] },
+      "given": { "user.riskLevel": "low" },
+      "expect": { "automatic": ["add-incident-task"], "approval": ["revoke-sessions"] }
+    },
+    {
+      "name": "Unknown user risk asks before revoking and forcing password change",
+      "incident": { "alertName": "Suspicious MFA registration", "severity": "Medium", "accounts": ["alice@contoso.com"] },
+      "expect": { "automatic": ["add-incident-task"], "approval": ["revoke-sessions", "force-password-change"] }
+    },
+    {
+      "name": "Needs an account on the incident",
+      "incident": { "alertName": "Suspicious MFA registration", "severity": "High" },
+      "expect": { "runs": false }
+    },
+    {
+      "name": "Ignores unrelated identity alerts",
+      "incident": "identity-high",
+      "expect": { "runs": false }
+    }
+  ]
+}

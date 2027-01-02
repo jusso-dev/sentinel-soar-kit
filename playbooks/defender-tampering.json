@@ -1,0 +1,73 @@
+{
+  "$schema": "../schemas/playbook.schema.json",
+  "id": "defender-tampering",
+  "name": "Defender or sensor tampering",
+  "description": "Something tried to turn off Microsoft Defender Antivirus or interfere with the Defender for Endpoint sensor. Attackers often do this just before ransomware. Collects evidence, runs a scan, and asks to isolate the device.",
+  "owner": "SOC team",
+  "trigger": {
+    "alertNameContains": ["tampering with Microsoft Defender", "Defender antivirus disabled", "tamper protection", "sensor tampering", "security software disabled", "EDR tampering", "disable security"],
+    "severity": ["Medium", "High"],
+    "mustHave": ["device"]
+  },
+  "steps": [
+    { "do": "collect-package", "because": "Possible security tampering on {{device.name}}: capture evidence before more changes" },
+    { "do": "run-av-scan", "because": "Check {{device.name}} for threats while Defender is still reachable" },
+    { "do": "isolate-device", "because": "Security controls may have been weakened on {{device.name}}" },
+    {
+      "do": "restrict-app-execution",
+      "when": { "fact": "device.riskScore", "atLeast": "Medium" },
+      "ifUnknown": "ask",
+      "because": "Stop unsigned tools running on {{device.name}} while tampering is investigated"
+    },
+    {
+      "do": "add-incident-task",
+      "with": {
+        "title": "Confirm tampering and restore protection",
+        "description": "Check whether the change on {{device.name}} was planned IT maintenance. If not, confirm Tamper Protection is on in Defender/Intune, check for new Defender exclusions, and review recent processes on the device."
+      }
+    },
+    {
+      "do": "notify-teams",
+      "with": { "message": "Possible Defender or sensor tampering on {{device.name}}. Check the approval card to isolate the device if this wasn't planned IT work.", "priority": true }
+    }
+  ],
+  "limits": { "approvalMinutes": 20 },
+  "tests": [
+    {
+      "name": "Medium or high risk device asks to isolate and restrict apps",
+      "incident": { "alertName": "Tampering with Microsoft Defender Antivirus", "severity": "High", "devices": ["ws-0042"] },
+      "given": { "device.riskScore": "High" },
+      "expect": {
+        "automatic": ["collect-package", "run-av-scan", "add-incident-task", "notify-teams"],
+        "approval": ["isolate-device", "restrict-app-execution"]
+      }
+    },
+    {
+      "name": "Low risk device skips app restriction",
+      "incident": { "alertName": "Defender antivirus disabled", "severity": "Medium", "devices": ["ws-0042"] },
+      "given": { "device.riskScore": "Low" },
+      "expect": {
+        "automatic": ["collect-package", "run-av-scan", "add-incident-task", "notify-teams"],
+        "approval": ["isolate-device"]
+      }
+    },
+    {
+      "name": "Unknown device risk still asks about app restriction",
+      "incident": { "alertName": "Possible sensor tampering activity", "severity": "High", "devices": ["ws-0042"] },
+      "expect": {
+        "automatic": ["collect-package", "run-av-scan", "add-incident-task", "notify-teams"],
+        "approval": ["isolate-device", "restrict-app-execution"]
+      }
+    },
+    {
+      "name": "Ignores low severity alerts",
+      "incident": { "alertName": "Tamper protection warning", "severity": "Low", "devices": ["ws-0042"] },
+      "expect": { "runs": false }
+    },
+    {
+      "name": "Ignores unrelated device alerts",
+      "incident": "device-low",
+      "expect": { "runs": false }
+    }
+  ]
+}

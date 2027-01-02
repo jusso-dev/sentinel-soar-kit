@@ -640,12 +640,18 @@
     if (targets.has('usersWhoOpened')) given['incident.usersWhoOpenedCount'] ??= 1;
 
     const outcome = { automatic: new Set(), approval: new Set() };
+    const seen = new Set();
     p.steps.forEach((s, i) => {
       const results = whens[i].items.map(c => satisfies(c, given));
       const runs = whens[i].mode === 'any' && results.length ? results.includes(true) : results.every(r => r === true);
+      if (!runs) return;
+      const targetName = s.to || actions.get(s.do)?.targets[0]?.name || '';
+      const key = `${s.do}|${targetName}|${s.with ? JSON.stringify(s.with) : ''}`;
+      if (seen.has(key)) return;
+      seen.add(key);
       const mixed = s.do === 'block-indicator' && (incident.ips || incident.domains);
-      if (runs && mixed) outcome.approval.add(s.do);
-      if (runs) (isAutomatic(s) && !(s.do === 'block-indicator' && given['indicator.threatIntelMatch'] !== true) ? outcome.automatic : outcome.approval).add(s.do);
+      if (mixed) outcome.approval.add(s.do);
+      (isAutomatic(s) && !(s.do === 'block-indicator' && given['indicator.threatIntelMatch'] !== true) ? outcome.automatic : outcome.approval).add(s.do);
     });
     const test = { name: 'Everything matches', incident };
     if (Object.keys(given).length) test.given = given;

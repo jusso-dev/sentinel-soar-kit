@@ -1,0 +1,83 @@
+{
+  "$schema": "../schemas/playbook.schema.json",
+  "id": "anonymous-ip-signin",
+  "name": "Sign-in from anonymous IP",
+  "description": "A user signed in from Tor or an anonymous proxy. Often a personal VPN or privacy relay, sometimes an attacker. Signs out high-risk or multi-country accounts straight away, and asks a person for the rest.",
+  "owner": "SOC team",
+  "trigger": {
+    "alertNameContains": ["anonymous IP", "anonymized IP", "Tor IP"],
+    "mustHave": ["account"]
+  },
+  "lookups": [
+    {
+      "name": "recentSignIns",
+      "source": "sentinel",
+      "query": [
+        "SigninLogs",
+        "| where tolower(UserPrincipalName) in (accounts)",
+        "| summarize SignIns = count(), DistinctIps = dcount(IPAddress), Failed = countif(ResultType != \"0\")"
+      ],
+      "lookbackHours": 24
+    }
+  ],
+  "steps": [
+    {
+      "do": "revoke-sessions",
+      "when": {
+        "anyOf": [
+          { "fact": "user.riskLevel", "atLeast": "medium" },
+          { "fact": "signIns.countryCount", "atLeast": 3 }
+        ]
+      },
+      "because": "Anonymous IP sign-in for {{user.name}} with elevated risk ({{user.riskLevel}}) or multiple countries ({{signIns.countries}})"
+    },
+    {
+      "do": "revoke-sessions",
+      "approval": "required",
+      "because": "Anonymous IP sign-in for {{user.name}} — confirm whether they are using a personal VPN or privacy relay"
+    },
+    {
+      "do": "force-password-change",
+      "when": { "fact": "user.riskLevel", "is": "high" },
+      "because": "High-risk account signed in from an anonymous IP address"
+    },
+    { "do": "tag-incident", "with": { "tags": ["anonymous-ip"] } },
+    {
+      "do": "add-incident-task",
+      "with": {
+        "title": "Verify anonymous IP or VPN use",
+        "description": "Check whether {{user.name}} uses a privacy relay or personal VPN. If not, reset their password and check recent sign-ins, inbox rules and MFA methods."
+      }
+    }
+  ],
+  "tests": [
+    {
+      "name": "High risk user signs out automatically and asks for a password change",
+      "incident": { "alertName": "Anonymous IP address", "severity": "High", "accounts": ["alice@contoso.com"] },
+      "given": { "user.riskLevel": "high", "signIns.countryCount": 1 },
+      "expect": { "automatic": ["revoke-sessions", "tag-incident", "add-incident-task"], "approval": ["force-password-change"] }
+    },
+    {
+      "name": "Many countries signs out automatically even when risk is low",
+      "incident": { "alertName": "Activity from anonymous IP addresses", "severity": "Medium", "accounts": ["alice@contoso.com"] },
+      "given": { "user.riskLevel": "low", "signIns.countryCount": 3 },
+      "expect": { "automatic": ["revoke-sessions", "tag-incident", "add-incident-task"] }
+    },
+    {
+      "name": "Low risk single-country user asks before signing out",
+      "incident": { "alertName": "Sign-in from an anonymous IP", "severity": "Medium", "accounts": ["alice@contoso.com"] },
+      "given": { "user.riskLevel": "low", "signIns.countryCount": 1 },
+      "expect": { "automatic": ["tag-incident", "add-incident-task"], "approval": ["revoke-sessions"] }
+    },
+    {
+      "name": "Unknown risk asks before signing out",
+      "incident": { "alertName": "Anonymous IP address", "severity": "Medium", "accounts": ["alice@contoso.com"] },
+      "expect": { "automatic": ["tag-incident", "add-incident-task"], "approval": ["revoke-sessions"] }
+    },
+    {
+      "name": "Ignores unrelated alerts",
+      "incident": "identity-high",
+      "expect": { "runs": false }
+    }
+  ]
+}

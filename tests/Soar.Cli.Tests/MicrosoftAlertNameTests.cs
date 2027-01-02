@@ -32,6 +32,14 @@ public class MicrosoftAlertNameTests
     [InlineData("compromised-sender", "Suspicious email sending patterns detected")]
     [InlineData("ransomware", "Possible ransomware activity")]
     [InlineData("ransomware", "File backups were deleted")]
+    [InlineData("defender-tampering", "Tampering with Microsoft Defender Antivirus")]
+    [InlineData("defender-tampering", "Defender antivirus disabled")]
+    [InlineData("mfa-method-tampering", "Suspicious addition of MFA method")]
+    [InlineData("mfa-method-tampering", "Suspicious security info registration")]
+    [InlineData("anonymous-ip-signin", "Anonymous IP address")]
+    [InlineData("anonymous-ip-signin", "Activity from anonymous IP addresses")]
+    [InlineData("impossible-travel", "Impossible travel activity")]
+    [InlineData("impossible-travel", "Atypical travel")]
     public void The_library_playbook_for_it_looks_for_it(string playbook, string alert)
     {
         var read = PlaybookReader.Read(File.ReadAllText(Path.Combine(RepoRoot(), "playbooks", $"{playbook}.json")));
