@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Soar.Core.Actions.Incidents;
 using Soar.Core.Model;
 using Soar.Core.Playbooks;
@@ -7,7 +8,7 @@ using Soar.Core.Playbooks;
 namespace Soar.Cli;
 
 /// <summary>Says in plain English what a playbook does. Markdown, for the terminal and for pull requests.</summary>
-internal static class Explainer
+internal static partial class Explainer
 {
     public static string Explain(PlaybookDefinition p)
     {
@@ -25,7 +26,7 @@ internal static class Explainer
             sb.AppendLine().AppendLine("**Looks up**").AppendLine();
             foreach (var l in p.Lookups)
             {
-                var visibility = l.Show ? "" : " (used in conditions only, not shown in comments)";
+                var visibility = l.Show ? "" : " (sample rows aren't shown in comments)";
                 sb.AppendLine(CultureInfo.InvariantCulture, $"- `{l.Name}`: a KQL query over the last {Hours(l.Lookback)} in {(l.Source == LookupSource.Defender ? "Defender Advanced Hunting" : "Sentinel")}{visibility}");
             }
         }
@@ -86,9 +87,40 @@ internal static class Explainer
         var needsMdeP2 = sources.Contains(SourceNames.Files)
             || facts.Contains("incident.usersWhoOpenedCount")
             || targets.Contains(PlaybookActions.UsersWhoOpened)
-            || p.Lookups.Any(l => l.Source == LookupSource.Defender);
+            || actions.Any(a => a is ActionNames.RestrictAppExecution or ActionNames.CollectPackage);
         var needsMdeP1 = sources.Contains(SourceNames.Devices)
-            || actions.Any(a => a is ActionNames.IsolateDevice or ActionNames.RestrictAppExecution or ActionNames.RunAvScan or ActionNames.CollectPackage or ActionNames.QuarantineFile or ActionNames.BlockIndicator);
+            || actions.Any(a => a is ActionNames.IsolateDevice or ActionNames.RunAvScan or ActionNames.QuarantineFile or ActionNames.BlockIndicator);
+        var needsMdoP2 = facts.Contains("incident.usersWhoClickedCount") || targets.Contains(PlaybookActions.UsersWhoClicked);
+        var needsMdo = sources.Contains(SourceNames.Email) || actions.Contains(ActionNames.SoftDeleteEmail);
+        var needsDefenderHunting = false;
+
+        foreach (var lookup in p.Lookups.Where(l => l.Source == LookupSource.Defender))
+        {
+            var matched = false;
+            if (DeviceTablePattern().IsMatch(lookup.Query))
+            {
+                needsMdeP2 = true;
+                matched = true;
+            }
+
+            if (UrlClickTablePattern().IsMatch(lookup.Query))
+            {
+                needsMdoP2 = true;
+                matched = true;
+            }
+
+            if (EmailTablePattern().IsMatch(lookup.Query))
+            {
+                needsMdo = true;
+                matched = true;
+            }
+
+            if (!matched)
+            {
+                needsDefenderHunting = true;
+            }
+        }
+
         if (needsMdeP2)
         {
             licences.Add("Microsoft Defender for Endpoint (Plan 2)");
@@ -98,8 +130,6 @@ internal static class Explainer
             licences.Add("Microsoft Defender for Endpoint (Plan 1+)");
         }
 
-        var needsMdoP2 = facts.Contains("incident.usersWhoClickedCount") || targets.Contains(PlaybookActions.UsersWhoClicked);
-        var needsMdo = sources.Contains(SourceNames.Email) || actions.Contains(ActionNames.SoftDeleteEmail);
         if (needsMdoP2)
         {
             licences.Add("Microsoft Defender for Office 365 (Plan 2)");
@@ -107,6 +137,11 @@ internal static class Explainer
         else if (needsMdo)
         {
             licences.Add("Microsoft Defender for Office 365");
+        }
+
+        if (needsDefenderHunting)
+        {
+            licences.Add("Microsoft Defender XDR Advanced Hunting (licence depends on queried tables)");
         }
 
         if (licences.Count > 0)
@@ -275,4 +310,13 @@ internal static class Explainer
         var all = values.ToList();
         return all.Count <= 1 ? string.Concat(all) : $"{string.Join(", ", all.Take(all.Count - 1))} or {all[^1]}";
     }
+
+    [GeneratedRegex(@"\bDevice[A-Za-z]+\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DeviceTablePattern();
+
+    [GeneratedRegex(@"\bUrlClickEvents\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex UrlClickTablePattern();
+
+    [GeneratedRegex(@"\bEmail(?:Events|UrlInfo|AttachmentInfo|PostDeliveryEvents)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EmailTablePattern();
 }

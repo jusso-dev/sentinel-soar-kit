@@ -167,7 +167,7 @@ public sealed class ExplainerTests
 
         var md = Explainer.Explain(def);
 
-        Assert.Contains("used in conditions only, not shown in comments", md, StringComparison.Ordinal);
+        Assert.Contains("sample rows aren't shown in comments", md, StringComparison.Ordinal);
         Assert.Contains("**Needs**", md, StringComparison.Ordinal);
         Assert.Contains("Entra ID P2", md, StringComparison.Ordinal);
         Assert.Contains("Microsoft Defender for Endpoint (Plan 2)", md, StringComparison.Ordinal);
@@ -184,6 +184,60 @@ public sealed class ExplainerTests
         Assert.Contains("Email soft-delete runs automatically only when Defender marks the email malicious", md, StringComparison.Ordinal);
         Assert.Contains("Can undo via `respond-undo`: confirm-compromised, isolate-device, block-indicator, soft-delete-email.", md, StringComparison.Ordinal);
         Assert.Contains("Not automatically reversible: quarantine-file, delete-inbox-rule.", md, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Needs_distinguishes_defender_plan_2_actions_and_advanced_hunting_tables()
+    {
+        var collectPkg = new PlaybookDefinition
+        {
+            Id = "collect",
+            Name = "Collect",
+            Description = "Collects investigation package.",
+            Owner = "SecOps",
+            Trigger = new PlaybookTrigger { Severity = [IncidentSeverity.High] },
+            Steps = [new(ActionNames.CollectPackage, PlaybookActions.Devices, null, StepApproval.Required, WhenUnknown.Skip, "forensics", new Dictionary<string, IReadOnlyList<string>>())],
+        };
+        Assert.Contains("Microsoft Defender for Endpoint (Plan 2)", string.Join('\n', Explainer.Needs(collectPkg)), StringComparison.Ordinal);
+
+        var restrictApp = new PlaybookDefinition
+        {
+            Id = "restrict",
+            Name = "Restrict",
+            Description = "Restricts app execution.",
+            Owner = "SecOps",
+            Trigger = new PlaybookTrigger { Severity = [IncidentSeverity.High] },
+            Steps = [new(ActionNames.RestrictAppExecution, PlaybookActions.Devices, null, StepApproval.Required, WhenUnknown.Skip, "contain", new Dictionary<string, IReadOnlyList<string>>())],
+        };
+        Assert.Contains("Microsoft Defender for Endpoint (Plan 2)", string.Join('\n', Explainer.Needs(restrictApp)), StringComparison.Ordinal);
+
+        var urlClicks = new PlaybookDefinition
+        {
+            Id = "clicks",
+            Name = "Clicks",
+            Description = "Queries URL click events.",
+            Owner = "SecOps",
+            Trigger = new PlaybookTrigger { Severity = [IncidentSeverity.Medium] },
+            Lookups = [new("clicks", LookupSource.Defender, "UrlClickEvents | take 10", TimeSpan.FromHours(6), true)],
+            Steps = [new(ActionNames.NotifyTeams, PlaybookActions.Incident, null, StepApproval.Automatic, WhenUnknown.Skip, "notify", new Dictionary<string, IReadOnlyList<string>> { [NotifyTeamsAction.MessageParameter] = ["Checked"] })],
+        };
+        var clickNeeds = string.Join('\n', Explainer.Needs(urlClicks));
+        Assert.Contains("Microsoft Defender for Office 365 (Plan 2)", clickNeeds, StringComparison.Ordinal);
+        Assert.DoesNotContain("Defender for Endpoint", clickNeeds, StringComparison.Ordinal);
+
+        var identityHunting = new PlaybookDefinition
+        {
+            Id = "identity-hunt",
+            Name = "Identity hunt",
+            Description = "Queries identity hunting table.",
+            Owner = "SecOps",
+            Trigger = new PlaybookTrigger { Severity = [IncidentSeverity.Medium] },
+            Lookups = [new("logons", LookupSource.Defender, "IdentityLogonEvents | take 10", TimeSpan.FromHours(6), true)],
+            Steps = [new(ActionNames.NotifyTeams, PlaybookActions.Incident, null, StepApproval.Automatic, WhenUnknown.Skip, "notify", new Dictionary<string, IReadOnlyList<string>> { [NotifyTeamsAction.MessageParameter] = ["Checked"] })],
+        };
+        var identityNeeds = string.Join('\n', Explainer.Needs(identityHunting));
+        Assert.Contains("Microsoft Defender XDR Advanced Hunting (licence depends on queried tables)", identityNeeds, StringComparison.Ordinal);
+        Assert.DoesNotContain("Defender for Endpoint", identityNeeds, StringComparison.Ordinal);
     }
 
     [Fact]
