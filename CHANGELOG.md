@@ -4,6 +4,10 @@ What changes for the people who run the kit. The newest release comes first. A r
 
 ## Unreleased
 
+### Added
+
+- **Playbook authoring guardrails (`PlaybookReader`, `soar check`, and `soar review`):** Added non-blocking warnings that catch common playbook mistakes before they reach a tenant — contradictory `tagged`/`notTagged` tags, duplicate or redundant `alertNameContains` phrases, entity-targeted playbooks missing a matching `mustHave` guard, shadowed or duplicate steps made unreachable by first-step-wins ordering, contradictory `when`/`allOf` conditions on the same fact, `notify-teams` messages claiming an action has already been taken, and unconditional automatic containment or close steps on `everyIncident: true`. Pull request comments from `soar review` now surface these warnings under **Check these before approving**.
+
 ### Fixed
 
 - Related incidents missed alerts whose account had no Entra object ID. Since 1 July 2026 Microsoft Sentinel stores an analytics rule's account as the part before the @ in `Name`, with the domain in `UPNSuffix`, so those accounts never matched. Related incidents now compare every identifier on an alert's entities, including `Name@UPNSuffix` and the new `UserPrincipalName` field.

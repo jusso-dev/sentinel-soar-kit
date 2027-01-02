@@ -210,7 +210,16 @@ internal static class Reviewer
                 warnings.Add($"**{name}** has automatic actions and a lookup query changed. Check what data its conditions now read.");
             }
         }
+
+        foreach (var warning in file.Issues.Where(i => i.IsWarning))
+        {
+            var location = warning.Where.Length == 0 ? "" : $"{PlainInline(warning.Where)}: ";
+            warnings.Add($"**{PlainInline(name)}**: {location}{PlainInline(warning.Message)}");
+        }
     }
+
+    private static string PlainInline(string value) =>
+        string.Concat(value.Select(c => char.IsControl(c) ? ' ' : c)).Trim();
 
     private static bool Runs(ClientFile client, string id) => client.Playbooks.TryGetValue(id, out var mode) && mode != SoarMode.Off;
 
