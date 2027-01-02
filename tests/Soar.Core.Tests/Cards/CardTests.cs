@@ -452,6 +452,152 @@ public class SoarCardsTests
 
         var html = SoarCards.NotifyHtml(incident, "Alert message", "pb-1");
         Assert.Contains("WS-0042.corp.contoso.com", html, StringComparison.Ordinal);
+        Assert.Contains("CFO", cardText, StringComparison.Ordinal);
+        Assert.Contains("health Active", cardText, StringComparison.Ordinal);
+        Assert.Contains("<h3>Enrichment</h3>", html, StringComparison.Ordinal);
+        Assert.Contains("CFO", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Cards_and_emails_surface_threat_intel_lookups_email_auth_attachment_opens_and_vpn()
+    {
+        var incident = Fixtures.Incident("device-malware") with
+        {
+            ProductNames = ["Microsoft Defender for Endpoint"],
+            Enrichment = new IncidentEnrichment
+            {
+                Sources = ["devices", "threat intel", "email", "lookup:mfaChanges"],
+                Devices = [new(Kit.Workstation, "ws-0042", "Windows11", "High", "Medium", "Inactive", "Workstations", []) { VpnAddress = "10.8.0.12" }],
+                ThreatIntelMatches = ["evil.example (high)"],
+                Email = new EmailEnrichment
+                {
+                    Copies = [new("73ca4154-58d8-43d0-a890-08dc18c52e6d", Kit.AliceUpn, "s@evil.example", "Invoice", [], "Inbox", new EmailAuthResult("fail", "none", "fail", "fail"), null, false)],
+                    ClicksChecked = true,
+                    Opened = [new(Kit.AliceUpn, "ws-0042", DateTimeOffset.UnixEpoch)],
+                },
+                Lookups = [new("mfaChanges", 2, new Dictionary<string, string>(), ["Phone app registered by alice@contoso.com"])],
+            },
+        };
+
+        var cardText = AllText(SoarCards.Approval(new ApprovalRequest("i", incident.IncidentArmId, incident.Title, incident.Severity, [Disable], [], TimeSpan.FromMinutes(30), "c") { Incident = incident }));
+        Assert.Contains("health Inactive", cardText, StringComparison.Ordinal);
+        Assert.Contains("VPN (10.8.0.12)", cardText, StringComparison.Ordinal);
+        Assert.Contains("Threat intel match: evil.example (high)", cardText, StringComparison.Ordinal);
+        Assert.Contains("1 device/user match(es) with flagged attachments", cardText, StringComparison.Ordinal);
+        Assert.Contains("Email auth: SPF fail, DKIM none, DMARC fail, composite fail", cardText, StringComparison.Ordinal);
+        Assert.Contains("opened, saved or ran a flagged attachment on ws-0042", cardText, StringComparison.Ordinal);
+        Assert.Contains("Lookup mfaChanges: 2 row(s)", cardText, StringComparison.Ordinal);
+        Assert.Contains("mfaChanges: Phone app registered by alice@contoso.com", cardText, StringComparison.Ordinal);
+
+        var html = SoarCards.NotifyHtml(incident, "Triage needed", "mfa-method-tampering");
+        Assert.Contains("Microsoft Defender for Endpoint", html, StringComparison.Ordinal);
+        Assert.Contains("Threat intel match: evil.example (high)", html, StringComparison.Ordinal);
+        Assert.Contains("Lookup mfaChanges: 2 row(s)", html, StringComparison.Ordinal);
+
+        var withoutEnrichment = SoarCards.NotifyHtml(incident, "Triage needed", "mfa-method-tampering", includeEnrichment: false);
+        Assert.DoesNotContain("<h3>Enrichment</h3>", withoutEnrichment, StringComparison.Ordinal);
+        Assert.DoesNotContain("mfaChanges", withoutEnrichment, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Notify_html_prioritises_high_signal_enrichment_and_reports_truncation()
+    {
+        var manyUsers = Enumerable.Range(0, 12).Select(i => new UserEnrichment($"u{i}", $"user{i}@contoso.com", null, "Sales", null, true, "low", [])).ToList();
+        var incident = Fixtures.Incident("identity-high") with
+        {
+            Enrichment = new IncidentEnrichment
+            {
+                Users = manyUsers,
+                ThreatIntelMatches = ["malicious.example (high)"],
+                Lookups = [new("audit", 1, new Dictionary<string, string>(), ["MFA added"])],
+            },
+        };
+
+        var html = SoarCards.NotifyHtml(incident, "Check incident", "respond-user");
+        Assert.Contains("Threat intel match: malicious.example (high)", html, StringComparison.Ordinal);
+        Assert.Contains("Lookup audit: 1 row(s)", html, StringComparison.Ordinal);
+        Assert.Contains("audit: MFA added", html, StringComparison.Ordinal);
+        Assert.Contains("… and 5 more", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Playbook_notify_email_excludes_enrichment_while_breakglass_email_includes_it()
+    {
+        var kit = new Kit();
+        kit.Config.OnCall = new Soar.Core.Options.OnCallOptions { EmailTo = ["oncall@contoso.com"] };
+        var incident = Fixtures.Incident("identity-high") with
+        {
+            Enrichment = new IncidentEnrichment
+            {
+                ThreatIntelMatches = ["secret-ioc.example (high)"],
+                Lookups = [new("privAudit", 1, new Dictionary<string, string>(), ["Sensitive lookup row"])],
+            },
+        };
+
+        var action = kit.Actions.Find(ActionNames.NotifyTeams);
+        await action.ExecuteAsync(new ActionRequest(incident.IncidentArmId, incident.IncidentArmId, "r", null, "c-pb", "custom-pb",
+            new Dictionary<string, string>
+            {
+                [Soar.Core.Actions.Incidents.NotifyTeamsAction.KindParameter] = nameof(NotifyKind.Playbook),
+                [Soar.Core.Actions.Incidents.NotifyTeamsAction.MessageParameter] = "Please verify with the user.",
+                [Soar.Core.Actions.Incidents.NotifyTeamsAction.EmailToParameter] = "manager@contoso.com",
+                [Soar.Core.Actions.Incidents.NotifyTeamsAction.PriorityParameter] = "true",
+            }, incident), default);
+
+        var playbookEmail = Assert.Single(kit.Notifications.Posted).Email;
+        Assert.NotNull(playbookEmail);
+        Assert.Contains("manager@contoso.com", playbookEmail!.To);
+        Assert.Contains("oncall@contoso.com", playbookEmail.To);
+        Assert.DoesNotContain("<h3>Enrichment</h3>", playbookEmail.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-ioc.example", playbookEmail.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sensitive lookup row", playbookEmail.Html, StringComparison.Ordinal);
+
+        await action.ExecuteAsync(new ActionRequest(incident.IncidentArmId, incident.IncidentArmId, "r", null, "c-bg", PlaybookTypes.Notify,
+            new Dictionary<string, string>
+            {
+                [Soar.Core.Actions.Incidents.NotifyTeamsAction.KindParameter] = nameof(NotifyKind.BreakGlass),
+                [Soar.Core.Actions.Incidents.NotifyTeamsAction.PriorityParameter] = "true",
+            }, incident), default);
+
+        var breakGlassEmail = kit.Notifications.Posted.Last().Email;
+        Assert.NotNull(breakGlassEmail);
+        Assert.Contains("<h3>Enrichment</h3>", breakGlassEmail!.Html, StringComparison.Ordinal);
+        Assert.Contains("secret-ioc.example", breakGlassEmail.Html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Portal_quick_links_appear_only_for_unambiguous_valid_ids_and_respect_teams_action_limit()
+    {
+        Assert.Equal($"https://entra.microsoft.com/#view/Microsoft_AAD_UsersAndTenants/UserProfileMenuBlade/~/overview/userId/{Kit.AliceId}", SoarCards.EntraUserUrl(Kit.AliceId.ToUpperInvariant()));
+        Assert.Null(SoarCards.EntraUserUrl("not-a-guid"));
+        Assert.Equal($"https://security.microsoft.com/machinesv2/{Kit.Workstation.ToLowerInvariant()}/overview", SoarCards.DefenderDeviceUrl(Kit.Workstation.ToUpperInvariant()));
+        Assert.Null(SoarCards.DefenderDeviceUrl("short-id"));
+
+        var single = Fixtures.Incident("identity-high") with
+        {
+            IncidentUrl = "https://security.microsoft.com/incidents/101",
+            Accounts = [new(Kit.AliceUpn, Kit.AliceId)],
+            Hosts = [new(Kit.Workstation, "ws-0042")],
+        };
+        var notifyActions = SoarCards.Notify(single, NotifyKind.Playbook, ["note"], "Msg", "pb")!["actions"]!.AsArray().OfType<JsonObject>().ToList();
+        Assert.Contains(notifyActions, a => (string?)a["title"] == "Open user in Entra" && (string?)a["url"] == SoarCards.EntraUserUrl(Kit.AliceId));
+        Assert.Contains(notifyActions, a => (string?)a["title"] == "Open device in Defender" && (string?)a["url"] == SoarCards.DefenderDeviceUrl(Kit.Workstation));
+        Assert.True(notifyActions.Count <= SoarCards.MaxCardActions);
+
+        // Two accounts (even if one lacks an object ID) must not emit an ambiguous single-user Entra button.
+        var twoUsers = single with { Accounts = [new(Kit.AliceUpn, Kit.AliceId), new(Kit.BobUpn, null)] };
+        var twoUserActions = SoarCards.Notify(twoUsers, NotifyKind.Severity, [])!["actions"]!.AsArray().OfType<JsonObject>().ToList();
+        Assert.DoesNotContain(twoUserActions, a => (string?)a["title"] == "Open user in Entra");
+
+        // Approval card with phishing sender block + incident + single user + single device stays within 6 actions.
+        var phish = Fixtures.Incident("phish-user-reported") with
+        {
+            IncidentUrl = "https://security.microsoft.com/incidents/102",
+            Accounts = [new(Kit.AliceUpn, Kit.AliceId)],
+            Hosts = [new(Kit.Workstation, "ws-0042")],
+        };
+        var approvalActions = SoarCards.Approval(new ApprovalRequest("i", phish.IncidentArmId, phish.Title, phish.Severity, [Disable], [], TimeSpan.FromHours(1), "c") { Incident = phish })["actions"]!.AsArray();
+        Assert.True(approvalActions.Count <= SoarCards.MaxCardActions);
     }
 }
 

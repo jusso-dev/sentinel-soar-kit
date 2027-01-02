@@ -119,8 +119,8 @@ public sealed class NotifyTeamsAction(ActionServices services, INotificationClie
         string[] to = [.. EmailTo(request).Concat(onCall).Distinct(StringComparer.OrdinalIgnoreCase)];
         var email = to.Length == 0 ? null
             : new CardEmail(to, $"SOAR{(priority ? " PRIORITY" : "")}: {request.Incident!.Severity} incident: {CardText.Safe(request.Incident.Title, 150)}",
-                // A playbook can email people outside the SOC, who don't need the kit's own notes.
-                SoarCards.NotifyHtml(request.Incident, message, playbook, SoarCards.NotifyHeading(request.Incident, kind, priority), kind == NotifyKind.Playbook ? null : notes));
+                // A playbook can email people outside the SOC, who don't need the kit's own notes or enrichment.
+                SoarCards.NotifyHtml(request.Incident, message, playbook, SoarCards.NotifyHeading(request.Incident, kind, priority), kind == NotifyKind.Playbook ? null : notes, includeEnrichment: kind != NotifyKind.Playbook));
         // The email goes out even when Teams refuses the card. The card is then tried again on the next run, which can be
         // minutes away for days, so what was emailed is remembered on its own.
         var emailed = IdempotencyKey.Compute(request.IncidentArmId, Name + ":email", IdempotencyTarget(request));

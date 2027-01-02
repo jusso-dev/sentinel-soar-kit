@@ -37,7 +37,8 @@ public static class IncidentCommentBuilder
 
         if (outcomes.Count > 0)
         {
-            sb.Append("<p><b>Actions</b></p><ul>");
+            var summary = FormatOutcomeSummary(outcomes);
+            sb.Append("<p><b>Actions</b>").Append(summary.Length > 0 ? $" ({summary})" : "").Append("</p><ul>");
             foreach (var o in outcomes)
             {
                 sb.Append("<li>").Append(E(o.Step.Describe())).Append(" on <code>").Append(E(Cards.SoarCards.TargetName(o.Step, incident))).Append("</code>").Append(E(Whose(o.Step))).Append(": ")
@@ -62,6 +63,8 @@ public static class IncidentCommentBuilder
             sb.Append("<p>No response actions.</p>");
         }
 
+        AppendPortalLinks(sb, incident);
+
         if (incident.Enrichment is { } enrichment)
         {
             AppendEnrichment(sb, enrichment);
@@ -72,6 +75,85 @@ public static class IncidentCommentBuilder
 
         var html = sb.ToString();
         return html.Length <= MaxCommentLength ? html : TruncateHtml(html, MaxCommentLength);
+    }
+
+    private static string FormatOutcomeSummary(IReadOnlyList<StepOutcome> outcomes)
+    {
+        var counts = new (ActionStatus Status, string Label)[]
+        {
+            (ActionStatus.Succeeded, "succeeded"),
+            (ActionStatus.Failed, "failed"),
+            (ActionStatus.Skipped, "skipped"),
+            (ActionStatus.DryRun, "dry-run"),
+            (ActionStatus.Duplicate, "duplicate"),
+            (ActionStatus.Disabled, "disabled"),
+        };
+
+        var parts = new List<string>();
+        foreach (var (status, label) in counts)
+        {
+            var count = outcomes.Count(o => o.Result.Status == status);
+            if (count > 0)
+            {
+                parts.Add(string.Create(CultureInfo.InvariantCulture, $"{count} {label}"));
+            }
+        }
+
+        return string.Join(", ", parts);
+    }
+
+    private static void AppendPortalLinks(StringBuilder sb, IncidentContext incident)
+    {
+        const int MaxLinksPerKind = 5;
+        var links = new List<(string Label, string Url)>();
+
+        var seenUsers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var users = incident.Accounts.Select(a => (Id: a.ObjectId, Label: a.Upn ?? a.ObjectId))
+            .Concat((incident.Enrichment?.Users ?? []).Select(u => (Id: (string?)u.TargetId, Label: (string?)(u.UserPrincipalName ?? u.TargetId))));
+        var userLinks = 0;
+        foreach (var (id, label) in users)
+        {
+            if (userLinks >= MaxLinksPerKind || SoarCards.EntraUserUrl(id) is not { } url || !CardText.IsSafeLink(url) || !seenUsers.Add(url))
+            {
+                continue;
+            }
+
+            links.Add(($"{label ?? id} (Entra)", url));
+            userLinks++;
+        }
+
+        var seenDevices = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var devices = incident.Hosts.Select(h => (Id: h.MachineId, Label: h.HostName ?? h.MachineId))
+            .Concat((incident.Enrichment?.Devices ?? []).Select(d => (Id: (string?)d.MachineId, Label: (string?)(d.ComputerDnsName ?? d.MachineId))));
+        var deviceLinks = 0;
+        foreach (var (id, label) in devices)
+        {
+            if (deviceLinks >= MaxLinksPerKind || SoarCards.DefenderDeviceUrl(id) is not { } url || !CardText.IsSafeLink(url) || !seenDevices.Add(url))
+            {
+                continue;
+            }
+
+            links.Add(($"{label ?? id} (Defender)", url));
+            deviceLinks++;
+        }
+
+        if (links.Count == 0)
+        {
+            return;
+        }
+
+        sb.Append("<p><b>Quick links</b>: ");
+        for (var i = 0; i < links.Count; i++)
+        {
+            if (i > 0)
+            {
+                sb.Append(" · ");
+            }
+
+            sb.Append("<a href=\"").Append(E(links[i].Url)).Append("\">").Append(E(links[i].Label)).Append("</a>");
+        }
+
+        sb.Append("</p>");
     }
 
     private const string TruncatedSuffix = "… (truncated)";
@@ -238,7 +320,9 @@ public static class IncidentCommentBuilder
             + (s.LastSignIn is { } last ? string.Create(CultureInfo.InvariantCulture, $"; last {last:yyyy-MM-dd HH:mm} UTC") : "")));
         lines.AddRange(e.Devices.Select(d =>
             $"Device {d.ComputerDnsName ?? d.MachineId}: {d.OsPlatform ?? "unknown OS"}, risk {d.RiskScore ?? "unknown"}, exposure {d.ExposureLevel ?? "unknown"}, "
-            + $"health {d.HealthStatus ?? "unknown"}, group {d.DeviceGroup ?? "none"}" + (d.Tags.Count > 0 ? $", tags {Join(d.Tags)}" : "")));
+            + $"health {d.HealthStatus ?? "unknown"}, group {d.DeviceGroup ?? "none"}"
+            + (d.VpnAddress is null ? "" : $", VPN {d.VpnAddress}")
+            + (d.Tags.Count > 0 ? $", tags {Join(d.Tags)}" : "")));
         lines.AddRange(e.Files.Select(Cards.SoarCards.DescribeFile));
         lines.AddRange(e.ThreatIntelMatches.Select(v => $"Threat intel match: {v}"));
         if (e.Email is { } email)
