@@ -69,3 +69,18 @@ summary { cursor: pointer; font-weight: 600; }
 .card input + .row, .card .row + .hint { margin-top: .6rem; }
 .card button { margin-top: .4rem; }
 .card .row button { margin-top: 0; }
+.recipe-select { width: auto; max-width: 17rem; padding: .42rem .6rem; background: var(--card); }
+#sim-result { margin: .75rem 0; padding-top: .6rem; border-top: 1px solid var(--line); }
+.sim-badge { display: inline-block; padding: .1rem .5rem; border-radius: 999px; font-size: .8rem; font-weight: 600; margin-right: .35rem; }
+.sim-badge.auto { background: var(--chip); color: var(--ok); }
+.sim-badge.ask { background: var(--chip); color: var(--accent); }
+.sim-badge.skip { background: var(--bg); color: var(--muted); border: 1px solid var(--line); }
+.sim-list { list-style: none; margin: .4rem 0 0; padding: 0; display: grid; gap: .45rem; }
+.sim-list li { font-size: .9rem; }
+.sim-detail { color: var(--muted); font-size: .85rem; margin: .15rem 0 0; }
+.sim-verdict.ok { color: var(--ok); font-weight: 600; }
+.sim-verdict.miss { color: var(--muted); font-weight: 600; }
+.sim-facts { display: grid; gap: .45rem; margin-top: .5rem; }
+.sim-fact-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .4rem; align-items: center; }
+.sim-fact-row label { font-weight: normal; font-size: .85rem; margin: 0; overflow-wrap: anywhere; }
+

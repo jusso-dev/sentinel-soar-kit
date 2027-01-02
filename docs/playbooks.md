@@ -45,7 +45,7 @@ A playbook can only be stricter than the client. If the client is in `DryRun`, s
 
 ## Make a new playbook
 
-**With the builder (no JSON).** Download this repository, or just the [`studio/`](../studio) folder, and open `studio/index.html` in a browser. Fill in the form. It explains your playbook in plain English as you go, points out mistakes, writes a test for you, and opens GitHub with the file filled in. Nothing you type leaves the page until you press **Create on GitHub**.
+**With the builder (no JSON).** Download this repository, or just the [`studio/`](../studio) folder, and open `studio/index.html` in a browser. Pick an everyday SOC recipe from **Start from a recipe** (or start blank) and fill in the form. It explains your playbook in plain English as you go, points out mistakes, lets you try pretend incidents in **Try an incident** and save them as tests, and opens GitHub with the file filled in. Nothing you type leaves the page until you press **Create on GitHub**.
 
 **By copying one.** Pick the closest playbook in [`playbooks/`](../playbooks), copy it under a new name, and change it. Editors such as VS Code suggest what can go where, because of the `$schema` line.
 

@@ -6,6 +6,8 @@
   const SAVE = 'soar-builder';
   let playbook = L.blank();
   let idTouched = false;
+  let simScenario = L.defaultScenario(playbook);
+  let simTouched = false;
 
   // ----- Small DOM helpers. Text is always set as text, never as HTML. -----
 
@@ -228,6 +230,123 @@
 
   // ----- The right-hand side -----
 
+  function addUniqueTest(test) {
+    const names = new Set((playbook.tests || []).map(t => t.name));
+    for (let n = 2, name = test.name; names.has(test.name); n++) test.name = `${name} ${n}`;
+    playbook.tests = [...(playbook.tests || []), test];
+  }
+
+  function drawSimulatorControls() {
+    if (!simTouched) simScenario = L.defaultScenario(playbook);
+    const s = simScenario;
+    const facts = L.referencedFacts(playbook);
+    const setAlert = v => { simTouched = true; s.alertName = v; drawSimulatorResult(); };
+    const setSeverity = v => { simTouched = true; s.severity = v; drawSimulatorResult(); };
+    const setEntity = (name, on) => { simTouched = true; s.entities = toggle(s.entities, name, on); drawSimulatorResult(); };
+    const setTags = v => { simTouched = true; s.tags = words(v); drawSimulatorResult(); };
+    const showTags = !!(playbook.trigger?.tagged?.length || playbook.trigger?.notTagged?.length || s.tags?.length);
+
+    const factRows = facts.map(name => {
+      const info = L.factInfo(name);
+      const val = s.given[name];
+      const setFact = next => {
+        simTouched = true;
+        if (next === undefined) delete s.given[name];
+        else s.given[name] = next;
+        drawSimulatorResult();
+      };
+      let control;
+      if (info?.kind === 'YesNo') {
+        const cur = val === true ? 'true' : val === false ? 'false' : val === null ? 'null' : '';
+        control = el('select', {
+          'aria-label': `Simulated value for ${name}`,
+          onchange: e => setFact(e.target.value === '' ? undefined : e.target.value === 'null' ? null : e.target.value === 'true'),
+        }, [
+          el('option', { value: '', textContent: 'Unknown (not set)' }),
+          el('option', { value: 'true', textContent: 'yes (true)' }),
+          el('option', { value: 'false', textContent: 'no (false)' }),
+          el('option', { value: 'null', textContent: 'Check failed (null)' }),
+        ]);
+        control.value = cur;
+      } else if (info?.levels?.length) {
+        const cur = val === null ? 'null' : (typeof val === 'string' ? (info.levels.find(lv => lv.toLowerCase() === val.toLowerCase()) || '') : '');
+        control = el('select', {
+          'aria-label': `Simulated value for ${name}`,
+          onchange: e => setFact(e.target.value === '' ? undefined : e.target.value === 'null' ? null : e.target.value),
+        }, [
+          el('option', { value: '', textContent: 'Unknown (not set)' }),
+          ...info.levels.map(lv => el('option', { value: lv, textContent: lv })),
+          el('option', { value: 'null', textContent: 'Check failed (null)' }),
+        ]);
+        control.value = cur;
+      } else {
+        control = el('input', {
+          value: val === null ? 'null' : L.showValue(val),
+          placeholder: info?.example ? `e.g. ${info.example} (blank = unknown)` : 'blank = unknown',
+          'aria-label': `Simulated value for ${name}`,
+          oninput: e => {
+            const raw = e.target.value.trim();
+            if (raw === '') setFact(undefined);
+            else if (raw.toLowerCase() === 'null') setFact(null);
+            else setFact(L.parseValue(name, info?.kind === 'List' ? 'contains' : 'is', raw));
+          },
+        });
+      }
+      return el('div', { className: 'sim-fact-row' },
+        el('label', { textContent: name, title: info?.description || '' }),
+        control);
+    });
+
+    const entityPills = el('fieldset', { className: 'field' },
+      el('legend', { className: 'label', textContent: 'Entities on the incident' }),
+      el('div', { className: 'choices' }, L.catalog.entities.map(ent => el('label', {},
+        el('input', { type: 'checkbox', checked: (s.entities || []).includes(ent), onchange: e => setEntity(ent, e.target.checked) }), ent))));
+
+    const sevSelect = el('select', { 'aria-label': 'Simulated incident severity', onchange: e => setSeverity(e.target.value) },
+      L.catalog.severities.map(v => el('option', { value: v, textContent: v })));
+    sevSelect.value = s.severity || 'Medium';
+
+    $('sim-controls').replaceChildren(
+      field('Alert name', el('input', { value: s.alertName || '', placeholder: 'e.g. Possible ransomware', oninput: e => setAlert(e.target.value) })),
+      field('Severity', sevSelect),
+      entityPills,
+      showTags && field('Tags', el('input', { value: (s.tags || []).join(', '), placeholder: 'Separate with commas', oninput: e => setTags(e.target.value) })),
+      facts.length > 0 && el('div', { className: 'field' },
+        el('span', { className: 'label', textContent: 'Simulated facts' }),
+        el('div', { className: 'sim-facts' }, ...factRows)));
+  }
+
+  function drawSimulatorResult() {
+    const problems = L.problems(playbook);
+    const sim = L.simulate(playbook, simScenario);
+    const canSave = problems.length === 0 && !!String(simScenario.alertName || '').trim() && !(simScenario.entities || []).includes('app');
+    $('sim-save').disabled = !canSave;
+
+    if (!sim.matched) {
+      $('sim-result').replaceChildren(
+        el('p', { className: 'sim-verdict miss', textContent: "Trigger doesn't match — playbook wouldn't run." }),
+        el('ul', { className: 'sim-list' }, ...sim.triggerReasons.map(r => el('li', { textContent: r }))));
+      return;
+    }
+
+    const badgeText = { automatic: 'Auto', approval: 'Ask', skipped: 'Skip' };
+    const badgeClass = { automatic: 'auto', approval: 'ask', skipped: 'skip' };
+    $('sim-result').replaceChildren(
+      el('p', { className: 'sim-verdict ok', textContent: 'Trigger matches — playbook would run:' }),
+      sim.steps.length === 0
+        ? el('p', { className: 'hint', textContent: 'Add a step to see what happens.' })
+        : el('ul', { className: 'sim-list' }, ...sim.steps.map(st => {
+          const headline = st.outcome === 'skipped'
+            ? `${st.title}`
+            : `${st.title} (${st.target})`;
+          const sub = [st.detail, st.reason, st.note ? `Note: ${st.note}` : ''].filter(Boolean).join(' — ');
+          return el('li', {},
+            el('span', { className: `sim-badge ${badgeClass[st.outcome]}`, textContent: badgeText[st.outcome] }),
+            el('strong', { textContent: headline }),
+            sub && el('p', { className: 'sim-detail', textContent: sub }));
+        })));
+  }
+
   function drawSummary() {
     const p = L.clean(playbook);
     const triggers = L.explainTrigger(p.trigger);
@@ -243,6 +362,8 @@
     for (const box of document.querySelectorAll('[data-errors]')) {
       box.replaceChildren(...problems.filter(x => x.where === box.dataset.errors).map(x => el('p', { className: 'invalid', textContent: x.message })));
     }
+
+    drawSimulatorResult();
 
     const tests = playbook.tests?.length || 0;
     $('test-status').textContent = tests ? `It has ${tests} test${tests > 1 ? 's' : ''}. They run on every change, and say so if this playbook starts behaving differently. This page only checks that they still match your steps and lookups. If you wrote or edited one by hand, the pull request check finds the rest.`
@@ -263,8 +384,17 @@
 
   function redraw() {
     const key = document.activeElement?.dataset?.key;
-    drawAbout(); drawTrigger(); drawLookups(); drawSteps(); drawLimits(); drawSummary();
+    drawAbout(); drawTrigger(); drawLookups(); drawSteps(); drawLimits(); drawSimulatorControls(); drawSummary();
     if (key) document.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus();
+  }
+
+  function populateRecipes() {
+    const groups = [...new Set(L.RECIPES.map(r => r.category))];
+    $('recipe').replaceChildren(
+      el('option', { value: '', textContent: 'Start from a recipe…' }),
+      ...groups.map(cat => el('optgroup', { label: cat },
+        L.RECIPES.filter(r => r.category === cat).map(r => el('option', { value: r.id, textContent: r.title, title: r.summary })))));
+    $('recipe').value = '';
   }
 
   // ----- Buttons -----
@@ -276,14 +406,46 @@
     banner.hidden = !message;
   };
 
+  $('recipe').addEventListener('change', e => {
+    const id = e.target.value;
+    e.target.value = '';
+    const recipe = L.RECIPES.find(r => r.id === id);
+    if (!recipe) return;
+    if ((playbook.name || playbook.steps.length || playbook.lookups?.length)
+      && !confirm(`Load the "${recipe.title}" recipe? What you have here will be replaced.`)) return;
+    showOpenError('');
+    playbook = JSON.parse(JSON.stringify(recipe.playbook));
+    idTouched = false;
+    simTouched = false;
+    simScenario = L.defaultScenario(playbook);
+    redraw();
+    say(`Loaded recipe: ${recipe.title}. Edit it to suit your alerts.`);
+  });
+  $('sim-match').addEventListener('click', () => {
+    simTouched = false;
+    simScenario = L.defaultScenario(playbook);
+    drawSimulatorControls();
+    drawSimulatorResult();
+  });
+  $('sim-clear-facts').addEventListener('click', () => {
+    simTouched = true;
+    simScenario.given = {};
+    drawSimulatorControls();
+    drawSimulatorResult();
+  });
+  $('sim-save').addEventListener('click', () => {
+    const test = L.testFromSimulation(playbook, simScenario);
+    if (!test) { $('test-status').textContent = "Couldn't turn this simulated incident into a test. Check that an alert name is filled in."; return; }
+    addUniqueTest(test);
+    drawSummary();
+    say(`Saved "${test.name}" to this playbook's tests.`);
+  });
   $('add-step').addEventListener('click', () => { playbook.steps.push({ do: '' }); redraw(); $('steps').lastElementChild?.querySelector('select')?.focus(); });
   $('add-lookup').addEventListener('click', () => { (playbook.lookups ||= []).push({ name: '', source: 'sentinel', query: '', lookbackHours: 24 }); redraw(); $('lookups').lastElementChild?.querySelector('input')?.focus(); });
   $('write-test').addEventListener('click', () => {
     const test = L.writeTest(playbook);
     if (!test) { $('test-status').textContent = 'These conditions are too involved to write a test for. Add one by hand (docs/playbooks.md).'; return; }
-    const names = new Set((playbook.tests || []).map(t => t.name));
-    for (let n = 2, name = test.name; names.has(test.name); n++) test.name = `${name} ${n}`;
-    playbook.tests = [...(playbook.tests || []), test];
+    addUniqueTest(test);
     drawSummary();
   });
   $('remove-tests').addEventListener('click', () => {
@@ -319,7 +481,7 @@
   $('reset').addEventListener('click', () => {
     if ((playbook.name || playbook.steps.length || playbook.lookups?.length) && !confirm('Start again? What you have here will be cleared.')) return;
     showOpenError('');
-    playbook = L.blank(); idTouched = false; redraw();
+    playbook = L.blank(); idTouched = false; simTouched = false; simScenario = L.defaultScenario(playbook); redraw();
   });
   $('open').addEventListener('click', () => $('file').click());
   $('file').addEventListener('change', async e => {
@@ -330,15 +492,17 @@
       if (file.size > MAX_OPEN_BYTES) throw new Error('file is too large (max 1 MB)');
       const opened = validateOpened(JSON.parse(await file.text()));
       showOpenError('');
-      playbook = opened; idTouched = true; redraw(); say(`Opened ${file.name}.`);
+      playbook = opened; idTouched = true; simTouched = false; simScenario = L.defaultScenario(playbook); redraw(); say(`Opened ${file.name}.`);
     } catch (error) { showOpenError(`${file.name} isn't a playbook: ${error.message}`); }
   });
   $('form').addEventListener('submit', e => e.preventDefault());
 
+  populateRecipes();
   try {
     const saved = JSON.parse(localStorage.getItem(SAVE) || 'null');
     if (saved?.playbook) { playbook = validateOpened(saved.playbook); idTouched = !!saved.idTouched; }
     $('repo').value = typeof saved?.repo === 'string' ? saved.repo : '';
   } catch { /* Nothing usable saved: start blank. */ }
+  simScenario = L.defaultScenario(playbook);
   redraw();
 })();

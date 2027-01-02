@@ -4,6 +4,11 @@ What changes for the people who run the kit. The newest release comes first. A r
 
 ## Unreleased
 
+### Added
+
+- Playbook builder (`studio/index.html`) now includes **Start from a recipe** with eight ready-to-customise everyday SOC starters (identity containment, out-of-hours paging, VIP watch, device isolation, malicious file sweep, compromised mailbox clean-up, auto-triage queue assignment, and quiet informational closure).
+- Playbook builder now includes an interactive **Try an incident** simulator in the sidebar: test alert names, severities, entities, and simulated enrichment/lookup facts offline, preview rendered `{{fact}}` messages and Automatic/Ask/Skip outcomes, and save any matching or non-matching scenario directly as a playbook test.
+
 ### Fixed
 
 - Related incidents missed alerts whose account had no Entra object ID. Since 1 July 2026 Microsoft Sentinel stores an analytics rule's account as the part before the @ in `Name`, with the domain in `UPNSuffix`, so those accounts never matched. Related incidents now compare every identifier on an alert's entities, including `Name@UPNSuffix` and the new `UserPrincipalName` field.
