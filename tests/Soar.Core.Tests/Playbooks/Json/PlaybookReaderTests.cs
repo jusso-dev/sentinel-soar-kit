@@ -235,4 +235,134 @@ public class PlaybookReaderTests
         Assert.Equal(valid, read.Valid);
         Assert.Equal(!valid, read.Errors.Any(e => e.Message.Contains("only counted up to 1000", StringComparison.Ordinal)));
     }
+
+    private static string Warnings(string json) => string.Join("\n", PlaybookReader.Read(json).Issues.Where(i => i.IsWarning));
+
+    [Theory]
+    [InlineData("""{ "alertNameContains": ["travel"], "tagged": ["vip"], "notTagged": ["VIP"] }""", "both tagged and notTagged")]
+    [InlineData("""{ "alertNameContains": ["impossible travel", "Impossible Travel"], "mustHave": ["account"] }""", "more than once")]
+    [InlineData("""{ "alertNameContains": ["travel", "impossible travel"], "mustHave": ["account"] }""", "already covered by \"travel\"")]
+    public void Trigger_authoring_mistakes_are_warnings(string trigger, string expected)
+    {
+        var read = PlaybookReader.Read(Playbook(trigger, """{ "do": "revoke-sessions" }"""));
+        Assert.True(read.Valid);
+        Assert.Contains(expected, Warnings(Playbook(trigger, """{ "do": "revoke-sessions" }""")), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{ "alertNameContains": ["travel"] }""", """{ "do": "revoke-sessions" }""", "\"account\"")]
+    [InlineData("""{ "alertNameContains": ["tamper"] }""", """{ "do": "isolate-device" }""", "\"device\"")]
+    [InlineData("""{ "alertNameContains": ["malware"], "mustHave": ["device"] }""", """{ "do": "quarantine-file" }""", "\"device\" and \"file\"")]
+    [InlineData("""{ "alertNameContains": ["phish"] }""", """{ "do": "soft-delete-email" }""", "\"email\"")]
+    [InlineData("""{ "alertNameContains": ["ioc"] }""", """{ "do": "block-indicator" }""", "\"ip\", \"domain\", \"url\" or \"file\"")]
+    [InlineData("""{ "alertNameContains": ["tamper"], "mustHave": ["account"] }""", """{ "do": "isolate-device" }""", "\"device\"")]
+    public void Missing_mustHave_for_entity_steps_is_a_warning(string trigger, string step, string expected)
+    {
+        var json = Playbook(trigger, step);
+        var read = PlaybookReader.Read(json);
+        Assert.True(read.Valid);
+        Assert.Contains(expected, Warnings(json), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{ "alertNameContains": ["travel"], "mustHave": ["account"] }""", """{ "do": "revoke-sessions" }""")]
+    [InlineData("""{ "alertNameContains": ["dump"], "mustHave": ["device"] }""", """{ "do": "isolate-device" }, { "do": "revoke-sessions", "approval": "required" }""")]
+    [InlineData("""{ "alertNameContains": ["malware"], "mustHave": ["device", "file"] }""", """{ "do": "quarantine-file" }""")]
+    [InlineData("""{ "alertNameContains": ["ioc"], "mustHave": ["ip"] }""", """{ "do": "block-indicator" }""")]
+    [InlineData("""{ "severity": ["High"] }""", """{ "do": "notify-teams", "with": { "message": "High severity alert." } }""")]
+    public void Covered_mustHave_and_incident_only_playbooks_have_no_mustHave_warning(string trigger, string step)
+    {
+        var read = PlaybookReader.Read(Playbook(trigger, step));
+        Assert.True(read.Valid);
+        Assert.DoesNotContain(read.Issues, i => i.IsWarning && i.Message.Contains("mustHave", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Shadowed_steps_warn_while_conditional_before_fallback_and_distinct_parameters_do_not()
+    {
+        const string Trigger = """{ "alertNameContains": ["travel"], "mustHave": ["account"] }""";
+
+        var shadowedConditional = PlaybookReader.Read(Playbook(Trigger,
+            """{ "do": "revoke-sessions" }, { "do": "revoke-sessions", "when": { "fact": "user.riskLevel", "is": "high" } }"""));
+        Assert.True(shadowedConditional.Valid);
+        Assert.Contains(shadowedConditional.Issues, i => i.IsWarning && i.Where == "step 2 (revoke-sessions)" && i.Message.Contains("Put the conditional step first", StringComparison.Ordinal));
+
+        var duplicateUnconditional = PlaybookReader.Read(Playbook(Trigger,
+            """{ "do": "revoke-sessions" }, { "do": "revoke-sessions", "approval": "required" }"""));
+        Assert.True(duplicateUnconditional.Valid);
+        Assert.Contains(duplicateUnconditional.Issues, i => i.IsWarning && i.Where == "step 2 (revoke-sessions)" && i.Message.Contains("duplicates step 1", StringComparison.Ordinal));
+
+        var validFallback = PlaybookReader.Read(Playbook(Trigger,
+            """{ "do": "revoke-sessions", "when": { "fact": "user.riskLevel", "is": "high" } }, { "do": "revoke-sessions", "approval": "required" }"""));
+        Assert.True(validFallback.Valid);
+        Assert.Empty(validFallback.Issues);
+
+        var distinctTasks = PlaybookReader.Read(Playbook(Trigger,
+            """{ "do": "add-incident-task", "with": { "title": "First" } }, { "do": "add-incident-task", "with": { "title": "Second" } }"""));
+        Assert.True(distinctTasks.Valid);
+        Assert.Empty(distinctTasks.Issues);
+    }
+
+    [Theory]
+    [InlineData("{{user.name}} has been signed out.", true)]
+    [InlineData("{{device.name}} was isolated automatically.", true)]
+    [InlineData("The account is now disabled.", true)]
+    [InlineData("Possible stolen session for {{user.name}}. The incident's comment says whether they were signed out.", false)]
+    [InlineData("Possible ransomware on {{device.name}}. Answer the approval card to isolate it.", false)]
+    public void Teams_card_claiming_an_action_was_already_taken_is_a_warning(string message, bool shouldWarn)
+    {
+        var read = PlaybookReader.Read(Playbook("""{ "severity": ["High"] }""", $$"""{ "do": "notify-teams", "with": { "message": "{{message}}" } }"""));
+        Assert.True(read.Valid);
+        Assert.Equal(shouldWarn, read.Issues.Any(i => i.IsWarning && i.Where == "step 1 (notify-teams), message"));
+    }
+
+    [Theory]
+    [InlineData("""{ "do": "revoke-sessions" }""", true)]
+    [InlineData("""{ "do": "close-incident", "with": { "classification": "BenignPositive", "comment": "auto" } }""", true)]
+    [InlineData("""{ "do": "revoke-sessions", "when": { "fact": "user.riskLevel", "is": "high" } }""", false)]
+    [InlineData("""{ "do": "revoke-sessions", "approval": "required" }""", false)]
+    [InlineData("""{ "do": "isolate-device" }""", false)]
+    [InlineData("""{ "do": "notify-teams", "with": { "message": "New incident." } }""", false)]
+    public void Unconditional_automatic_action_on_everyIncident_is_a_warning(string step, bool shouldWarn)
+    {
+        var read = PlaybookReader.Read(Playbook("""{ "everyIncident": true }""", step));
+        Assert.True(read.Valid);
+        Assert.Equal(shouldWarn, read.Issues.Any(i => i.IsWarning && i.Message.Contains("automatically on every incident", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("""[{ "fact": "signIns.count", "atLeast": 10 }, { "fact": "signIns.count", "atMost": 5 }]""", "can never both be true")]
+    [InlineData("""[{ "fact": "user.riskLevel", "atLeast": "high" }, { "fact": "user.riskLevel", "atMost": "low" }]""", "can never both be true")]
+    [InlineData("""[{ "fact": "user.enabled", "is": true }, { "fact": "user.enabled", "is": false }]""", "contradict each other")]
+    [InlineData("""[{ "fact": "user.riskLevel", "is": "high" }, { "fact": "user.riskLevel", "isNot": "high" }]""", "contradict each other")]
+    [InlineData("""[{ "fact": "signIns.count", "is": 2 }, { "fact": "signIns.count", "atLeast": 5 }]""", "contradict each other")]
+    [InlineData("""{ "allOf": [{ "fact": "user.riskLevel", "is": "low" }, { "allOf": [{ "fact": "user.riskLevel", "atLeast": "high" }] }] }""", "contradict each other")]
+    public void Contradictory_conditions_on_the_same_fact_are_warnings(string when, string expected)
+    {
+        var read = PlaybookReader.Read(Playbook("""{ "alertNameContains": ["travel"], "mustHave": ["account"] }""",
+            $$"""{ "do": "revoke-sessions", "when": {{when}} }"""));
+        Assert.True(read.Valid);
+        Assert.Contains(read.Issues, i => i.IsWarning && i.Message.Contains(expected, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Valid_multi_conditions_multi_user_incident_steps_and_multi_row_lookups_do_not_warn()
+    {
+        const string Trigger = """{ "alertNameContains": ["travel"], "mustHave": ["account"] }""";
+
+        var validRange = PlaybookReader.Read(Playbook(Trigger,
+            """{ "do": "revoke-sessions", "when": [{ "fact": "signIns.count", "atLeast": 1 }, { "fact": "signIns.count", "atMost": 10 }, { "fact": "user.riskLevel", "is": ["medium", "high"] }, { "fact": "user.riskLevel", "isNot": "medium" }] }"""));
+        Assert.Empty(validRange.Issues);
+
+        // On an incident-scoped step, user facts are evaluated across all accounts on the incident, so two different values can both match.
+        var multiUser = PlaybookReader.Read(Playbook("""{ "severity": ["High"] }""",
+            """{ "do": "notify-teams", "when": [{ "fact": "user.riskLevel", "is": "high" }, { "fact": "user.riskLevel", "is": "low" }], "with": { "message": "Mixed risk incident." } }"""));
+        Assert.Empty(multiUser.Issues);
+
+        // A KQL lookup column can contain multiple rows with different values.
+        var multiRowLookup = PlaybookReader.Read(Playbook(Trigger,
+            """{ "do": "revoke-sessions", "when": [{ "fact": "lookup.q.ResultType", "is": "0" }, { "fact": "lookup.q.ResultType", "is": "500121" }] }""",
+            extra: """, "lookups": [ { "name": "q", "source": "sentinel", "query": "SigninLogs | project ResultType" } ]"""));
+        Assert.Empty(multiRowLookup.Issues);
+    }
 }

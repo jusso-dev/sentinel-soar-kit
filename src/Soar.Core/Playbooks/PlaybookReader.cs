@@ -65,6 +65,9 @@ public static partial class PlaybookReader
     [GeneratedRegex("^[a-z][A-Za-z0-9]{0,29}$", RegexOptions.CultureInvariant)]
     private static partial Regex LookupName();
 
+    [GeneratedRegex(@"\b(has|have|had|was|is|are)\s+(now\s+|already\s+)?(been\s+)?(signed out|isolated|disabled|blocked|quarantined|deleted|removed|revoked|contained)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ActionAlreadyDonePattern();
+
     /// <summary>MITRE ATT&amp;CK tactic names as Sentinel spells them.</summary>
     public static IReadOnlyList<string> Tactics { get; } =
     [
@@ -147,7 +150,11 @@ public static partial class PlaybookReader
 
             _lookups = [.. lookups.Select(l => l.Name)];
 
-            var steps = Items(root, "steps", "").Select((s, i) => Step(s, i + 1, name)).OfType<PlaybookStep>().ToList();
+            var indexedSteps = Items(root, "steps", "").Select((s, i) => (Number: i + 1, Step: Step(s, i + 1, name)))
+                .Where(x => x.Step is not null)
+                .Select(x => (x.Number, Step: x.Step!))
+                .ToList();
+            var steps = indexedSteps.Select(x => x.Step).ToList();
             if (!root.TryGetProperty("steps", out var rawSteps) || rawSteps.ValueKind != JsonValueKind.Array || rawSteps.GetArrayLength() == 0)
             {
                 Error("steps", "Add at least one step.");
@@ -164,6 +171,14 @@ public static partial class PlaybookReader
             {
                 Warn($"lookup {unused.Name}", "Nothing uses this lookup and it isn't shown, so it does nothing.");
             }
+
+            if (trigger is not null)
+            {
+                CheckMustHave(trigger, steps);
+                CheckEveryIncidentAutomatic(trigger, indexedSteps);
+            }
+
+            CheckShadowedSteps(indexedSteps);
 
             return trigger is null ? null : new PlaybookDefinition
             {
@@ -183,6 +198,123 @@ public static partial class PlaybookReader
         private static bool UsesLookup(IEnumerable<PlaybookStep> steps, string name) =>
             steps.Any(s => (s.When?.Facts ?? []).Concat(s.With.Values.SelectMany(v => v).Append(s.Because).SelectMany(PlaybookText.Placeholders))
                 .Any(f => f.StartsWith($"{PlaybookFact.LookupPrefix}{name}.", StringComparison.Ordinal)));
+
+        private void CheckMustHave(PlaybookTrigger trigger, List<PlaybookStep> steps)
+        {
+            if (trigger.EveryIncident)
+            {
+                return;
+            }
+
+            var entitySteps = steps.Where(s => s.To != PlaybookActions.Incident).ToList();
+            if (entitySteps.Count == 0 || entitySteps.Any(s => MustHaveCovers(trigger.MustHave, s.To)))
+            {
+                return;
+            }
+
+            var target = entitySteps[0].To;
+            var needed = NeededEntitiesPhrase(target);
+            Warn("trigger", $"Steps act on {target.Name}, but \"mustHave\" doesn't require {needed}. Add it so this only runs when there's something to act on.");
+        }
+
+        private static bool MustHaveCovers(IReadOnlyList<string> mustHave, PlaybookTarget target)
+        {
+            if (target == PlaybookActions.Accounts || target == PlaybookActions.InboxRules || target == PlaybookActions.AppConsents)
+            {
+                return mustHave.Contains("account", StringComparer.Ordinal);
+            }
+
+            if (target == PlaybookActions.Devices)
+            {
+                return mustHave.Contains("device", StringComparer.Ordinal);
+            }
+
+            if (target == PlaybookActions.Files)
+            {
+                return mustHave.Contains("device", StringComparer.Ordinal) && mustHave.Contains("file", StringComparer.Ordinal);
+            }
+
+            if (target == PlaybookActions.Emails || target == PlaybookActions.UsersWhoClicked || target == PlaybookActions.UsersWhoOpened)
+            {
+                return mustHave.Contains("email", StringComparer.Ordinal);
+            }
+
+            if (target == PlaybookActions.Indicators)
+            {
+                return mustHave.Any(e => e is "ip" or "domain" or "url" or "file");
+            }
+
+            return true;
+        }
+
+        private static string NeededEntitiesPhrase(PlaybookTarget target)
+        {
+            if (target == PlaybookActions.Accounts || target == PlaybookActions.InboxRules || target == PlaybookActions.AppConsents)
+            {
+                return "\"account\"";
+            }
+
+            if (target == PlaybookActions.Devices)
+            {
+                return "\"device\"";
+            }
+
+            if (target == PlaybookActions.Files)
+            {
+                return "\"device\" and \"file\"";
+            }
+
+            if (target == PlaybookActions.Emails || target == PlaybookActions.UsersWhoClicked || target == PlaybookActions.UsersWhoOpened)
+            {
+                return "\"email\"";
+            }
+
+            return "\"ip\", \"domain\", \"url\" or \"file\"";
+        }
+
+        private void CheckEveryIncidentAutomatic(PlaybookTrigger trigger, List<(int Number, PlaybookStep Step)> indexedSteps)
+        {
+            if (!trigger.EveryIncident)
+            {
+                return;
+            }
+
+            foreach (var (number, step) in indexedSteps)
+            {
+                if (step.When is null
+                    && step.Approval == StepApproval.Automatic
+                    && PlaybookActions.TryGet(step.Do, out var action)
+                    && !action.NotifyOnly
+                    && (step.To.Scope != FactScope.Incident || step.Do == ActionNames.CloseIncident))
+                {
+                    Warn($"step {number} ({step.Do})", $"This runs {step.Do} automatically on every incident with no \"when\" condition. Add a condition, require approval, or narrow the trigger.");
+                }
+            }
+        }
+
+        private void CheckShadowedSteps(List<(int Number, PlaybookStep Step)> indexedSteps)
+        {
+            var unconditional = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (number, step) in indexedSteps)
+            {
+                var key = StepSignature(step);
+                if (unconditional.TryGetValue(key, out var earlier))
+                {
+                    Warn($"step {number} ({step.Do})", step.When is not null
+                        ? $"This will never run because step {earlier} already runs {step.Do} on {step.To.Name} unconditionally (the first matching step wins). Put the conditional step first or remove the duplicate."
+                        : $"This duplicates step {earlier} ({step.Do} on {step.To.Name}) and will never run (the first matching step wins). Remove the duplicate.");
+                    continue;
+                }
+
+                if (step.When is null)
+                {
+                    unconditional[key] = number;
+                }
+            }
+        }
+
+        private static string StepSignature(PlaybookStep step) =>
+            $"{step.Do}|{step.To.Name}|{string.Join('|', step.With.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={string.Join(',', p.Value)}"))}";
 
         private PlaybookTrigger? Trigger(JsonElement e)
         {
@@ -204,6 +336,8 @@ public static partial class PlaybookReader
             {
                 Error(where, $"alertNameContains \"{shortText}\" is too short to be safe. Use at least 3 characters.");
             }
+
+            CheckAlertNamePhrases(names, where);
 
             var products = Strings(e, "products", where);
             foreach (var p in products.Where(p => !ProductNames.Current.Any(c => ProductNames.Same(c, p))))
@@ -235,6 +369,11 @@ public static partial class PlaybookReader
                 NotTagged = Strings(e, "notTagged", where),
             };
 
+            foreach (var tag in trigger.Tagged.Where(x => trigger.NotTagged.Contains(x, StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                Warn(where, $"\"{tag}\" is in both tagged and notTagged, so incidents with that tag will never match.");
+            }
+
             var narrowed = trigger.AlertNameContains.Count + trigger.Severity.Count + trigger.Products.Count + trigger.Tactics.Count + trigger.MustHave.Count + trigger.Tagged.Count > 0;
             if (!every && !narrowed)
             {
@@ -246,6 +385,40 @@ public static partial class PlaybookReader
             }
 
             return trigger;
+        }
+
+        private void CheckAlertNamePhrases(List<string> names, string where)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var unique = new List<string>();
+            foreach (var phrase in names)
+            {
+                if (phrase.Trim().Length < 3)
+                {
+                    continue;
+                }
+
+                if (!seen.Add(phrase))
+                {
+                    Warn(where, $"alertNameContains lists \"{phrase}\" more than once.");
+                }
+                else
+                {
+                    unique.Add(phrase);
+                }
+            }
+
+            for (var i = 0; i < unique.Count; i++)
+            {
+                var phrase = unique[i];
+                var shorter = unique.Where((other, j) => j != i && phrase.Contains(other, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(other => other.Length)
+                    .FirstOrDefault();
+                if (shorter is not null)
+                {
+                    Warn(where, $"alertNameContains \"{phrase}\" is already covered by \"{shorter}\".");
+                }
+            }
         }
 
         private PlaybookLookup? Lookup(JsonElement e, string where)
@@ -336,6 +509,7 @@ public static partial class PlaybookReader
             {
                 when = Conditions(w, $"{where}, when", 1);
                 CheckScopes(when, target, where);
+                CheckContradictoryConditions(when, target, $"{where}, when");
                 if (when?.Facts.Contains("incident.title") == true)
                 {
                     Warn(where, "Defender renames incidents, so this can stop matching. Use incident.alertNames.");
@@ -366,6 +540,158 @@ public static partial class PlaybookReader
                 Error(where, $"{fact} is only looked up for accounts on the incident, not for {target.Name}.");
             }
         }
+
+        private void CheckContradictoryConditions(PlaybookCondition? condition, PlaybookTarget target, string where)
+        {
+            switch (condition)
+            {
+                case AllOfCondition all:
+                    var conjuncts = new List<PlaybookCondition>();
+                    CollectAllOf(all, conjuncts);
+                    CheckAllOfContradictions(conjuncts.OfType<FactCondition>(), target, where);
+                    foreach (var inner in conjuncts.Where(c => c is not FactCondition))
+                    {
+                        CheckContradictoryConditions(inner, target, where);
+                    }
+
+                    break;
+                case AnyOfCondition any:
+                    foreach (var inner in any.Conditions)
+                    {
+                        CheckContradictoryConditions(inner, target, where);
+                    }
+
+                    break;
+                case NotCondition not:
+                    CheckContradictoryConditions(not.Condition, target, where);
+                    break;
+            }
+        }
+
+        private static void CollectAllOf(AllOfCondition all, List<PlaybookCondition> output)
+        {
+            foreach (var inner in all.Conditions)
+            {
+                if (inner is AllOfCondition nested)
+                {
+                    CollectAllOf(nested, output);
+                }
+                else
+                {
+                    output.Add(inner);
+                }
+            }
+        }
+
+        private void CheckAllOfContradictions(IEnumerable<FactCondition> conditions, PlaybookTarget target, string where)
+        {
+            var singleValued = conditions.Where(c =>
+                c.Kind != FactKind.List
+                && (c.Scope == FactScope.Incident || c.Scope == target.Scope)
+                && (!PlaybookFacts.TryParseLookup(c.Fact, out _, out var column) || column == PlaybookFacts.RowsField));
+
+            foreach (var group in singleValued.GroupBy(c => c.Fact, StringComparer.Ordinal))
+            {
+                var list = group.ToList();
+                if (list.Count < 2)
+                {
+                    continue;
+                }
+
+                var kind = list[0].Kind;
+                var levels = list[0].Levels;
+                double? maxMinNumber = null;
+                string? maxMinNumberText = null;
+                double? minMaxNumber = null;
+                string? minMaxNumberText = null;
+                int? maxMinLevel = null;
+                int? minMaxLevel = null;
+
+                foreach (var c in list)
+                {
+                    if (c.Operator is not (ConditionOperator.AtLeast or ConditionOperator.AtMost) || c.Values.Count != 1)
+                    {
+                        continue;
+                    }
+
+                    if (kind == FactKind.Number && FactCondition.TryNumber(c.Values[0], out var num))
+                    {
+                        if (c.Operator == ConditionOperator.AtLeast && (maxMinNumber is null || num > maxMinNumber))
+                        {
+                            maxMinNumber = num;
+                            maxMinNumberText = c.Values[0];
+                        }
+                        else if (c.Operator == ConditionOperator.AtMost && (minMaxNumber is null || num < minMaxNumber))
+                        {
+                            minMaxNumber = num;
+                            minMaxNumberText = c.Values[0];
+                        }
+                    }
+                    else if (kind == FactKind.Level && LevelIndex(levels, c.Values[0]) is { } idx)
+                    {
+                        if (c.Operator == ConditionOperator.AtLeast && (maxMinLevel is null || idx > maxMinLevel))
+                        {
+                            maxMinLevel = idx;
+                        }
+                        else if (c.Operator == ConditionOperator.AtMost && (minMaxLevel is null || idx < minMaxLevel))
+                        {
+                            minMaxLevel = idx;
+                        }
+                    }
+                }
+
+                if (maxMinNumber is not null && minMaxNumber is not null && maxMinNumber > minMaxNumber)
+                {
+                    Warn(where, $"Conditions on {group.Key} can never both be true (at least {maxMinNumberText} and at most {minMaxNumberText}).");
+                    continue;
+                }
+
+                if (maxMinLevel is not null && minMaxLevel is not null && maxMinLevel > minMaxLevel)
+                {
+                    Warn(where, $"Conditions on {group.Key} can never both be true (at least {levels[maxMinLevel.Value]} and at most {levels[minMaxLevel.Value]}).");
+                    continue;
+                }
+
+                var isConditions = list.Where(c => c.Operator == ConditionOperator.Is).ToList();
+                if (isConditions.Count == 0)
+                {
+                    continue;
+                }
+
+                var isNotValues = list.Where(c => c.Operator == ConditionOperator.IsNot).SelectMany(c => c.Values).ToList();
+                var anySatisfiable = isConditions[0].Values.Any(candidate =>
+                    isConditions.Skip(1).All(other => other.Values.Any(v => SameFactValue(candidate, v)))
+                    && !isNotValues.Any(v => SameFactValue(candidate, v))
+                    && (kind != FactKind.Number || !FactCondition.TryNumber(candidate, out var n) || ((maxMinNumber is null || n >= maxMinNumber) && (minMaxNumber is null || n <= minMaxNumber)))
+                    && (kind != FactKind.Level || LevelIndex(levels, candidate) is not { } li || ((maxMinLevel is null || li >= maxMinLevel) && (minMaxLevel is null || li <= minMaxLevel))));
+
+                if (!anySatisfiable)
+                {
+                    Warn(where, $"Conditions on {group.Key} contradict each other, so they can never all be true.");
+                }
+            }
+        }
+
+        private static int? LevelIndex(IReadOnlyList<string> levels, string value)
+        {
+            for (var i = 0; i < levels.Count; i++)
+            {
+                if (string.Equals(levels[i], value, StringComparison.OrdinalIgnoreCase))
+                {
+                    return i;
+                }
+            }
+
+            return null;
+        }
+
+        private static bool SameFactValue(string a, string b) =>
+            decimal.TryParse(a, NumberStyles.Float, CultureInfo.InvariantCulture, out var da)
+            && decimal.TryParse(b, NumberStyles.Float, CultureInfo.InvariantCulture, out var db)
+                ? da == db
+                : FactCondition.TryNumber(a, out var na) && FactCondition.TryNumber(b, out var nb)
+                    ? na == nb
+                    : string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
         private Dictionary<string, IReadOnlyList<string>> With(JsonElement e, PlaybookAction action, string where)
         {
@@ -430,6 +756,14 @@ public static partial class PlaybookReader
                 {
                     Error(where, $"emailTo \"{address}\" isn't an email address.");
                 }
+            }
+
+            if (action.Name == ActionNames.NotifyTeams
+                && values.TryGetValue(NotifyTeamsAction.MessageParameter, out var message)
+                && message.Count > 0
+                && ActionAlreadyDonePattern().IsMatch(message[0]))
+            {
+                Warn($"{where}, message", "A Teams card is sent even in DryRun, before approval, or when a target is protected. Don't say an action has already been taken; point analysts to the incident comment or approval card instead.");
             }
 
             foreach (var tag in values.GetValueOrDefault(TagIncidentAction.TagsParameter) ?? [])

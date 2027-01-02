@@ -324,6 +324,28 @@ public sealed class ReviewerTests : IDisposable
         Assert.Throws<CliException>(() => Reviewer.MergeBase(_root, "nonexistent-ref-xyz"));
     }
 
+    [Fact]
+    public void Review_surfaces_playbook_authoring_warnings_under_check_these_before_approving()
+    {
+        const string Steps = """
+            { "do": "revoke-sessions" },
+            { "do": "revoke-sessions", "when": { "fact": "user.riskLevel", "is": "high" } },
+            { "do": "notify-teams", "with": { "message": "{{user.name}} has been signed out." } }
+            """;
+        var repo = SetupRepo(new()
+        {
+            ["playbooks/noisy.json"] = Playbook("noisy", """{ "alertNameContains": ["travel", "impossible travel"] }""", Steps),
+        });
+
+        var text = Reviewer.Review(repo, ["playbooks/noisy.json"], _ => null, new PlaybookTester(_root));
+
+        Assert.Contains("### Check these before approving", text, StringComparison.Ordinal);
+        Assert.Contains("**noisy**: trigger: alertNameContains \"impossible travel\" is already covered by \"travel\".", text, StringComparison.Ordinal);
+        Assert.Contains("**noisy**: trigger: Steps act on accounts, but \"mustHave\" doesn't require \"account\".", text, StringComparison.Ordinal);
+        Assert.Contains("**noisy**: step 2 (revoke-sessions): This will never run because step 1 already runs revoke-sessions", text, StringComparison.Ordinal);
+        Assert.Contains("**noisy**: step 3 (notify-teams), message: A Teams card is sent even in DryRun", text, StringComparison.Ordinal);
+    }
+
     private string RunGit(params string[] args)
     {
         var psi = new ProcessStartInfo("git") { WorkingDirectory = _root, RedirectStandardOutput = true, RedirectStandardError = true };
