@@ -17,6 +17,8 @@
       <p>Describe what should happen when an incident arrives. Nothing here talks to your tenant, and nothing goes live until someone approves the pull request.</p>
     </div>
     <div class="row">
+      <label class="sr-only" for="recipe">Start from a recipe</label>
+      <select id="recipe" class="recipe-select" aria-label="Start from an everyday SOC recipe"></select>
       <button type="button" id="open">Open a playbook</button>
       <button type="button" id="reset">Start again</button>
       <input type="file" id="file" accept=".json,application/json" aria-label="Open a playbook JSON file" hidden>
@@ -61,6 +63,17 @@
         <h2>To fix</h2>
         <ul id="problems"></ul>
       </div>
+      <details class="card" id="sim-card">
+        <summary>Try an incident</summary>
+        <p class="hint">Preview what this playbook would do on a pretend incident, then save it as a test.</p>
+        <div id="sim-controls"></div>
+        <div id="sim-result" aria-live="polite"></div>
+        <div class="row">
+          <button type="button" id="sim-match" class="small">Match my trigger</button>
+          <button type="button" id="sim-clear-facts" class="small">Clear facts</button>
+          <button type="button" id="sim-save" class="small primary">Save as test</button>
+        </div>
+      </details>
       <div class="card">
         <h2>Test</h2>
         <p id="test-status" class="hint" role="status" aria-live="polite"></p>

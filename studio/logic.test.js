@@ -423,3 +423,133 @@ test('the tests it writes pass in the real engine', { skip: noEngine }, () => {
     fs.rmSync(dir, { recursive: true });
   }
 });
+
+test('starter recipes are valid, have distinct IDs, and never claim an action was already done', () => {
+  assert.ok(logic.RECIPES.length >= 6);
+  const ids = new Set();
+  for (const r of logic.RECIPES) {
+    assert.ok(r.id && r.title && r.category && r.summary, r.id);
+    assert.equal(ids.has(r.id), false, `duplicate recipe ${r.id}`);
+    ids.add(r.id);
+    assert.deepEqual(logic.problems(r.playbook), [], r.id);
+    for (const s of r.playbook.steps) {
+      if (s.do === 'notify-teams') {
+        assert.doesNotMatch(
+          s.with.message,
+          /\b(has|have|had|was|is|are) (now |already )?(been )?(signed out|isolated|disabled|blocked|quarantined|deleted|removed|revoked|contained)\b/i,
+          r.id,
+        );
+      }
+    }
+    const sim = logic.simulate(r.playbook, logic.defaultScenario(r.playbook));
+    assert.equal(sim.matched, true, r.id);
+    assert.ok(sim.automatic.length + sim.approval.length > 0, r.id);
+  }
+});
+
+test('simulator explains trigger misses, evaluates three-valued conditions, safety rules, and templates', () => {
+  // Trigger miss reasons:
+  const p = basePlaybook({
+    trigger: {
+      alertNameContains: ['ransomware'],
+      severity: ['High'],
+      products: ['Microsoft Defender for Endpoint'],
+      tactics: ['Impact'],
+      mustHave: ['device'],
+      tagged: ['prod'],
+      notTagged: ['ignore'],
+    },
+  });
+  const miss = logic.simulate(p, { alertName: 'Ordinary login', severity: 'Low', products: [], tactics: [], entities: [], tags: ['ignore'] });
+  assert.equal(miss.matched, false);
+  assert.ok(miss.triggerReasons.some(r => /excluded tag "ignore"/.test(r)));
+  assert.ok(miss.triggerReasons.some(r => /Alert name doesn't contain/.test(r)));
+  assert.ok(miss.triggerReasons.some(r => /Severity is Low/.test(r)));
+  assert.ok(miss.triggerReasons.some(r => /Missing required entity: device/.test(r)));
+
+  // Three-valued logic (not unknown = unknown; ifUnknown ask vs skip):
+  const condPb = basePlaybook({
+    steps: [
+      { do: 'revoke-sessions', when: { not: { fact: 'user.isAdmin', is: true } }, ifUnknown: 'ask', because: 'Check {{user.name}}' },
+      { do: 'tag-incident', when: { anyOf: [{ fact: 'user.riskLevel', is: 'high' }, { fact: 'time.businessHours', is: false }] }, with: { tags: ['urgent'] } },
+      { do: 'notify-teams', with: { message: 'Alert for {{user.name}} ({{user.department}})' } },
+    ],
+  });
+  const unk = logic.simulate(condPb, { alertName: 'Test', severity: 'High', entities: ['account'], given: { 'time.businessHours': false } });
+  assert.equal(unk.matched, true);
+  assert.deepEqual(unk.approval, ['revoke-sessions']);
+  assert.deepEqual(unk.automatic, ['tag-incident', 'notify-teams']);
+  assert.match(unk.steps[0].note, /user\.isAdmin isn't known/);
+  assert.equal(unk.steps[0].reason, 'Check alice@contoso.com');
+  assert.equal(unk.steps[2].detail, 'Alert for alice@contoso.com (unknown)');
+
+  // Built-in safety rules: block-indicator (IP always asks, TI file auto, non-TI file asks), soft-delete-email, close-incident:
+  const indPb = basePlaybook({ steps: [{ do: 'block-indicator' }] });
+  const ipSim = logic.simulate(indPb, { alertName: 'a', entities: ['ip'], given: { 'indicator.threatIntelMatch': true } });
+  assert.deepEqual(ipSim.approval, ['block-indicator']);
+  const fileNoTi = logic.simulate(indPb, { alertName: 'a', entities: ['file'], given: { 'indicator.threatIntelMatch': false } });
+  assert.deepEqual(fileNoTi.approval, ['block-indicator']);
+  const fileTi = logic.simulate(indPb, { alertName: 'a', entities: ['file'], given: { 'indicator.threatIntelMatch': true } });
+  assert.deepEqual(fileTi.automatic, ['block-indicator']);
+
+  const mailPb = basePlaybook({ steps: [{ do: 'soft-delete-email' }] });
+  assert.deepEqual(logic.simulate(mailPb, { alertName: 'a', entities: ['email'], given: { 'email.isMalicious': false } }).approval, ['soft-delete-email']);
+  assert.deepEqual(logic.simulate(mailPb, { alertName: 'a', entities: ['email'], given: { 'email.isMalicious': true } }).automatic, ['soft-delete-email']);
+
+  const closePb = basePlaybook({ steps: [{ do: 'close-incident', with: { classification: 'BenignPositive', comment: 'quiet' } }] });
+  assert.deepEqual(logic.simulate(closePb, { alertName: 'a', entities: ['account'], given: { 'incident.involvesProtectedIdentity': true } }).automatic, []);
+  assert.deepEqual(logic.simulate(closePb, { alertName: 'a', entities: ['account'], given: { 'incident.involvesProtectedIdentity': false } }).automatic, ['close-incident']);
+
+  // referencedFacts includes condition/safety facts and excludes derived incident facts:
+  const ref = logic.referencedFacts(condPb);
+  assert.ok(ref.includes('user.isAdmin'));
+  assert.ok(ref.includes('user.riskLevel'));
+  assert.ok(ref.includes('time.businessHours'));
+  assert.ok(ref.includes('user.department'));
+  assert.equal(ref.includes('user.name'), false);
+});
+
+test('every starter recipe and simulation-generated test passes in the real C# engine', { skip: noEngine }, () => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'studio-sim-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'playbooks'));
+    for (const r of logic.RECIPES) {
+      const scenario = logic.defaultScenario(r.playbook);
+      const positive = logic.testFromSimulation(r.playbook, scenario, 'Default recipe scenario');
+      assert.ok(positive, r.id);
+      const tests = [positive];
+      // Also generate a negative (runs: false) test when the trigger is narrowable.
+      if (!r.playbook.trigger.everyIncident) {
+        const negScenario = {
+          alertName: 'Unrelated benign heartbeat',
+          severity: r.playbook.trigger.severity?.includes('Informational') ? 'High' : 'Informational',
+          products: [],
+          tactics: [],
+          tags: r.playbook.trigger.notTagged ? [r.playbook.trigger.notTagged[0]] : [],
+          entities: [],
+          given: {},
+        };
+        const negative = logic.testFromSimulation(r.playbook, negScenario, 'Ignores unrelated incident');
+        assert.ok(negative && negative.expect.runs === false, r.id);
+        tests.push(negative);
+      }
+      fs.writeFileSync(path.join(dir, 'playbooks', `${r.id}.json`), logic.toJson({ ...r.playbook, tests }));
+    }
+
+    // Also verify all library playbooks simulated with defaultScenario match the real engine.
+    for (const [, p] of library) {
+      const sc = logic.defaultScenario(p);
+      const t = logic.testFromSimulation(p, sc, 'Simulated default');
+      if (!t) continue;
+      fs.writeFileSync(path.join(dir, 'playbooks', `lib-${p.id}.json`), logic.toJson({ ...p, id: `lib-${p.id}`, tests: [t] }));
+    }
+
+    try {
+      execFileSync(dotnet, [soarDll, 'check', '--root', dir], { encoding: 'utf8' });
+    } catch (e) {
+      assert.fail(e.stdout.split('\n').filter(l => !l.startsWith('ok')).join('\n'));
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
