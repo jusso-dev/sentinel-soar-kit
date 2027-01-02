@@ -160,6 +160,15 @@ public sealed class SimulatorTests : IDisposable
         var offItem = doc["matches"]!.AsArray().Single(m => (string?)m!["id"] == "three")!;
         Assert.False((bool)offItem["enabled"]!);
         Assert.Equal("Off", (string?)offItem["effectiveMode"]);
+        Assert.Equal("Execute", (string?)offItem["steps"]![0]!["execution"]);
+
+        // When the client overall mode is DryRun, previewing an Off playbook via --all preserves the DryRun cap.
+        Write("clients/beta/soar.config.json", Client("", mode: "DryRun"));
+        var dryPreview = Run(["match", "--root", _root, "--alert", "Odd travel", "--has", "account", "--client", "beta", "--all"]);
+        Assert.Equal(0, dryPreview.Code);
+        Assert.Contains("dry-run  revoke-sessions on alice@contoso.com", dryPreview.Out, StringComparison.Ordinal);
+        var dryJson = JsonNode.Parse(Run(["match", "--root", _root, "--alert", "Odd travel", "--has", "account", "--client", "beta", "--all", "--json"]).Out)!.AsObject();
+        Assert.Equal("DryRun", (string?)dryJson["matches"]![0]!["steps"]![0]!["execution"]);
     }
 
     [Fact]
@@ -194,6 +203,8 @@ public sealed class SimulatorTests : IDisposable
             "user.riskLevel=HIGH",
             "time.businessHours=false",
             "signIns.failures=12",
+            "incident.usersWhoClickedCount=1.0",
+            "incident.usersWhoOpenedCount=2.0",
             "user.roles=Global Administrator, Security Administrator",
             "user.department=",
             "user.jobTitle=null",
@@ -206,6 +217,8 @@ public sealed class SimulatorTests : IDisposable
         Assert.Equal("high", parsed["user.riskLevel"].Items[0]);
         Assert.Equal("false", parsed["time.businessHours"].Items[0]);
         Assert.Equal("12", parsed["signIns.failures"].Items[0]);
+        Assert.Equal("1", parsed["incident.usersWhoClickedCount"].Items[0]);
+        Assert.Equal("2", parsed["incident.usersWhoOpenedCount"].Items[0]);
         Assert.Equal(["Global Administrator", "Security Administrator"], parsed["user.roles"].Items);
         Assert.True(parsed["user.department"].Known);
         Assert.Empty(parsed["user.department"].Items);
@@ -219,6 +232,8 @@ public sealed class SimulatorTests : IDisposable
         Assert.Contains("Did you mean \"user.riskLevel\"?", Assert.Throws<CliException>(() => Simulator.ParseGiven(["user.riskLevl=high"])).Message, StringComparison.Ordinal);
         Assert.Contains("yes or no", Assert.Throws<CliException>(() => Simulator.ParseGiven(["time.businessHours=maybe"])).Message, StringComparison.Ordinal);
         Assert.Contains("is a number", Assert.Throws<CliException>(() => Simulator.ParseGiven(["signIns.failures=1e3"])).Message, StringComparison.Ordinal);
+        Assert.Contains("whole number", Assert.Throws<CliException>(() => Simulator.ParseGiven(["incident.usersWhoClickedCount=1.5"])).Message, StringComparison.Ordinal);
+        Assert.Contains("whole number", Assert.Throws<CliException>(() => Simulator.ParseGiven(["incident.usersWhoOpenedCount=-1"])).Message, StringComparison.Ordinal);
         Assert.Contains("none, low, medium or high", Assert.Throws<CliException>(() => Simulator.ParseGiven(["user.riskLevel=severe"])).Message, StringComparison.Ordinal);
         Assert.Contains("ip, domain, url or file", Assert.Throws<CliException>(() => Simulator.ParseGiven(["indicator.type=hash"])).Message, StringComparison.Ordinal);
         Assert.Contains("whole number", Assert.Throws<CliException>(() => Simulator.ParseGiven(["lookup.refused.rows=-1"])).Message, StringComparison.Ordinal);

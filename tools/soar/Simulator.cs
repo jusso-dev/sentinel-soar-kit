@@ -209,7 +209,7 @@ internal static partial class Simulator
 
         if (given.Count == 0 && displayed.Any(m => m.Plan.Notes.Count > 0 || m.Playbook.Lookups.Count > 0 || m.Playbook.Steps.Any(s => s.When is not null)))
         {
-            output.WriteLine("\nNothing was looked up, so enrichment and lookup facts count as unknown here. Pass --given fact=value to simulate values.");
+            output.WriteLine("\nNothing was looked up, so enrichment and lookup facts count as unknown here (accounts are treated as non-protected unless --given incident.involvesProtectedIdentity=true|null is passed). Pass --given fact=value to simulate values.");
         }
 
         return 0;
@@ -390,6 +390,17 @@ internal static partial class Simulator
 
         if (fact.Kind == FactKind.Number)
         {
+            if (fact.Name is "incident.usersWhoClickedCount" or "incident.usersWhoOpenedCount")
+            {
+                if (!decimal.TryParse(valueText, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var whole)
+                    || whole < 0 || decimal.Truncate(whole) != whole || whole > int.MaxValue)
+                {
+                    throw new CliException($"{fact.Name} must be a whole number (0 or more), not \"{valueText}\".");
+                }
+
+                return FactValue.Number((int)whole);
+            }
+
             if (!double.TryParse(valueText, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var num) || !double.IsFinite(num))
             {
                 throw new CliException($"{fact.Name} is a number, not \"{valueText}\".");
@@ -674,7 +685,7 @@ internal static partial class Simulator
         else
         {
             // When previewing an Off playbook via --all, show what it would do in Enforce.
-            var previewMode = mode == SoarMode.Off ? SoarMode.Enforce : mode;
+            var previewMode = mode == SoarMode.Off ? ModePolicy.Cap(SoarMode.Enforce, client?.Mode) : mode;
             foreach (var s in m.Plan.Steps)
             {
                 var verb = ModePolicy.Resolve(previewMode, s.Mode) switch
@@ -800,7 +811,7 @@ internal static partial class Simulator
     private static JsonObject MatchToJson(MatchResult m, ClientFile? client)
     {
         var mode = client is null ? SoarMode.Enforce : m.Entry.EffectiveMode;
-        var previewMode = mode == SoarMode.Off ? SoarMode.Enforce : mode;
+        var previewMode = mode == SoarMode.Off ? ModePolicy.Cap(SoarMode.Enforce, client?.Mode) : mode;
         var obj = new JsonObject
         {
             ["id"] = m.Playbook.Id,
