@@ -137,4 +137,74 @@ public sealed class ExplainerTests
         Assert.Equal("a or b", Explainer.Or(["a", "b"]));
         Assert.Equal("a, b or c", Explainer.Or(["a", "b", "c"]));
     }
+
+    [Fact]
+    public void Explain_lists_hidden_lookups_licences_enrichment_sources_and_safety_rules()
+    {
+        var def = new PlaybookDefinition
+        {
+            Id = "comprehensive",
+            Name = "Comprehensive",
+            Description = "Checks licences and safety nets.",
+            Owner = "SecOps",
+            Trigger = new PlaybookTrigger { AlertNameContains = ["phish"], MustHave = ["account", "device", "email"] },
+            Lookups = [new("hiddenAudit", LookupSource.Defender, "DeviceEvents", TimeSpan.FromHours(12), Show: false)],
+            Steps =
+            [
+                new(ActionNames.ConfirmCompromised, PlaybookActions.Accounts,
+                    new FactCondition("user.riskLevel", FactKind.Level, FactScope.User, PlaybookFacts.RiskLevels, ConditionOperator.AtLeast, ["medium"]),
+                    StepApproval.Automatic, WhenUnknown.Skip, "risk", new Dictionary<string, IReadOnlyList<string>>()),
+                new(ActionNames.IsolateDevice, PlaybookActions.Devices, null, StepApproval.Required, WhenUnknown.Skip, "device", new Dictionary<string, IReadOnlyList<string>>()),
+                new(ActionNames.QuarantineFile, PlaybookActions.Files, null, StepApproval.Required, WhenUnknown.Skip, "file", new Dictionary<string, IReadOnlyList<string>>()),
+                new(ActionNames.BlockIndicator, PlaybookActions.Indicators, null, StepApproval.Automatic, WhenUnknown.Skip, "ioc", new Dictionary<string, IReadOnlyList<string>>()),
+                new(ActionNames.SoftDeleteEmail, PlaybookActions.Emails, null, StepApproval.Automatic, WhenUnknown.Skip, "mail", new Dictionary<string, IReadOnlyList<string>>()),
+                new(ActionNames.RevokeSessions, PlaybookActions.UsersWhoClicked, null, StepApproval.Automatic, WhenUnknown.Skip, "click", new Dictionary<string, IReadOnlyList<string>>()),
+                new(ActionNames.DeleteInboxRule, PlaybookActions.InboxRules, null, StepApproval.Required, WhenUnknown.Skip, "rule", new Dictionary<string, IReadOnlyList<string>>()),
+                new(ActionNames.CloseIncident, PlaybookActions.Incident, null, StepApproval.Automatic, WhenUnknown.Skip, "close",
+                    new Dictionary<string, IReadOnlyList<string>> { [CloseIncidentAction.ClassificationParameter] = ["BenignPositive"] }),
+            ],
+        };
+
+        var md = Explainer.Explain(def);
+
+        Assert.Contains("used in conditions only, not shown in comments", md, StringComparison.Ordinal);
+        Assert.Contains("**Needs**", md, StringComparison.Ordinal);
+        Assert.Contains("Entra ID P2", md, StringComparison.Ordinal);
+        Assert.Contains("Microsoft Defender for Endpoint (Plan 2)", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("Plan 1+", md, StringComparison.Ordinal);
+        Assert.Contains("Microsoft Defender for Office 365 (Plan 2)", md, StringComparison.Ordinal);
+        Assert.Contains("Enrichment data:", md, StringComparison.Ordinal);
+        Assert.Contains("inbox rules", md, StringComparison.Ordinal);
+        Assert.Contains("threat intel", md, StringComparison.Ordinal);
+
+        Assert.Contains("**Built-in safety rules**", md, StringComparison.Ordinal);
+        Assert.Contains("Protected accounts and devices are never acted on", md, StringComparison.Ordinal);
+        Assert.Contains("Never closes an incident involving a protected identity.", md, StringComparison.Ordinal);
+        Assert.Contains("Indicator blocking runs automatically only for URLs or file hashes", md, StringComparison.Ordinal);
+        Assert.Contains("Email soft-delete runs automatically only when Defender marks the email malicious", md, StringComparison.Ordinal);
+        Assert.Contains("Can undo via `respond-undo`: confirm-compromised, isolate-device, block-indicator, soft-delete-email.", md, StringComparison.Ordinal);
+        Assert.Contains("Not automatically reversible: quarantine-file, delete-inbox-rule.", md, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Explain_omits_needs_and_safety_sections_for_simple_notify_playbook()
+    {
+        var def = new PlaybookDefinition
+        {
+            Id = "simple-notify",
+            Name = "Simple notify",
+            Description = "Posts a card.",
+            Owner = "SecOps",
+            Trigger = new PlaybookTrigger { Severity = [IncidentSeverity.High] },
+            Steps =
+            [
+                new(ActionNames.NotifyTeams, PlaybookActions.Incident, null, StepApproval.Automatic, WhenUnknown.Skip, "notify",
+                    new Dictionary<string, IReadOnlyList<string>> { [NotifyTeamsAction.MessageParameter] = ["High alert"] }),
+            ],
+        };
+
+        var md = Explainer.Explain(def);
+        Assert.DoesNotContain("**Needs**", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("**Built-in safety rules**", md, StringComparison.Ordinal);
+    }
 }

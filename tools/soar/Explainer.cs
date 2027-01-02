@@ -25,7 +25,8 @@ internal static class Explainer
             sb.AppendLine().AppendLine("**Looks up**").AppendLine();
             foreach (var l in p.Lookups)
             {
-                sb.AppendLine(CultureInfo.InvariantCulture, $"- `{l.Name}`: a KQL query over the last {Hours(l.Lookback)} in {(l.Source == LookupSource.Defender ? "Defender Advanced Hunting" : "Sentinel")}");
+                var visibility = l.Show ? "" : " (used in conditions only, not shown in comments)";
+                sb.AppendLine(CultureInfo.InvariantCulture, $"- `{l.Name}`: a KQL query over the last {Hours(l.Lookback)} in {(l.Source == LookupSource.Defender ? "Defender Advanced Hunting" : "Sentinel")}{visibility}");
             }
         }
 
@@ -35,6 +36,26 @@ internal static class Explainer
             sb.AppendLine(CultureInfo.InvariantCulture, $"{i + 1}. {Step(p.Steps[i])}");
         }
 
+        var needs = Needs(p).ToList();
+        if (needs.Count > 0)
+        {
+            sb.AppendLine().AppendLine("**Needs**").AppendLine();
+            foreach (var line in needs)
+            {
+                sb.AppendLine(CultureInfo.InvariantCulture, $"- {line}");
+            }
+        }
+
+        var safety = SafetyRules(p).ToList();
+        if (safety.Count > 0)
+        {
+            sb.AppendLine().AppendLine("**Built-in safety rules**").AppendLine();
+            foreach (var line in safety)
+            {
+                sb.AppendLine(CultureInfo.InvariantCulture, $"- {line}");
+            }
+        }
+
         sb.AppendLine().Append(CultureInfo.InvariantCulture, $"After {p.MaxRunsPerHour} runs in an hour, everything needs approval.");
         if (p.ApprovalTimeout is { } t)
         {
@@ -42,6 +63,104 @@ internal static class Explainer
         }
 
         return sb.AppendLine().ToString();
+    }
+
+    /// <summary>Licences and enrichment data sources this playbook relies on.</summary>
+    public static IEnumerable<string> Needs(PlaybookDefinition p)
+    {
+        ArgumentNullException.ThrowIfNull(p);
+        var sources = PlaybookPlanner.SourcesFor(p);
+        var facts = p.Steps.SelectMany(s => (s.When?.Facts ?? [])
+            .Concat(PlaybookText.Placeholders(s.Because))
+            .Concat(s.With.Values.SelectMany(v => v).SelectMany(PlaybookText.Placeholders)))
+            .ToHashSet(StringComparer.Ordinal);
+        var actions = p.Steps.Select(s => s.Do).ToHashSet(StringComparer.Ordinal);
+        var targets = p.Steps.Select(s => s.To).ToHashSet();
+
+        var licences = new List<string>();
+        if (actions.Contains(ActionNames.ConfirmCompromised) || facts.Any(f => f.StartsWith("user.risk", StringComparison.Ordinal)))
+        {
+            licences.Add("Entra ID P2");
+        }
+
+        var needsMdeP2 = sources.Contains(SourceNames.Files)
+            || facts.Contains("incident.usersWhoOpenedCount")
+            || targets.Contains(PlaybookActions.UsersWhoOpened)
+            || p.Lookups.Any(l => l.Source == LookupSource.Defender);
+        var needsMdeP1 = sources.Contains(SourceNames.Devices)
+            || actions.Any(a => a is ActionNames.IsolateDevice or ActionNames.RestrictAppExecution or ActionNames.RunAvScan or ActionNames.CollectPackage or ActionNames.QuarantineFile or ActionNames.BlockIndicator);
+        if (needsMdeP2)
+        {
+            licences.Add("Microsoft Defender for Endpoint (Plan 2)");
+        }
+        else if (needsMdeP1)
+        {
+            licences.Add("Microsoft Defender for Endpoint (Plan 1+)");
+        }
+
+        var needsMdoP2 = facts.Contains("incident.usersWhoClickedCount") || targets.Contains(PlaybookActions.UsersWhoClicked);
+        var needsMdo = sources.Contains(SourceNames.Email) || actions.Contains(ActionNames.SoftDeleteEmail);
+        if (needsMdoP2)
+        {
+            licences.Add("Microsoft Defender for Office 365 (Plan 2)");
+        }
+        else if (needsMdo)
+        {
+            licences.Add("Microsoft Defender for Office 365");
+        }
+
+        if (licences.Count > 0)
+        {
+            yield return $"Licences: {string.Join(", ", licences)}";
+        }
+
+        if (sources.Count > 0)
+        {
+            yield return $"Enrichment data: {string.Join(", ", sources.Order(StringComparer.Ordinal))}";
+        }
+    }
+
+    /// <summary>Hard-coded safety rules and undo capabilities that apply to this playbook's steps.</summary>
+    public static IEnumerable<string> SafetyRules(PlaybookDefinition p)
+    {
+        ArgumentNullException.ThrowIfNull(p);
+        if (p.Steps.Any(s => s.To.Scope is FactScope.User or FactScope.Device))
+        {
+            yield return "Protected accounts and devices are never acted on, and fan-out caps apply.";
+        }
+
+        if (p.Steps.Any(s => s.Do == ActionNames.CloseIncident))
+        {
+            yield return "Never closes an incident involving a protected identity.";
+        }
+
+        if (p.Steps.Any(s => s.Do == ActionNames.BlockIndicator))
+        {
+            yield return "Indicator blocking runs automatically only for URLs or file hashes matching threat intelligence; IPs, domains and unmatched indicators always ask for approval, and allowlisted or shared-service targets are refused.";
+        }
+
+        if (p.Steps.Any(s => s.Do == ActionNames.SoftDeleteEmail))
+        {
+            yield return "Email soft-delete runs automatically only when Defender marks the email malicious; anything else asks for approval.";
+        }
+
+        var undoable = p.Steps.Select(s => s.Do)
+            .Distinct(StringComparer.Ordinal)
+            .Where(d => PlaybookActions.TryGet(d, out var a) && a.CanUndo)
+            .ToList();
+        if (undoable.Count > 0)
+        {
+            yield return $"Can undo via `respond-undo`: {string.Join(", ", undoable)}.";
+        }
+
+        var irreversible = p.Steps.Select(s => s.Do)
+            .Distinct(StringComparer.Ordinal)
+            .Where(d => d is ActionNames.DeleteInboxRule or ActionNames.QuarantineFile)
+            .ToList();
+        if (irreversible.Count > 0)
+        {
+            yield return $"Not automatically reversible: {string.Join(", ", irreversible)}.";
+        }
     }
 
     public static IEnumerable<string> Trigger(PlaybookTrigger t)
