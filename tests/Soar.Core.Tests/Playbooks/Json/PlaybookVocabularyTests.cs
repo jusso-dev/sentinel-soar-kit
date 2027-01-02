@@ -402,18 +402,53 @@ public class PlaybookVocabularyTests
         var failedDetections = bareUser with { Enrichment = bareUser.Enrichment! with { Notes = ["Risk detections unavailable (HttpRequestException)."] } };
         Assert.False(PlaybookFacts.Read("user.riskDetectionTypes", new FactContext(failedDetections, p2On) { Account = account }).Known);
 
-        // device.onVpn: unknown when vpnRanges isn't configured, false when configured and not on VPN, true when VpnAddress is set.
-        var offVpnDevice = new IncidentContext
+        // device.onVpn: unknown when OnVpn isn't checked (no vpnRanges or no valid IPs), false when checked and off VPN, true when VpnAddress is set.
+        var uncheckedDevice = new IncidentContext
         {
             IncidentArmId = "x",
             Hosts = [host],
             Enrichment = new IncidentEnrichment { Sources = [SourceNames.Devices], Devices = [new(Kit.Workstation, "ws-0042", "Windows11", "Low", "Low", "Active", null, [])] },
         };
-        Assert.False(PlaybookFacts.Read("device.onVpn", new FactContext(offVpnDevice, new SoarOptions()) { Host = host }).Known);
         var withVpnConfig = new SoarOptions { Enrichment = new EnrichmentOptions { VpnRanges = ["10.8.0.0/24"] } };
-        Assert.Equal("false", PlaybookFacts.Read("device.onVpn", new FactContext(offVpnDevice, withVpnConfig) { Host = host }).Display);
+        Assert.False(PlaybookFacts.Read("device.onVpn", new FactContext(uncheckedDevice, withVpnConfig) { Host = host }).Known);
+        var checkedOffVpn = uncheckedDevice with
+        {
+            Enrichment = uncheckedDevice.Enrichment! with { Devices = [uncheckedDevice.Enrichment.Devices[0] with { OnVpn = false }] },
+        };
+        Assert.Equal("false", PlaybookFacts.Read("device.onVpn", new FactContext(checkedOffVpn, withVpnConfig) { Host = host }).Display);
 
-        // email.authPassed: unknown when auth is missing, true when passed, false if any matching row failed.
+        // signIns.apps fails closed when ApplicationsTruncated is true.
+        var truncApps = new IncidentContext
+        {
+            IncidentArmId = "x",
+            Accounts = [account],
+            Enrichment = new IncidentEnrichment
+            {
+                Sources = [SourceNames.SignIns],
+                SignInsFor = [Kit.AliceUpn],
+                SignIns = [new(Kit.AliceUpn, 20, 0, ["AU"], [], ["Microsoft Teams"], DateTimeOffset.UnixEpoch) { ApplicationsTruncated = true }],
+            },
+        };
+        Assert.False(PlaybookFacts.Read("signIns.apps", new FactContext(truncApps, new SoarOptions()) { Account = account }).Known);
+
+        // user.riskDetectionTypes uses AllRiskDetectionTypes so types beyond the 10-item presentation cap are kept.
+        var manyDetections = new IncidentContext
+        {
+            IncidentArmId = "x",
+            Accounts = [account],
+            Enrichment = new IncidentEnrichment
+            {
+                Sources = [SourceNames.Users],
+                Users = [new(Kit.AliceId, Kit.AliceUpn, "Alice", null, null, true, "high", [])
+                {
+                    RiskDetections = [new RiskDetection("anonymizedIPAddress", "medium", "atRisk", DateTimeOffset.UnixEpoch, null, null)],
+                    AllRiskDetectionTypes = ["anonymizedIPAddress", "leakedCredentials"],
+                }],
+            },
+        };
+        Assert.Equal("anonymizedIPAddress, leakedCredentials", PlaybookFacts.Read("user.riskDetectionTypes", new FactContext(manyDetections, p2On) { Account = account }).Display);
+
+        // email.authPassed: unknown when auth is missing, unknown if any matching copy lacks auth or copies are truncated/unread, false if any copy failed.
         var unknownAuth = new IncidentContext
         {
             IncidentArmId = "x",
@@ -421,12 +456,40 @@ public class PlaybookVocabularyTests
             Enrichment = new IncidentEnrichment { Sources = [SourceNames.Email], Email = new EmailEnrichment { Copies = [copy1] } },
         };
         Assert.False(PlaybookFacts.Read("email.authPassed", new FactContext(unknownAuth, new SoarOptions()) { Mail = mail }).Known);
+        var mixedMissingAuth = unknownAuth with
+        {
+            Enrichment = unknownAuth.Enrichment! with
+            {
+                Email = new EmailEnrichment
+                {
+                    Copies =
+                    [
+                        new EmailCopy("m1", Kit.AliceUpn, null, "s", [], "Inbox", new EmailAuthResult("pass", "pass", "pass", "pass"), null, false),
+                        copy1,
+                    ],
+                },
+            },
+        };
+        Assert.False(PlaybookFacts.Read("email.authPassed", new FactContext(mixedMissingAuth, new SoarOptions()) { Mail = mail }).Known);
+        var truncatedPassAuth = unknownAuth with
+        {
+            Enrichment = unknownAuth.Enrichment! with
+            {
+                Email = new EmailEnrichment
+                {
+                    CopiesTruncated = true,
+                    Copies = [new EmailCopy("m1", Kit.AliceUpn, null, "s", [], "Inbox", new EmailAuthResult("pass", "pass", "pass", "pass"), null, false)],
+                },
+            },
+        };
+        Assert.False(PlaybookFacts.Read("email.authPassed", new FactContext(truncatedPassAuth, new SoarOptions()) { Mail = mail }).Known);
         var failedAuth = unknownAuth with
         {
             Enrichment = unknownAuth.Enrichment! with
             {
                 Email = new EmailEnrichment
                 {
+                    CopiesTruncated = true,
                     Copies =
                     [
                         new EmailCopy("m1", Kit.AliceUpn, null, "s", [], "Inbox", new EmailAuthResult("pass", "pass", "pass", "pass"), null, false),

@@ -218,7 +218,7 @@ public static class PlaybookFacts
         List("signIns.countries", FactScope.User, SourceNames.SignIns, "Countries the user signed in from in the last 7 days (two-letter codes).", "AU",
             c => SignIn(c, s => FactValue.List(s.Countries), FactValue.List([]))),
         List("signIns.apps", FactScope.User, SourceNames.SignIns, "Applications the user signed into in the last 7 days.", "Microsoft Teams",
-            c => SignIn(c, s => FactValue.List(s.Applications), FactValue.List([]))),
+            c => SignIn(c, s => s.ApplicationsTruncated ? FactValue.Unknown : FactValue.List(s.Applications), FactValue.List([]))),
 
         Text("device.name", FactScope.Device, null, "The device's name.", "ws-0042.corp.contoso.com",
             c => FactValue.TextOrUnknown(FirstNonBlank(c.Host?.HostName, c.Device?.ComputerDnsName, c.Host?.MachineId))),
@@ -236,8 +236,8 @@ public static class PlaybookFacts
             c => c.Device is { } d ? FactValue.List(d.Tags) : FactValue.Unknown),
         YesNo("device.onVpn", FactScope.Device, SourceNames.Devices, "The device's address is inside the client's VPN ranges (soar.config.json, enrichment.vpnRanges).",
             c => c.Device is not { } d ? FactValue.Unknown
-                : d.VpnAddress is not null ? FactValue.YesNo(true)
-                : c.Config.Enrichment.VpnRanges is { Count: > 0 } ? FactValue.YesNo(false)
+                : d.VpnAddress is not null || d.OnVpn == true ? FactValue.YesNo(true)
+                : d.OnVpn == false ? FactValue.YesNo(false)
                 : FactValue.Unknown),
 
         Level("indicator.type", FactScope.Indicator, null, "What the indicator is: ip, domain, url or file.", "file", [],
@@ -257,7 +257,7 @@ public static class PlaybookFacts
             c => Threats(c) is { } threats ? FactValue.List(threats) : FactValue.Unknown),
         YesNo("email.isMalicious", FactScope.Email, SourceNames.Email, "Defender says the email is phishing or malware.",
             c => Threats(c) is { } threats ? FactValue.YesNo(threats.Any(DecisionEngine.MaliciousThreats.Contains)) : FactValue.Unknown),
-        YesNo("email.authPassed", FactScope.Email, SourceNames.Email, "SPF, DKIM, DMARC and composite authentication passed on the email, with no failures.",
+        YesNo("email.authPassed", FactScope.Email, SourceNames.Email, "At least one of SPF, DKIM, DMARC or composite authentication passed on the email, with no failures (and composite authentication passed when present).",
             EmailAuthPassed),
     ];
 
@@ -356,9 +356,11 @@ public static class PlaybookFacts
             return FactValue.Unknown;
         }
 
-        if (u.RiskDetections.Count > 0)
+        var types = u.AllRiskDetectionTypes
+            ?? [.. u.RiskDetections.Select(d => d.Type).Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.OrdinalIgnoreCase)];
+        if (types.Count > 0)
         {
-            return FactValue.List(u.RiskDetections.Select(d => d.Type).Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.OrdinalIgnoreCase));
+            return FactValue.List(types);
         }
 
         // Empty list only means "none" when P2 is licensed and the detection lookup didn't fail.
@@ -368,19 +370,42 @@ public static class PlaybookFacts
 
     private static FactValue EmailAuthPassed(FactContext c)
     {
-        if (c.Mail is not { } mail)
+        if (c.Mail is not { } mail || c.Enrichment?.Email is not { } email)
         {
             return FactValue.Unknown;
         }
 
-        var rows = (c.Enrichment?.Email?.Copies ?? [])
-            .Where(x => string.Equals(x.NetworkMessageId, mail.NetworkMessageId, StringComparison.OrdinalIgnoreCase)
-                && (!string.IsNullOrWhiteSpace(x.Authentication.Spf)
-                    || !string.IsNullOrWhiteSpace(x.Authentication.Dkim)
-                    || !string.IsNullOrWhiteSpace(x.Authentication.Dmarc)
-                    || !string.IsNullOrWhiteSpace(x.Authentication.CompAuth)))
+        var rows = email.Copies
+            .Where(x => string.Equals(x.NetworkMessageId, mail.NetworkMessageId, StringComparison.OrdinalIgnoreCase))
             .ToList();
-        return rows.Count == 0 ? FactValue.Unknown : FactValue.YesNo(rows.All(r => r.Authentication.Passed));
+        if (rows.Count == 0)
+        {
+            return FactValue.Unknown;
+        }
+
+        var anyMissingAuth = false;
+        foreach (var row in rows)
+        {
+            var a = row.Authentication;
+            var hasAuth = !string.IsNullOrWhiteSpace(a.Spf)
+                || !string.IsNullOrWhiteSpace(a.Dkim)
+                || !string.IsNullOrWhiteSpace(a.Dmarc)
+                || !string.IsNullOrWhiteSpace(a.CompAuth);
+            if (!hasAuth)
+            {
+                anyMissingAuth = true;
+                continue;
+            }
+
+            if (!a.Passed)
+            {
+                return FactValue.YesNo(false);
+            }
+        }
+
+        return anyMissingAuth || email.CopiesTruncated || email.UnreadCopies > 0
+            ? FactValue.Unknown
+            : FactValue.YesNo(true);
     }
 
     /// <summary>

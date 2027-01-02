@@ -151,6 +151,7 @@ public sealed class UserEnrichmentSource(IUserProfileClient profiles, IUserDirec
                 profile.JobTitle, profile.AccountEnabled, risk, [.. roles.Select(RoleNames.For).Order(StringComparer.Ordinal)])
             {
                 RiskDetections = [.. detections.Take(MaxDetections)],
+                AllRiskDetectionTypes = [.. detections.Select(d => d.Type).Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.OrdinalIgnoreCase)],
             });
         }
 
@@ -186,9 +187,16 @@ public sealed class SignInEnrichmentSource(IHuntingClient hunting, Microsoft.Ext
         var upns = all.Take(Math.Max(1, config.MaxEntities)).ToList();
         var query = HuntingQueries.SignIns(config.SignInTable, upns, config.SignInLookback);
         var rows = await hunting.QueryAsync(query, config.SignInLookback, ct).ConfigureAwait(false);
-        var summaries = rows.Select(r => new SignInSummary(
-            r.Str("upn") ?? "", r.Int("SignIns"), r.Int("Failures"),
-            r.Strings("Countries"), r.Strings("IpAddresses"), r.Strings("Applications"), r.Date("LastSignIn")))
+        var summaries = rows.Select(r =>
+            {
+                var apps = r.Strings("Applications");
+                return new SignInSummary(
+                    r.Str("upn") ?? "", r.Int("SignIns"), r.Int("Failures"),
+                    r.Strings("Countries"), r.Strings("IpAddresses"), apps, r.Date("LastSignIn"))
+                {
+                    ApplicationsTruncated = r.Int("ApplicationCount") > apps.Count,
+                };
+            })
             .Where(s => EntityValidator.IsUpn(s.UserPrincipalName))
             .ToList();
         return incident.With(e => e with
@@ -222,15 +230,20 @@ public sealed class DeviceEnrichmentSource(IDefenderClient defender, Microsoft.E
     {
         var devices = new List<DeviceEnrichment>();
         var max = Math.Max(1, options.CurrentValue.Enrichment.MaxEntities);
+        var vpnRanges = options.CurrentValue.Enrichment.VpnRanges;
         var known = incident.Hosts.Where(h => h.MachineId is not null).ToList();
         foreach (var host in known.Take(max))
         {
             var m = await defender.GetMachineAsync(host.MachineId!, ct).ConfigureAwait(false);
             if (m is not null)
             {
+                var validIps = m.IpAddresses.Append(m.LastIpAddress).Where(EntityValidator.IsIpAddress).ToList();
+                var vpnAddress = validIps.FirstOrDefault(ip => OnVpn(ip, vpnRanges));
+                bool? onVpn = vpnAddress is not null ? true : vpnRanges is { Count: > 0 } && validIps.Count > 0 ? false : null;
                 devices.Add(new DeviceEnrichment(m.Id, m.ComputerDnsName, m.OsPlatform, m.RiskScore, m.ExposureLevel, m.HealthStatus, m.RbacGroupName, m.MachineTags)
                 {
-                    VpnAddress = m.IpAddresses.Append(m.LastIpAddress).FirstOrDefault(ip => OnVpn(ip, options.CurrentValue.Enrichment.VpnRanges)),
+                    VpnAddress = vpnAddress,
+                    OnVpn = onVpn,
                 });
             }
         }

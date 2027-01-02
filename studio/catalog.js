@@ -1022,7 +1022,7 @@ globalThis.SOAR_CATALOG = {
       "kind": "YesNo",
       "scope": "Email",
       "source": "email",
-      "description": "SPF, DKIM, DMARC and composite authentication passed on the email, with no failures.",
+      "description": "At least one of SPF, DKIM, DMARC or composite authentication passed on the email, with no failures (and composite authentication passed when present).",
       "example": "true",
       "levels": []
     }

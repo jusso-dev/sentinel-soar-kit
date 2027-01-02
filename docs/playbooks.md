@@ -302,7 +302,7 @@ The JSON chooses actions. It can't switch off the kit's own rules, which are in 
 | `email.subject` | text | The email's subject. |
 | `email.threats` | list | Defender's verdicts on the email, for example Phish or Malware. |
 | `email.isMalicious` | yes or no | Defender says the email is phishing or malware. |
-| `email.authPassed` | yes or no | SPF, DKIM, DMARC and composite authentication passed on the email, with no failures. |
+| `email.authPassed` | yes or no | At least one of SPF, DKIM, DMARC or composite authentication passed on the email, with no failures (and composite authentication passed when present). |
 
 ## Check it on your own computer
 
