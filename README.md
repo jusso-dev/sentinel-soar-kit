@@ -65,7 +65,7 @@ To run the whole Function app locally with no tenant, see [Run with Aspire](docs
 | Area | Where | Notes |
 |---|---|---|
 | Response actions | `src/Soar.Core/Actions` | Revoke sessions, disable user, confirm compromised, force password change, isolate device, AV scan, collect package, block indicator, soft delete email, delete inbox rule, revoke OAuth grant, restrict app execution, quarantine file, add a task, tag, assign, set severity, close incident, notify Teams. Undo where the API allows. |
-| JSON playbooks | `playbooks/`, `src/Soar.Core/Playbooks` | 14 ready to use. 40 facts for conditions, your own KQL lookups, tests in the file, a mode for each client, a runs-per-hour limit. |
+| JSON playbooks | `playbooks/`, `src/Soar.Core/Playbooks` | 19 ready to use. 40 facts for conditions, your own KQL lookups, tests in the file, a mode for each client, a runs-per-hour limit. |
 | GitOps and updates | `.github/workflows`, `scripts/` | Publish playbooks in about a minute, deploy on merge, update pull requests with waiting time and pilot-first rollout, changes by issue form, plain-English pull request reviews, kill switch button. |
 | Playbook builder | `studio/` | A form that writes the JSON, explains it, checks it and writes a test. Runs from disk; sends nothing. |
 | Workbook | `infra/workbooks` | What was done, by whom, how fast, what was refused, and what's ready to leave DryRun. |

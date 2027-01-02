@@ -4,6 +4,10 @@ What changes for the people who run the kit. The newest release comes first. A r
 
 ## Unreleased
 
+### Added
+
+- Four ready-to-use everyday SOC playbooks in `playbooks/`: `defender-tampering` (Defender AV/sensor tampering), `mfa-method-tampering` (suspicious MFA or security-info changes, with an Entra `AuditLogs` lookup), `anonymous-ip-signin` (Tor and anonymous proxy sign-ins, with a `SigninLogs` summary lookup), and `impossible-travel` (impossible and atypical travel).
+
 ### Fixed
 
 - Related incidents missed alerts whose account had no Entra object ID. Since 1 July 2026 Microsoft Sentinel stores an analytics rule's account as the part before the @ in `Name`, with the domain in `UPNSuffix`, so those accounts never matched. Related incidents now compare every identifier on an alert's entities, including `Name@UPNSuffix` and the new `UserPrincipalName` field.

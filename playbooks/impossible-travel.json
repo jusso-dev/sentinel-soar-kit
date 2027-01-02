@@ -1,0 +1,75 @@
+{
+  "$schema": "../schemas/playbook.schema.json",
+  "id": "impossible-travel",
+  "name": "Impossible or atypical travel",
+  "description": "Sign-ins from two distant places too quickly to travel between them. Often a VPN or mobile carrier, sometimes stolen credentials. Signs out risky or multi-country accounts straight away, and asks a person for the rest.",
+  "owner": "SOC team",
+  "trigger": {
+    "alertNameContains": ["impossible travel", "atypical travel"],
+    "mustHave": ["account"]
+  },
+  "steps": [
+    {
+      "do": "revoke-sessions",
+      "when": {
+        "anyOf": [
+          { "fact": "user.riskLevel", "atLeast": "medium" },
+          { "fact": "signIns.countryCount", "atLeast": 3 }
+        ]
+      },
+      "because": "Impossible or atypical travel for {{user.name}} (risk: {{user.riskLevel}}, countries: {{signIns.countries}})"
+    },
+    {
+      "do": "revoke-sessions",
+      "approval": "required",
+      "because": "Impossible or atypical travel for {{user.name}} — check whether a VPN or mobile carrier explains the locations"
+    },
+    {
+      "do": "force-password-change",
+      "when": { "fact": "user.riskLevel", "is": "high" },
+      "because": "{{user.name}} is high risk alongside impossible or atypical travel"
+    },
+    {
+      "do": "add-incident-task",
+      "with": {
+        "title": "Verify travel and sign-in locations",
+        "description": "Check recent countries ({{signIns.countries}}) and IPs for {{user.name}}. Rule out VPN or mobile carrier hops; if the sign-in wasn't theirs, check MFA methods and inbox rules."
+      }
+    },
+    {
+      "do": "notify-teams",
+      "when": { "fact": "user.riskLevel", "is": "high" },
+      "with": { "message": "High-risk impossible or atypical travel alert for {{user.name}} (countries: {{signIns.countries}}).", "priority": true }
+    }
+  ],
+  "tests": [
+    {
+      "name": "High risk user signs out, notifies, and asks for password change",
+      "incident": "identity-high",
+      "given": { "user.riskLevel": "high", "signIns.countryCount": 2 },
+      "expect": { "automatic": ["revoke-sessions", "add-incident-task", "notify-teams"], "approval": ["force-password-change"] }
+    },
+    {
+      "name": "Three countries signs out even at low risk",
+      "incident": { "alertName": "Atypical travel", "severity": "Medium", "accounts": ["alice@contoso.com"] },
+      "given": { "user.riskLevel": "low", "signIns.countryCount": 3 },
+      "expect": { "automatic": ["revoke-sessions", "add-incident-task"] }
+    },
+    {
+      "name": "Low risk single-country asks before signing out",
+      "incident": { "alertName": "Impossible travel activity", "severity": "Medium", "accounts": ["alice@contoso.com"] },
+      "given": { "user.riskLevel": "low", "signIns.countryCount": 1 },
+      "expect": { "automatic": ["add-incident-task"], "approval": ["revoke-sessions"] }
+    },
+    {
+      "name": "Needs an account on the incident",
+      "incident": { "alertName": "Impossible travel activity", "severity": "High" },
+      "expect": { "runs": false }
+    },
+    {
+      "name": "Ignores unrelated alerts",
+      "incident": "device-malware",
+      "expect": { "runs": false }
+    }
+  ]
+}

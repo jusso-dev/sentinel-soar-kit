@@ -55,19 +55,23 @@ To give one client its own version, put a file with the same name in `clients/<c
 
 ## The library
 
-15 playbooks ready to use. None is on until a client lists it.
+19 playbooks ready to use. None is on until a client lists it.
 
 | Playbook | What it's for | Does by itself | Asks first |
 |---|---|---|---|
 | `admin-at-risk` | An admin account is on a medium or high identity incident. Pages someone and lists the steps to do by hand, because the kit never acts on admins | `set-incident-severity`, `notify-teams`, `add-incident-task` | Nothing |
+| `anonymous-ip-signin` | Sign-in from Tor or an anonymous proxy. Signs out risky or multi-country accounts straight away, and asks a person for the rest | `revoke-sessions` (if risky or 3+ countries), `tag-incident`, `add-incident-task` | `revoke-sessions` (otherwise), `force-password-change` (high risk) |
 | `close-informational` | Closes quiet informational incidents: no threat intelligence match, nothing related, no protected account | `close-incident` | Nothing |
 | `compromised-sender` | Exchange Online stopped a user sending, or saw them send far too much. Usually somebody else is using the mailbox | `revoke-sessions`, `add-incident-task`, `notify-teams` | `force-password-change`, `delete-inbox-rule` |
 | `credential-dumping` | Something is reading passwords from memory on a device | `collect-package`, `add-incident-task`, `notify-teams` | `isolate-device`, `revoke-sessions` |
 | `data-exfiltration` | A large or unusual download or share. Could be an attacker, or someone leaving | `tag-incident`, `add-incident-task`, `notify-teams` | `revoke-sessions` |
+| `defender-tampering` | Something tried to disable Microsoft Defender Antivirus or tamper with the endpoint sensor | `collect-package`, `run-av-scan`, `add-incident-task`, `notify-teams` | `isolate-device`, `restrict-app-execution` |
 | `executive-watch` | Medium and high incidents that involve senior people. Edit the job titles to suit | `notify-teams`, `tag-incident` | Nothing |
+| `impossible-travel` | Impossible or atypical travel alerts. Signs out risky or multi-country accounts straight away, and asks a person for the rest | `revoke-sessions` (if risky or 3+ countries), `add-incident-task`, `notify-teams` (high risk) | `revoke-sessions` (otherwise), `force-password-change` (high risk) |
 | `leaked-credentials` | The user's password was found in a leak | `revoke-sessions`, `add-incident-task` | `force-password-change` |
 | `malicious-file` | A bad file on a device. Removes it, stops it running anywhere else, and pages someone when it's on five devices or more | `block-indicator`, `run-av-scan`, `notify-teams` | `quarantine-file` |
 | `mfa-fatigue` | Repeated MFA prompts. The attacker already has the password | `revoke-sessions`, `add-incident-task` | `force-password-change`, `confirm-compromised` |
+| `mfa-method-tampering` | Suspicious MFA registration or security-info change. Pulls Entra audit rows, signs out risky users, and asks before anything disruptive | `revoke-sessions` (if risky), `add-incident-task`, `notify-teams` (if risky) | `revoke-sessions` (otherwise), `force-password-change` |
 | `out-of-hours-high` | High incidents outside business hours go to the priority channel | `notify-teams` | Nothing |
 | `password-spray` | One password tried on many accounts. Acts only on the accounts Entra ID sees as risky | `revoke-sessions`, `add-incident-task`, `notify-teams` | `force-password-change` |
 | `ransomware` | Possible ransomware on a device. Approvers have 15 minutes | `set-incident-severity`, `collect-package`, `block-indicator`, `add-incident-task`, `notify-teams` | `isolate-device`, `restrict-app-execution` |
