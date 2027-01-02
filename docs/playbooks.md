@@ -301,10 +301,16 @@ The JSON chooses actions. It can't switch off the kit's own rules, which are in 
 GitHub does all of this for you. With the .NET SDK installed you can do it before you push:
 
 ```sh
-dotnet run --project tools/soar -- check                  # every playbook, client and test
-dotnet run --project tools/soar -- check my-playbook.json # one file, before it's in the repository
-dotnet run --project tools/soar -- explain ransomware     # plain English
-dotnet run --project tools/soar -- try ransomware         # what it does with the sample incidents
+dotnet run --project tools/soar -- list                                     # every playbook and what it does
+dotnet run --project tools/soar -- list --client acme                       # what's enabled for one client
+dotnet run --project tools/soar -- check                                    # every playbook, client and test
+dotnet run --project tools/soar -- check my-playbook.json                   # one file, before it's in the repository
+dotnet run --project tools/soar -- explain ransomware                       # plain English
+dotnet run --project tools/soar -- match --alert "MFA fatigue" --has account
+                                                                            # which playbooks run on an alert, and why
+dotnet run --project tools/soar -- match --file incident.json --client acme # test an exported Sentinel incident
+dotnet run --project tools/soar -- try ransomware --given indicator.threatIntelMatch=true
+                                                                            # what one playbook does with simulated facts
 dotnet run --project tools/soar -- new my-playbook --from ransomware
 ```
 

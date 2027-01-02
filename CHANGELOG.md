@@ -4,6 +4,12 @@ What changes for the people who run the kit. The newest release comes first. A r
 
 ## Unreleased
 
+### Added
+
+- `soar list` shows every playbook in the library with its triggers and automatic vs approval actions, and `soar list --client <name>` shows what's enabled for a client with its effective mode (including client caps and overrides).
+- `soar match` shows which playbooks would fire on an alert (`--alert ...`), built-in sample (`--sample`), or exported Sentinel incident JSON (`--file`), with optional `--given fact=value` fact overrides and `--client <name>` mode previews.
+- `soar try` now accepts `--file <incident.json>`, repeatable `--given fact=value` overrides, and `--json`.
+
 ### Fixed
 
 - Related incidents missed alerts whose account had no Entra object ID. Since 1 July 2026 Microsoft Sentinel stores an analytics rule's account as the part before the @ in `Name`, with the domain in `UPNSuffix`, so those accounts never matched. Related incidents now compare every identifier on an alert's entities, including `Name@UPNSuffix` and the new `UserPrincipalName` field.
