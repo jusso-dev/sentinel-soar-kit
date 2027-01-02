@@ -27,7 +27,9 @@ public static class HuntingQueries
             | where upn in (upns)
             | summarize SignIns = count(), Failures = countif(ErrorCode != 0),
                 Countries = make_set(Country, 10), IpAddresses = make_set(IPAddress, 10),
-                Applications = make_set(Application, 10), LastSignIn = max(Timestamp) by upn
+                Applications = make_set_if(Application, isnotempty(Application), 10),
+                ApplicationCount = dcountif(Application, isnotempty(Application)),
+                LastSignIn = max(Timestamp) by upn
             """;
     }
 

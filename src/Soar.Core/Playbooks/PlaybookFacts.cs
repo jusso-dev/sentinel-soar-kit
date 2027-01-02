@@ -149,6 +149,14 @@ public static class PlaybookFacts
             c => FactValue.Number(c.Incident.Accounts.Count)),
         Number("incident.deviceCount", FactScope.Incident, null, "How many devices are on the incident.", "2",
             c => FactValue.Number(c.Incident.Hosts.Count)),
+        Number("incident.indicatorCount", FactScope.Incident, null, "How many IPs, domains, URLs and file hashes are on the incident.", "4",
+            c => c.Incident.AllIndicatorsRead ? FactValue.Number(c.Incident.Indicators.Count) : FactValue.Unknown),
+        Number("incident.emailCount", FactScope.Incident, null, "How many reported emails are on the incident.", "2",
+            c => FactValue.Number(c.Incident.MailMessages.Count)),
+        Number("incident.emailCopyCount", FactScope.Incident, SourceNames.Email, "How many mailboxes received the reported email or its copies.", "10",
+            c => c.Enrichment?.Email is { CopiesTruncated: false, UnreadCopies: 0 } e
+                ? FactValue.Number(e.Copies.Where(x => !string.IsNullOrWhiteSpace(x.Recipient)).Select(x => x.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Count())
+                : FactValue.Unknown),
         Number("incident.relatedCount", FactScope.Incident, SourceNames.Related, "Other recent incidents that share a user, device, indicator or the same alerts.", "4",
             c => c.Ran(SourceNames.Related) ? FactValue.Number(c.Enrichment!.RelatedIncidents.Count) : FactValue.Unknown),
         Number("incident.repeatCount", FactScope.Incident, SourceNames.Related, "Other recent incidents with the same alerts.", "3",
@@ -185,8 +193,12 @@ public static class PlaybookFacts
 
         Text("user.name", FactScope.User, null, "The user's sign-in name.", "alice@contoso.com",
             c => FactValue.TextOrUnknown(FirstNonBlank(c.Upn, c.Account?.ObjectId))),
+        Text("user.displayName", FactScope.User, SourceNames.Users, "The user's display name in Entra ID.", "Alice Smith",
+            c => c.User is { } u ? FactValue.TextOrUnknown(u.DisplayName) : FactValue.Unknown),
         Level("user.riskLevel", FactScope.User, SourceNames.Users, "Entra ID Protection's risk level for the user. Needs Entra ID P2.", "high", RiskLevels,
             c => c.User?.RiskLevel is { } r && RiskLevels.Contains(r, StringComparer.OrdinalIgnoreCase) ? FactValue.Text(r.ToLowerInvariant()) : FactValue.Unknown),
+        List("user.riskDetectionTypes", FactScope.User, SourceNames.Users, "Entra ID Protection risk detection types seen for the user in the last 30 days. Needs Entra ID P2.", "leakedCredentials",
+            RiskDetectionTypes),
         Text("user.department", FactScope.User, SourceNames.Users, "The user's department in Entra ID.", "Finance",
             c => c.User is { } u ? FactValue.Text(u.Department) : FactValue.Unknown),
         Text("user.jobTitle", FactScope.User, SourceNames.Users, "The user's job title in Entra ID.", "Chief Financial Officer",
@@ -205,6 +217,8 @@ public static class PlaybookFacts
             c => SignIn(c, s => FactValue.Number(s.Countries.Count), FactValue.Number(0))),
         List("signIns.countries", FactScope.User, SourceNames.SignIns, "Countries the user signed in from in the last 7 days (two-letter codes).", "AU",
             c => SignIn(c, s => FactValue.List(s.Countries), FactValue.List([]))),
+        List("signIns.apps", FactScope.User, SourceNames.SignIns, "Applications the user signed into in the last 7 days.", "Microsoft Teams",
+            c => SignIn(c, s => s.ApplicationsTruncated ? FactValue.Unknown : FactValue.List(s.Applications), FactValue.List([]))),
 
         Text("device.name", FactScope.Device, null, "The device's name.", "ws-0042.corp.contoso.com",
             c => FactValue.TextOrUnknown(FirstNonBlank(c.Host?.HostName, c.Device?.ComputerDnsName, c.Host?.MachineId))),
@@ -220,6 +234,11 @@ public static class PlaybookFacts
             c => c.Device is { } d ? FactValue.Text(d.DeviceGroup) : FactValue.Unknown),
         List("device.tags", FactScope.Device, SourceNames.Devices, "Defender device tags.", "kiosk",
             c => c.Device is { } d ? FactValue.List(d.Tags) : FactValue.Unknown),
+        YesNo("device.onVpn", FactScope.Device, SourceNames.Devices, "The device's address is inside the client's VPN ranges (soar.config.json, enrichment.vpnRanges).",
+            c => c.Device is not { } d ? FactValue.Unknown
+                : d.VpnAddress is not null || d.OnVpn == true ? FactValue.YesNo(true)
+                : d.OnVpn == false ? FactValue.YesNo(false)
+                : FactValue.Unknown),
 
         Level("indicator.type", FactScope.Indicator, null, "What the indicator is: ip, domain, url or file.", "file", [],
             c => c.Indicator is { } i ? FactValue.Text(IndicatorTypeName(i.Type)) : FactValue.Unknown),
@@ -238,6 +257,8 @@ public static class PlaybookFacts
             c => Threats(c) is { } threats ? FactValue.List(threats) : FactValue.Unknown),
         YesNo("email.isMalicious", FactScope.Email, SourceNames.Email, "Defender says the email is phishing or malware.",
             c => Threats(c) is { } threats ? FactValue.YesNo(threats.Any(DecisionEngine.MaliciousThreats.Contains)) : FactValue.Unknown),
+        YesNo("email.authPassed", FactScope.Email, SourceNames.Email, "At least one of SPF, DKIM, DMARC or composite authentication passed on the email, with no failures (and composite authentication passed when present).",
+            EmailAuthPassed),
     ];
 
     private static readonly Dictionary<string, PlaybookFact> ByName = All.ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -326,6 +347,65 @@ public static class PlaybookFacts
             !string.IsNullOrWhiteSpace(s.UserPrincipalName)
             && string.Equals(s.UserPrincipalName, upn, StringComparison.OrdinalIgnoreCase));
         return summary is null ? none : read(summary);
+    }
+
+    private static FactValue RiskDetectionTypes(FactContext c)
+    {
+        if (c.User is not { } u)
+        {
+            return FactValue.Unknown;
+        }
+
+        var types = u.AllRiskDetectionTypes
+            ?? [.. u.RiskDetections.Select(d => d.Type).Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.OrdinalIgnoreCase)];
+        if (types.Count > 0)
+        {
+            return FactValue.List(types);
+        }
+
+        // Empty list only means "none" when P2 is licensed and the detection lookup didn't fail.
+        var unavailable = c.Enrichment?.Notes.Any(n => n.StartsWith("Risk detections unavailable", StringComparison.Ordinal)) == true;
+        return c.Config.Licences.EntraIdP2 && !unavailable ? FactValue.List([]) : FactValue.Unknown;
+    }
+
+    private static FactValue EmailAuthPassed(FactContext c)
+    {
+        if (c.Mail is not { } mail || c.Enrichment?.Email is not { } email)
+        {
+            return FactValue.Unknown;
+        }
+
+        var rows = email.Copies
+            .Where(x => string.Equals(x.NetworkMessageId, mail.NetworkMessageId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (rows.Count == 0)
+        {
+            return FactValue.Unknown;
+        }
+
+        var anyMissingAuth = false;
+        foreach (var row in rows)
+        {
+            var a = row.Authentication;
+            var hasAuth = !string.IsNullOrWhiteSpace(a.Spf)
+                || !string.IsNullOrWhiteSpace(a.Dkim)
+                || !string.IsNullOrWhiteSpace(a.Dmarc)
+                || !string.IsNullOrWhiteSpace(a.CompAuth);
+            if (!hasAuth)
+            {
+                anyMissingAuth = true;
+                continue;
+            }
+
+            if (!a.Passed)
+            {
+                return FactValue.YesNo(false);
+            }
+        }
+
+        return anyMissingAuth || email.CopiesTruncated || email.UnreadCopies > 0
+            ? FactValue.Unknown
+            : FactValue.YesNo(true);
     }
 
     /// <summary>

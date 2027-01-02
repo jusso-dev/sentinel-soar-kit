@@ -64,6 +64,9 @@ public sealed record UserEnrichment(
 {
     /// <summary>What ID Protection saw in the last 30 days, newest first. Empty when there was nothing or it couldn't be read, which adds a note.</summary>
     public IReadOnlyList<RiskDetection> RiskDetections { get; init; } = [];
+
+    /// <summary>All distinct detection types seen in the last 30 days before presentation capping. Null when not separately recorded.</summary>
+    public IReadOnlyList<string>? AllRiskDetectionTypes { get; init; }
 }
 
 /// <summary>One ID Protection risk detection: why a user or a sign-in is thought to be risky.</summary>
@@ -84,7 +87,11 @@ public sealed record SignInSummary(
     IReadOnlyList<string> Countries,
     IReadOnlyList<string> IpAddresses,
     IReadOnlyList<string> Applications,
-    DateTimeOffset? LastSignIn);
+    DateTimeOffset? LastSignIn)
+{
+    /// <summary>True when more distinct applications were seen than <see cref="Applications"/> retains.</summary>
+    public bool ApplicationsTruncated { get; init; }
+}
 
 public sealed record DeviceEnrichment(
     string MachineId,
@@ -98,6 +105,9 @@ public sealed record DeviceEnrichment(
 {
     /// <summary>The device's address inside one of the client's VPN ranges (<c>enrichment.vpnRanges</c>), or null.</summary>
     public string? VpnAddress { get; init; }
+
+    /// <summary>Whether the device's addresses were checked against <c>enrichment.vpnRanges</c> and matched. Null when not checked or no valid address was present.</summary>
+    public bool? OnVpn { get; init; }
 }
 
 /// <summary>Where else a file on the incident has been in the last 30 days, which is as far back as Advanced Hunting goes.</summary>

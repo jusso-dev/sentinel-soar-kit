@@ -632,6 +632,33 @@
       "levels": []
     },
     {
+      "name": "incident.indicatorCount",
+      "kind": "Number",
+      "scope": "Incident",
+      "source": null,
+      "description": "How many IPs, domains, URLs and file hashes are on the incident.",
+      "example": "4",
+      "levels": []
+    },
+    {
+      "name": "incident.emailCount",
+      "kind": "Number",
+      "scope": "Incident",
+      "source": null,
+      "description": "How many reported emails are on the incident.",
+      "example": "2",
+      "levels": []
+    },
+    {
+      "name": "incident.emailCopyCount",
+      "kind": "Number",
+      "scope": "Incident",
+      "source": "email",
+      "description": "How many mailboxes received the reported email or its copies.",
+      "example": "10",
+      "levels": []
+    },
+    {
       "name": "incident.relatedCount",
       "kind": "Number",
       "scope": "Incident",
@@ -713,6 +740,15 @@
       "levels": []
     },
     {
+      "name": "user.displayName",
+      "kind": "Text",
+      "scope": "User",
+      "source": "users",
+      "description": "The user's display name in Entra ID.",
+      "example": "Alice Smith",
+      "levels": []
+    },
+    {
       "name": "user.riskLevel",
       "kind": "Level",
       "scope": "User",
@@ -725,6 +761,15 @@
         "medium",
         "high"
       ]
+    },
+    {
+      "name": "user.riskDetectionTypes",
+      "kind": "List",
+      "scope": "User",
+      "source": "users",
+      "description": "Entra ID Protection risk detection types seen for the user in the last 30 days. Needs Entra ID P2.",
+      "example": "leakedCredentials",
+      "levels": []
     },
     {
       "name": "user.department",
@@ -808,6 +853,15 @@
       "levels": []
     },
     {
+      "name": "signIns.apps",
+      "kind": "List",
+      "scope": "User",
+      "source": "sign-ins",
+      "description": "Applications the user signed into in the last 7 days.",
+      "example": "Microsoft Teams",
+      "levels": []
+    },
+    {
       "name": "device.name",
       "kind": "Text",
       "scope": "Device",
@@ -882,6 +936,15 @@
       "levels": []
     },
     {
+      "name": "device.onVpn",
+      "kind": "YesNo",
+      "scope": "Device",
+      "source": "devices",
+      "description": "The device's address is inside the client's VPN ranges (soar.config.json, enrichment.vpnRanges).",
+      "example": "true",
+      "levels": []
+    },
+    {
       "name": "indicator.type",
       "kind": "Text",
       "scope": "Indicator",
@@ -950,6 +1013,15 @@
       "scope": "Email",
       "source": "email",
       "description": "Defender says the email is phishing or malware.",
+      "example": "true",
+      "levels": []
+    },
+    {
+      "name": "email.authPassed",
+      "kind": "YesNo",
+      "scope": "Email",
+      "source": "email",
+      "description": "At least one of SPF, DKIM, DMARC or composite authentication passed on the email, with no failures (and composite authentication passed when present).",
       "example": "true",
       "levels": []
     }

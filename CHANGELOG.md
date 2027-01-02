@@ -4,6 +4,10 @@ What changes for the people who run the kit. The newest release comes first. A r
 
 ## Unreleased
 
+### Added
+
+- Eight new JSON playbook facts built on already-fetched enrichment data (no extra API calls or permissions): `incident.indicatorCount`, `incident.emailCount`, `incident.emailCopyCount`, `user.displayName`, `user.riskDetectionTypes`, `signIns.apps`, `device.onVpn`, and `email.authPassed` — available in playbook conditions, `{{placeholders}}`, VS Code schema autocomplete, and the Playbook Builder.
+
 ### Fixed
 
 - Related incidents missed alerts whose account had no Entra object ID. Since 1 July 2026 Microsoft Sentinel stores an analytics rule's account as the part before the @ in `Name`, with the domain in `UPNSuffix`, so those accounts never matched. Related incidents now compare every identifier on an alert's entities, including `Name@UPNSuffix` and the new `UserPrincipalName` field.
