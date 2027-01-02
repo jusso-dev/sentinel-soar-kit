@@ -483,9 +483,9 @@ public class SoarCardsTests
         Assert.Contains("health Inactive", cardText, StringComparison.Ordinal);
         Assert.Contains("VPN (10.8.0.12)", cardText, StringComparison.Ordinal);
         Assert.Contains("Threat intel match: evil.example (high)", cardText, StringComparison.Ordinal);
-        Assert.Contains("1 attachment open(s)", cardText, StringComparison.Ordinal);
+        Assert.Contains("1 device/user match(es) with flagged attachments", cardText, StringComparison.Ordinal);
         Assert.Contains("Email auth: SPF fail, DKIM none, DMARC fail, composite fail", cardText, StringComparison.Ordinal);
-        Assert.Contains("opened/ran a flagged attachment on ws-0042", cardText, StringComparison.Ordinal);
+        Assert.Contains("opened, saved or ran a flagged attachment on ws-0042", cardText, StringComparison.Ordinal);
         Assert.Contains("Lookup mfaChanges: 2 row(s)", cardText, StringComparison.Ordinal);
         Assert.Contains("mfaChanges: Phone app registered by alice@contoso.com", cardText, StringComparison.Ordinal);
 
@@ -493,6 +493,76 @@ public class SoarCardsTests
         Assert.Contains("Microsoft Defender for Endpoint", html, StringComparison.Ordinal);
         Assert.Contains("Threat intel match: evil.example (high)", html, StringComparison.Ordinal);
         Assert.Contains("Lookup mfaChanges: 2 row(s)", html, StringComparison.Ordinal);
+
+        var withoutEnrichment = SoarCards.NotifyHtml(incident, "Triage needed", "mfa-method-tampering", includeEnrichment: false);
+        Assert.DoesNotContain("<h3>Enrichment</h3>", withoutEnrichment, StringComparison.Ordinal);
+        Assert.DoesNotContain("mfaChanges", withoutEnrichment, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Notify_html_prioritises_high_signal_enrichment_and_reports_truncation()
+    {
+        var manyUsers = Enumerable.Range(0, 12).Select(i => new UserEnrichment($"u{i}", $"user{i}@contoso.com", null, "Sales", null, true, "low", [])).ToList();
+        var incident = Fixtures.Incident("identity-high") with
+        {
+            Enrichment = new IncidentEnrichment
+            {
+                Users = manyUsers,
+                ThreatIntelMatches = ["malicious.example (high)"],
+                Lookups = [new("audit", 1, new Dictionary<string, string>(), ["MFA added"])],
+            },
+        };
+
+        var html = SoarCards.NotifyHtml(incident, "Check incident", "respond-user");
+        Assert.Contains("Threat intel match: malicious.example (high)", html, StringComparison.Ordinal);
+        Assert.Contains("Lookup audit: 1 row(s)", html, StringComparison.Ordinal);
+        Assert.Contains("audit: MFA added", html, StringComparison.Ordinal);
+        Assert.Contains("… and 5 more", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Playbook_notify_email_excludes_enrichment_while_breakglass_email_includes_it()
+    {
+        var kit = new Kit();
+        kit.Config.OnCall = new Soar.Core.Options.OnCallOptions { EmailTo = ["oncall@contoso.com"] };
+        var incident = Fixtures.Incident("identity-high") with
+        {
+            Enrichment = new IncidentEnrichment
+            {
+                ThreatIntelMatches = ["secret-ioc.example (high)"],
+                Lookups = [new("privAudit", 1, new Dictionary<string, string>(), ["Sensitive lookup row"])],
+            },
+        };
+
+        var action = kit.Actions.Find(ActionNames.NotifyTeams);
+        await action.ExecuteAsync(new ActionRequest(incident.IncidentArmId, incident.IncidentArmId, "r", null, "c-pb", "custom-pb",
+            new Dictionary<string, string>
+            {
+                [Soar.Core.Actions.Incidents.NotifyTeamsAction.KindParameter] = nameof(NotifyKind.Playbook),
+                [Soar.Core.Actions.Incidents.NotifyTeamsAction.MessageParameter] = "Please verify with the user.",
+                [Soar.Core.Actions.Incidents.NotifyTeamsAction.EmailToParameter] = "manager@contoso.com",
+                [Soar.Core.Actions.Incidents.NotifyTeamsAction.PriorityParameter] = "true",
+            }, incident), default);
+
+        var playbookEmail = Assert.Single(kit.Notifications.Posted).Email;
+        Assert.NotNull(playbookEmail);
+        Assert.Contains("manager@contoso.com", playbookEmail!.To);
+        Assert.Contains("oncall@contoso.com", playbookEmail.To);
+        Assert.DoesNotContain("<h3>Enrichment</h3>", playbookEmail.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-ioc.example", playbookEmail.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sensitive lookup row", playbookEmail.Html, StringComparison.Ordinal);
+
+        await action.ExecuteAsync(new ActionRequest(incident.IncidentArmId, incident.IncidentArmId, "r", null, "c-bg", PlaybookTypes.Notify,
+            new Dictionary<string, string>
+            {
+                [Soar.Core.Actions.Incidents.NotifyTeamsAction.KindParameter] = nameof(NotifyKind.BreakGlass),
+                [Soar.Core.Actions.Incidents.NotifyTeamsAction.PriorityParameter] = "true",
+            }, incident), default);
+
+        var breakGlassEmail = kit.Notifications.Posted.Last().Email;
+        Assert.NotNull(breakGlassEmail);
+        Assert.Contains("<h3>Enrichment</h3>", breakGlassEmail!.Html, StringComparison.Ordinal);
+        Assert.Contains("secret-ioc.example", breakGlassEmail.Html, StringComparison.Ordinal);
     }
 
     [Fact]

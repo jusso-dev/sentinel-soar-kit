@@ -523,11 +523,11 @@ public static partial class SoarCards
     }
 
     /// <summary>Plain HTML for a card's email. Every value is HTML-encoded.</summary>
-    public static string NotifyHtml(IncidentContext incident, string? message, string? playbook, string? heading = null, IReadOnlyList<string>? notes = null)
+    public static string NotifyHtml(IncidentContext incident, string? message, string? playbook, string? heading = null, IReadOnlyList<string>? notes = null, bool includeEnrichment = true)
     {
         ArgumentNullException.ThrowIfNull(incident);
         static string E(string? v) => CardText.Html(v);
-        var enrichment = incident.Enrichment is { } e ? EnrichmentLines(e).Take(10).ToList() : [];
+        var enrichment = includeEnrichment && incident.Enrichment is { } e ? EmailEnrichmentLines(e, 10) : [];
         return $"<h2>{E(heading ?? $"{incident.Severity} incident")}: {E(incident.Title)}</h2>"
             + (string.IsNullOrWhiteSpace(message) ? "" : $"<p>{E(message)}</p>")
             + (notes is { Count: > 0 } ? "<ul>" + string.Concat(notes.Select(n => $"<li>{E(n)}</li>")) + "</ul>" : "") + "<table>"
@@ -608,17 +608,30 @@ public static partial class SoarCards
 
     private static void AddEnrichment(AdaptiveCardBuilder card, IncidentEnrichment e, Detail detail)
     {
-        var lines = EnrichmentLines(e);
+        var lines = EnrichmentLines(e, highSignalFirst: false);
         if (lines.Count > 0 && detail.EnrichmentLines > 0)
         {
             card.Heading("Enrichment", size: "Default").List(lines, detail.EnrichmentLines, detail.EnrichmentLength);
         }
     }
 
-    private static List<string> EnrichmentLines(IncidentEnrichment e)
+    private static List<string> EmailEnrichmentLines(IncidentEnrichment e, int maxLines)
     {
-        var lines = new List<string>();
-        lines.AddRange(e.Users.SelectMany(u => new[]
+        var all = EnrichmentLines(e, highSignalFirst: true);
+        if (all.Count <= maxLines)
+        {
+            return all;
+        }
+
+        var shown = all.Take(maxLines).ToList();
+        shown.Add(string.Create(CultureInfo.InvariantCulture, $"… and {all.Count - maxLines} more"));
+        return shown;
+    }
+
+    private static List<string> EnrichmentLines(IncidentEnrichment e, bool highSignalFirst)
+    {
+        var entityLines = new List<string>();
+        entityLines.AddRange(e.Users.SelectMany(u => new[]
         {
             $"{u.UserPrincipalName ?? u.TargetId}: {(u.AccountEnabled ? "enabled" : "disabled")}, risk {u.RiskLevel ?? "unknown"}"
                 + (u.DirectoryRoles.Count > 0 ? $", roles {string.Join("/", u.DirectoryRoles)}" : "")
@@ -626,41 +639,46 @@ public static partial class SoarCards
                 + (u.JobTitle is null ? "" : $", {u.JobTitle}"),
             DescribeRisk(u, 3),
         }).OfType<string>());
-        lines.AddRange(e.SignIns.Select(s => string.Create(CultureInfo.InvariantCulture,
+        entityLines.AddRange(e.SignIns.Select(s => string.Create(CultureInfo.InvariantCulture,
             $"{s.UserPrincipalName}: {s.SignIns} sign-ins ({s.Failures} failed)")
             + (s.Countries.Count > 0 ? $" from {string.Join(", ", s.Countries)}" : "")));
-        lines.AddRange(e.Devices.Select(d =>
+        entityLines.AddRange(e.Devices.Select(d =>
             $"{d.ComputerDnsName ?? d.MachineId}: {d.OsPlatform ?? "unknown OS"}, risk {d.RiskScore ?? "unknown"}, exposure {d.ExposureLevel ?? "unknown"}"
             + (d.HealthStatus is null ? "" : $", health {d.HealthStatus}")
             + $", group {d.DeviceGroup ?? "none"}"
             + (d.VpnAddress is null ? "" : $", VPN ({d.VpnAddress})")));
-        lines.AddRange(e.Files.Select(DescribeFile));
-        lines.AddRange(e.ThreatIntelMatches.Take(5).Select(v => $"Threat intel match: {v}"));
+        entityLines.AddRange(e.Files.Select(DescribeFile));
+
+        var signalLines = new List<string>();
+        signalLines.AddRange(e.ThreatIntelMatches.Take(5).Select(v => $"Threat intel match: {v}"));
         if (e.Email is { } email)
         {
-            lines.Add(string.Create(CultureInfo.InvariantCulture,
+            signalLines.Add(string.Create(CultureInfo.InvariantCulture,
                 $"{email.Copies.Count} copies in mailboxes, {email.Clicks.Count(c => c.Reached)} click(s) that reached the URL")
-                + (email.Opened.Count > 0 ? string.Create(CultureInfo.InvariantCulture, $", {email.Opened.Count} attachment open(s)") : ""));
+                + (email.Opened.Count > 0 ? string.Create(CultureInfo.InvariantCulture, $", {email.Opened.Count} device/user match(es) with flagged attachments") : ""));
             var auth = email.Copies.Select(c => c.Authentication)
                 .FirstOrDefault(a => a is not null && (a.Spf is not null || a.Dkim is not null || a.Dmarc is not null || a.CompAuth is not null));
             if (auth is not null)
             {
-                lines.Add($"Email auth: SPF {auth.Spf ?? "?"}, DKIM {auth.Dkim ?? "?"}, DMARC {auth.Dmarc ?? "?"}, composite {auth.CompAuth ?? "?"}");
+                signalLines.Add($"Email auth: SPF {auth.Spf ?? "?"}, DKIM {auth.Dkim ?? "?"}, DMARC {auth.Dmarc ?? "?"}, composite {auth.CompAuth ?? "?"}");
             }
 
-            lines.AddRange(email.Opened.Take(3).Select(o => $"{o.UserPrincipalName ?? "Somebody"} opened/ran a flagged attachment on {o.DeviceName}"));
+            signalLines.AddRange(email.Opened.Take(3).Select(o => $"{o.UserPrincipalName ?? "Somebody"} opened, saved or ran a flagged attachment on {o.DeviceName}"));
         }
 
-        lines.AddRange(e.InboxRules.Where(r => r.Suspicious).Select(r => $"Inbox rule \"{CardText.Name(r.DisplayName)}\" for {r.UserTarget}: {r.Summary}"));
-        lines.AddRange(e.OAuthGrants.Select(g => $"{CardText.Name(g.AppName ?? g.AppId)} consented by {g.PrincipalUpn ?? g.ConsentType}: {string.Join(" ", g.HighRiskScopes)}"));
-        lines.AddRange(e.RelatedIncidents.Take(5).Select(r => string.Create(CultureInfo.InvariantCulture, $"Related: #{r.IncidentNumber} {r.Title} ({r.Status})")));
+        signalLines.AddRange(e.InboxRules.Where(r => r.Suspicious).Select(r => $"Inbox rule \"{CardText.Name(r.DisplayName)}\" for {r.UserTarget}: {r.Summary}"));
+        signalLines.AddRange(e.OAuthGrants.Select(g => $"{CardText.Name(g.AppName ?? g.AppId)} consented by {g.PrincipalUpn ?? g.ConsentType}: {string.Join(" ", g.HighRiskScopes)}"));
         foreach (var lookup in e.Lookups)
         {
-            lines.Add(string.Create(CultureInfo.InvariantCulture, $"Lookup {lookup.Name}: {lookup.Rows} row(s)"));
-            lines.AddRange(lookup.Samples.Take(3).Select(s => $"{lookup.Name}: {s}"));
+            signalLines.Add(string.Create(CultureInfo.InvariantCulture, $"Lookup {lookup.Name}: {lookup.Rows} row(s)"));
+            signalLines.AddRange(lookup.Samples.Take(3).Select(s => $"{lookup.Name}: {s}"));
         }
 
-        return lines;
+        var relatedLines = e.RelatedIncidents.Take(5).Select(r => string.Create(CultureInfo.InvariantCulture, $"Related: #{r.IncidentNumber} {r.Title} ({r.Status})")).ToList();
+
+        return highSignalFirst
+            ? [.. signalLines, .. entityLines, .. relatedLines]
+            : [.. entityLines, .. signalLines, .. relatedLines];
     }
 
     /// <summary>One line on why ID Protection thinks a user is at risk, or null when it has nothing.</summary>

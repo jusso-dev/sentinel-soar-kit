@@ -8,7 +8,7 @@ What changes for the people who run the kit. The newest release comes first. A r
 
 - **Teams cards, escalation emails, and Sentinel incident comments (`SoarCards` and `IncidentCommentBuilder`):**
   - Added single-target **Open user in Entra** and **Open device in Defender** portal quick-link buttons to Teams approval and notification cards (validated against GUID and 40-character hex Defender machine IDs, within Teams' 6-action limit), and validated Entra/Defender **Quick links** plus an action outcome count summary (`N succeeded, N failed, N skipped`) to Sentinel incident comments for faster triage and shift handover.
-  - Surfaced threat intelligence matches, playbook KQL lookup results, email authentication verdicts, flagged attachment opens, user job titles, and device health/VPN status on Teams cards and escalation emails (`NotifyHtml`), and included device VPN addresses in Sentinel incident comments.
+  - Surfaced threat intelligence matches, playbook KQL lookup results, email authentication verdicts, flagged attachment activity, user job titles, and device health/VPN status on Teams cards and SOC escalation emails (`NotifyHtml`, omitted for `NotifyKind.Playbook` emails that may go outside the SOC), and included device VPN addresses in Sentinel incident comments.
 
 ### Fixed
 
