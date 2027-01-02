@@ -7,7 +7,6 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Soar.Core.Cards;
 using Soar.Core.Model;
 using Soar.Core.Playbooks;
 
@@ -22,13 +21,21 @@ internal static class Program
         NewLine = "\n",
     };
 
+    private static readonly HashSet<string> RepeatableOptions = ["given", "product", "tactic", "has", "tag"];
+
     internal const string Usage = """
         usage: soar <command> [--root <repository folder>]
 
+          list [--client <name>] [--json]
+                                    List available playbooks, or what is enabled for one client
           check [<file>] [--json]   Check every playbook and client (or one playbook file), and run tests
           explain <playbook>        Say in plain English what a playbook does
-          try <playbook> [--sample <name>]
-                                    Show what it would do for the sample incidents, or for one of them
+          match (--alert <name> | --sample <name> | --file <incident.json>)
+                [--severity <level>] [--product <name>] [--tactic <name>] [--has <entities>] [--tag <tags>]
+                [--given <fact=value>] [--client <name>] [--all] [--json]
+                                    Show which playbooks would run on an alert or Sentinel incident, and what they'd do
+          try <playbook> [--sample <name> | --file <incident.json>] [--given <fact=value>] [--json]
+                                    Show what a playbook would do for the sample incidents, or one file
           new <id> [--from <playbook>]
                                     Start a playbook from a copy of another
           review --base <commit>    Describe what changed since a commit, for a pull request comment
@@ -56,22 +63,40 @@ internal static class Program
 
             if (command == "check" && name is not null)
             {
-                var checkRoot = options.TryGetValue("root", out var r)
-                    ? Need(r, "--root is empty.")
+                var checkRoot = options.ContainsKey("root")
+                    ? Need(GetOne(options, "root"), "--root is empty.")
                     : TryFindRoot(cwd);
                 return CheckFile(name, cwd, checkRoot, options.ContainsKey("json"), output, getEnv);
             }
 
-            var root = options.TryGetValue("root", out var explicitRoot)
-                ? Need(explicitRoot, "--root is empty.")
+            var root = options.ContainsKey("root")
+                ? Need(GetOne(options, "root"), "--root is empty.")
                 : FindRoot(cwd);
             return command switch
             {
+                "list" => Simulator.List(PlaybookRepo.Load(root), GetOne(options, "client"), options.ContainsKey("json"), output, JsonOptions),
                 "check" => Check(PlaybookRepo.Load(root), options.ContainsKey("json"), output, getEnv),
                 "explain" => Explain(PlaybookRepo.Load(root), Need(name, "which playbook?"), output),
-                "try" => Try(PlaybookRepo.Load(root), Need(name, "which playbook?"), options.GetValueOrDefault("sample"), output),
-                "new" => New(PlaybookRepo.Load(root), Need(name, "what's the new playbook's id?"), options.GetValueOrDefault("from"), output),
-                "review" => Review(PlaybookRepo.Load(root), Need(options.GetValueOrDefault("base"), "--base is missing."), output),
+                "match" => Simulator.Match(
+                    PlaybookRepo.Load(root),
+                    cwd,
+                    GetOne(options, "sample"),
+                    GetOne(options, "file"),
+                    GetOne(options, "alert"),
+                    GetOne(options, "severity"),
+                    GetMany(options, "product"),
+                    GetMany(options, "tactic"),
+                    GetMany(options, "has"),
+                    GetMany(options, "tag"),
+                    GetMany(options, "given"),
+                    GetOne(options, "client"),
+                    options.ContainsKey("all"),
+                    options.ContainsKey("json"),
+                    output,
+                    JsonOptions),
+                "try" => Try(PlaybookRepo.Load(root), Need(name, "which playbook?"), cwd, options, output),
+                "new" => New(PlaybookRepo.Load(root), Need(name, "what's the new playbook's id?"), GetOne(options, "from"), output),
+                "review" => Review(PlaybookRepo.Load(root), Need(GetOne(options, "base"), "--base is missing."), output),
                 "bundle" => Bundle(PlaybookRepo.Load(root), options, output),
                 "catalog" => Catalog(root, options.ContainsKey("check"), output),
                 _ => Fail(Usage, error),
@@ -83,13 +108,15 @@ internal static class Program
         }
     }
 
-    private static void ValidateCommandArguments(string command, string? name, Dictionary<string, string> options)
+    private static void ValidateCommandArguments(string command, string? name, Dictionary<string, List<string>> options)
     {
         string[] allowedOptions = command switch
         {
+            "list" => ["root", "client", "json"],
             "check" => ["root", "json"],
             "explain" => ["root"],
-            "try" => ["root", "sample"],
+            "match" => ["root", "sample", "file", "alert", "severity", "product", "tactic", "has", "tag", "given", "client", "all", "json"],
+            "try" => ["root", "sample", "file", "given", "json"],
             "new" => ["root", "from"],
             "review" => ["root", "base"],
             "bundle" => ["root", "client", "commit", "out"],
@@ -300,36 +327,8 @@ internal static class Program
         return 0;
     }
 
-    private static int Try(PlaybookRepo repo, string id, string? sample, TextWriter output)
-    {
-        var playbook = Valid(repo, id);
-        var tester = new PlaybookTester(repo.Root);
-        var names = sample is null ? tester.Samples.ToList() : [sample];
-        foreach (var name in names)
-        {
-            var incident = tester.Sample(name);
-            if (!playbook.Trigger.Matches(incident))
-            {
-                output.WriteLine($"{name}: doesn't run (\"{string.Join("\", \"", incident.AlertKinds)}\", {incident.Severity})");
-                continue;
-            }
-
-            var plan = tester.Plan(playbook, incident);
-            output.WriteLine($"{name}: runs (\"{string.Join("\", \"", incident.AlertKinds)}\", {incident.Severity})");
-            foreach (var s in plan.Steps)
-            {
-                output.WriteLine($"    {(s.Mode == ActionMode.RequiresApproval ? "asks to " : "does    ")} {SoarCards.DescribeStep(s)}");
-            }
-
-            foreach (var n in plan.Notes)
-            {
-                output.WriteLine($"    note     {n}");
-            }
-        }
-
-        output.WriteLine("\nNothing was looked up, so anything that needs a lookup counts as unknown here. Use a test with \"given\" to try values.");
-        return 0;
-    }
+    private static int Try(PlaybookRepo repo, string id, string cwd, Dictionary<string, List<string>> options, TextWriter output) =>
+        Simulator.Try(repo, Valid(repo, id), cwd, GetOne(options, "sample"), GetOne(options, "file"), GetMany(options, "given"), options.ContainsKey("json"), output, JsonOptions);
 
     private static int New(PlaybookRepo repo, string id, string? from, TextWriter output)
     {
@@ -375,10 +374,10 @@ internal static class Program
         return 0;
     }
 
-    private static int Bundle(PlaybookRepo repo, Dictionary<string, string> options, TextWriter output)
+    private static int Bundle(PlaybookRepo repo, Dictionary<string, List<string>> options, TextWriter output)
     {
-        var json = Bundler.Build(repo, Need(options.GetValueOrDefault("client"), "--client is missing."), Need(options.GetValueOrDefault("commit"), "--commit is missing."));
-        var outPath = Need(options.GetValueOrDefault("out"), "--out is missing.");
+        var json = Bundler.Build(repo, Need(GetOne(options, "client"), "--client is missing."), Need(GetOne(options, "commit"), "--commit is missing."));
+        var outPath = Need(GetOne(options, "out"), "--out is missing.");
         WriteTextSafe(outPath, json);
         output.WriteLine($"Wrote {outPath} ({json.Length} characters).");
         return 0;
@@ -474,9 +473,9 @@ internal static class Program
         return file.Playbook ?? throw new CliException($"{file.Path} has mistakes:\n  {string.Join("\n  ", file.Issues)}");
     }
 
-    internal static (string Command, string? Name, Dictionary<string, string> Options) Parse(string[] args)
+    internal static (string Command, string? Name, Dictionary<string, List<string>> Options) Parse(string[] args)
     {
-        var options = new Dictionary<string, string>(StringComparer.Ordinal);
+        var options = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var words = new List<string>();
         for (var i = 0; i < args.Length; i++)
         {
@@ -484,13 +483,30 @@ internal static class Program
             {
                 words.Add(args[i]);
             }
-            else if (args[i] is "--check" or "--json")
+            else if (args[i] is "--check" or "--json" or "--all")
             {
-                options[args[i][2..]] = "true";
+                var key = args[i][2..];
+                options[key] = ["true"];
             }
-            else if (args[i] is "--root" or "--sample" or "--from" or "--base" or "--client" or "--commit" or "--out" && i + 1 < args.Length)
+            else if (args[i] is "--root" or "--sample" or "--file" or "--alert" or "--severity"
+                or "--product" or "--tactic" or "--has" or "--tag" or "--given"
+                or "--from" or "--base" or "--client" or "--commit" or "--out"
+                && i + 1 < args.Length)
             {
-                options[args[i][2..]] = args[++i];
+                var key = args[i][2..];
+                var value = args[++i];
+                if (!options.TryGetValue(key, out var list))
+                {
+                    options[key] = [value];
+                }
+                else if (RepeatableOptions.Contains(key))
+                {
+                    list.Add(value);
+                }
+                else
+                {
+                    throw new CliException($"--{key} can only be given once.\n\n{Usage}");
+                }
             }
             else
             {
@@ -500,6 +516,12 @@ internal static class Program
 
         return words.Count is 1 or 2 ? (words[0], words.ElementAtOrDefault(1), options) : throw new CliException(Usage);
     }
+
+    private static string? GetOne(Dictionary<string, List<string>> options, string key) =>
+        options.TryGetValue(key, out var list) && list.Count > 0 ? list[0] : null;
+
+    private static List<string> GetMany(Dictionary<string, List<string>> options, string key) =>
+        options.TryGetValue(key, out var list) ? list : [];
 
     internal static string? TryFindRoot(string startDirectory)
     {
