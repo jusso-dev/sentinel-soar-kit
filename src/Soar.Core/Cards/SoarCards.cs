@@ -78,6 +78,19 @@ public static partial class SoarCards
 {
     public const string ActionCentreUrl = "https://security.microsoft.com/action-center/history";
     public const string TenantAllowBlockListUrl = "https://security.microsoft.com/tenantAllowBlockList";
+    public const int MaxCardActions = 6;
+
+    /// <summary>Direct Entra ID user profile link for a valid Entra object ID (GUID), or null.</summary>
+    public static string? EntraUserUrl(string? objectId) =>
+        Validation.EntityValidator.IsGuid(objectId) && Guid.TryParse(objectId, out var id)
+            ? $"https://entra.microsoft.com/#view/Microsoft_AAD_UsersAndTenants/UserProfileMenuBlade/~/overview/userId/{id:D}"
+            : null;
+
+    /// <summary>Direct Defender XDR device page link for a valid 40-character hex Defender machine ID, or null.</summary>
+    public static string? DefenderDeviceUrl(string? machineId) =>
+        Validation.EntityValidator.IsMachineId(machineId)
+            ? $"https://security.microsoft.com/machinesv2/{machineId!.ToLowerInvariant()}/overview"
+            : null;
 
     /// <summary>
     /// Actions on one approval card. Teams refuses a message over 28 KB, and a list longer than this gets approved without
@@ -264,6 +277,7 @@ public static partial class SoarCards
             .Submit("Deny", new JsonObject { ["action"] = "deny" }, "destructive")
             .OpenUrl("Open incident", incident?.IncidentUrl);
 
+        AddPortalButtons(card, incident, request.Steps);
         return card.Build();
     }
 
@@ -323,7 +337,96 @@ public static partial class SoarCards
             }
         }
 
-        return card.OpenUrl("Open incident", incident.IncidentUrl).Build();
+        card.OpenUrl("Open incident", incident.IncidentUrl);
+        AddPortalButtons(card, incident, null);
+        return card.Build();
+    }
+
+    private static void AddPortalButtons(AdaptiveCardBuilder card, IncidentContext? incident, IReadOnlyList<PlannedStep>? steps)
+    {
+        if (card.ActionCount < MaxCardActions && SingleUserPortalUrl(incident, steps) is { } entraUrl)
+        {
+            card.OpenUrl("Open user in Entra", entraUrl);
+        }
+
+        if (card.ActionCount < MaxCardActions && SingleDevicePortalUrl(incident, steps) is { } defenderUrl)
+        {
+            card.OpenUrl("Open device in Defender", defenderUrl);
+        }
+    }
+
+    private static string? SingleUserPortalUrl(IncidentContext? incident, IReadOnlyList<PlannedStep>? steps)
+    {
+        var fromSteps = steps?.Where(s => s.TargetKind == TargetKind.User && !string.IsNullOrWhiteSpace(s.TargetId))
+            .Select(s => s.TargetId)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(2)
+            .ToList() ?? [];
+        if (fromSteps.Count > 0)
+        {
+            return fromSteps.Count == 1 ? EntraUserUrl(fromSteps[0]) : null;
+        }
+
+        if (incident is null)
+        {
+            return null;
+        }
+
+        if (incident.Accounts.Count > 0)
+        {
+            var distinctAccounts = incident.Accounts
+                .Select(a => a.ObjectId ?? a.Upn)
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(2)
+                .ToList();
+            return distinctAccounts.Count == 1 ? EntraUserUrl(incident.Accounts.FirstOrDefault(a => EntraUserUrl(a.ObjectId) is not null)?.ObjectId) : null;
+        }
+
+        var enrichedUsers = incident.Enrichment?.Users
+            .Select(u => u.TargetId)
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(2)
+            .ToList() ?? [];
+        return enrichedUsers.Count == 1 ? EntraUserUrl(enrichedUsers[0]) : null;
+    }
+
+    private static string? SingleDevicePortalUrl(IncidentContext? incident, IReadOnlyList<PlannedStep>? steps)
+    {
+        var fromSteps = steps?.Where(s => s.TargetKind == TargetKind.Device && !string.IsNullOrWhiteSpace(s.TargetId))
+            .Select(s => s.TargetId)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(2)
+            .ToList() ?? [];
+        if (fromSteps.Count > 0)
+        {
+            return fromSteps.Count == 1 ? DefenderDeviceUrl(fromSteps[0]) : null;
+        }
+
+        if (incident is null)
+        {
+            return null;
+        }
+
+        if (incident.Hosts.Count > 0)
+        {
+            var distinctHosts = incident.Hosts
+                .Select(h => h.MachineId ?? h.HostName)
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(2)
+                .ToList();
+            return distinctHosts.Count == 1 ? DefenderDeviceUrl(incident.Hosts.FirstOrDefault(h => DefenderDeviceUrl(h.MachineId) is not null)?.MachineId) : null;
+        }
+
+        var enrichedDevices = incident.Enrichment?.Devices
+            .Select(d => d.MachineId)
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(2)
+            .ToList() ?? [];
+        return enrichedDevices.Count == 1 ? DefenderDeviceUrl(enrichedDevices[0]) : null;
     }
 
     /// <summary>The first line of a notify card, and of its email.</summary>
@@ -424,13 +527,16 @@ public static partial class SoarCards
     {
         ArgumentNullException.ThrowIfNull(incident);
         static string E(string? v) => CardText.Html(v);
+        var enrichment = incident.Enrichment is { } e ? EnrichmentLines(e).Take(10).ToList() : [];
         return $"<h2>{E(heading ?? $"{incident.Severity} incident")}: {E(incident.Title)}</h2>"
             + (string.IsNullOrWhiteSpace(message) ? "" : $"<p>{E(message)}</p>")
             + (notes is { Count: > 0 } ? "<ul>" + string.Concat(notes.Select(n => $"<li>{E(n)}</li>")) + "</ul>" : "") + "<table>"
             + $"<tr><th align=\"left\">Incident</th><td>{E(incident.IncidentNumber?.ToString(CultureInfo.InvariantCulture) ?? Tail(incident.IncidentArmId))}</td></tr>"
             + $"<tr><th align=\"left\">Playbook</th><td>{E(playbook)}</td></tr>"
+            + (incident.ProductNames.Count > 0 ? $"<tr><th align=\"left\">Products</th><td>{E(string.Join(", ", incident.ProductNames))}</td></tr>" : "")
             + $"<tr><th align=\"left\">Accounts</th><td>{E(Some(incident.Accounts.Select(a => a.Upn ?? a.ObjectId)))}</td></tr>"
             + $"<tr><th align=\"left\">Devices</th><td>{E(Some(incident.Hosts.Select(h => h.HostName ?? h.MachineId)))}</td></tr></table>"
+            + (enrichment.Count > 0 ? "<h3>Enrichment</h3><ul>" + string.Concat(enrichment.Select(l => $"<li>{E(l)}</li>")) + "</ul>" : "")
             + (CardText.IsSafeLink(incident.IncidentUrl) ? $"<p><a href=\"{E(incident.IncidentUrl)}\">Open incident</a></p>" : "");
     }
 
@@ -502,33 +608,59 @@ public static partial class SoarCards
 
     private static void AddEnrichment(AdaptiveCardBuilder card, IncidentEnrichment e, Detail detail)
     {
+        var lines = EnrichmentLines(e);
+        if (lines.Count > 0 && detail.EnrichmentLines > 0)
+        {
+            card.Heading("Enrichment", size: "Default").List(lines, detail.EnrichmentLines, detail.EnrichmentLength);
+        }
+    }
+
+    private static List<string> EnrichmentLines(IncidentEnrichment e)
+    {
         var lines = new List<string>();
         lines.AddRange(e.Users.SelectMany(u => new[]
         {
             $"{u.UserPrincipalName ?? u.TargetId}: {(u.AccountEnabled ? "enabled" : "disabled")}, risk {u.RiskLevel ?? "unknown"}"
                 + (u.DirectoryRoles.Count > 0 ? $", roles {string.Join("/", u.DirectoryRoles)}" : "")
-                + (u.Department is null ? "" : $", {u.Department}"),
+                + (u.Department is null ? "" : $", {u.Department}")
+                + (u.JobTitle is null ? "" : $", {u.JobTitle}"),
             DescribeRisk(u, 3),
         }).OfType<string>());
         lines.AddRange(e.SignIns.Select(s => string.Create(CultureInfo.InvariantCulture,
             $"{s.UserPrincipalName}: {s.SignIns} sign-ins ({s.Failures} failed)")
             + (s.Countries.Count > 0 ? $" from {string.Join(", ", s.Countries)}" : "")));
         lines.AddRange(e.Devices.Select(d =>
-            $"{d.ComputerDnsName ?? d.MachineId}: {d.OsPlatform ?? "unknown OS"}, risk {d.RiskScore ?? "unknown"}, exposure {d.ExposureLevel ?? "unknown"}, group {d.DeviceGroup ?? "none"}"));
+            $"{d.ComputerDnsName ?? d.MachineId}: {d.OsPlatform ?? "unknown OS"}, risk {d.RiskScore ?? "unknown"}, exposure {d.ExposureLevel ?? "unknown"}"
+            + (d.HealthStatus is null ? "" : $", health {d.HealthStatus}")
+            + $", group {d.DeviceGroup ?? "none"}"
+            + (d.VpnAddress is null ? "" : $", VPN ({d.VpnAddress})")));
         lines.AddRange(e.Files.Select(DescribeFile));
+        lines.AddRange(e.ThreatIntelMatches.Take(5).Select(v => $"Threat intel match: {v}"));
         if (e.Email is { } email)
         {
-            lines.Add(string.Create(CultureInfo.InvariantCulture, $"{email.Copies.Count} copies in mailboxes, {email.Clicks.Count(c => c.Reached)} click(s) that reached the URL"));
+            lines.Add(string.Create(CultureInfo.InvariantCulture,
+                $"{email.Copies.Count} copies in mailboxes, {email.Clicks.Count(c => c.Reached)} click(s) that reached the URL")
+                + (email.Opened.Count > 0 ? string.Create(CultureInfo.InvariantCulture, $", {email.Opened.Count} attachment open(s)") : ""));
+            var auth = email.Copies.Select(c => c.Authentication)
+                .FirstOrDefault(a => a is not null && (a.Spf is not null || a.Dkim is not null || a.Dmarc is not null || a.CompAuth is not null));
+            if (auth is not null)
+            {
+                lines.Add($"Email auth: SPF {auth.Spf ?? "?"}, DKIM {auth.Dkim ?? "?"}, DMARC {auth.Dmarc ?? "?"}, composite {auth.CompAuth ?? "?"}");
+            }
+
+            lines.AddRange(email.Opened.Take(3).Select(o => $"{o.UserPrincipalName ?? "Somebody"} opened/ran a flagged attachment on {o.DeviceName}"));
         }
 
         lines.AddRange(e.InboxRules.Where(r => r.Suspicious).Select(r => $"Inbox rule \"{CardText.Name(r.DisplayName)}\" for {r.UserTarget}: {r.Summary}"));
         lines.AddRange(e.OAuthGrants.Select(g => $"{CardText.Name(g.AppName ?? g.AppId)} consented by {g.PrincipalUpn ?? g.ConsentType}: {string.Join(" ", g.HighRiskScopes)}"));
         lines.AddRange(e.RelatedIncidents.Take(5).Select(r => string.Create(CultureInfo.InvariantCulture, $"Related: #{r.IncidentNumber} {r.Title} ({r.Status})")));
-
-        if (lines.Count > 0 && detail.EnrichmentLines > 0)
+        foreach (var lookup in e.Lookups)
         {
-            card.Heading("Enrichment", size: "Default").List(lines, detail.EnrichmentLines, detail.EnrichmentLength);
+            lines.Add(string.Create(CultureInfo.InvariantCulture, $"Lookup {lookup.Name}: {lookup.Rows} row(s)"));
+            lines.AddRange(lookup.Samples.Take(3).Select(s => $"{lookup.Name}: {s}"));
         }
+
+        return lines;
     }
 
     /// <summary>One line on why ID Protection thinks a user is at risk, or null when it has nothing.</summary>

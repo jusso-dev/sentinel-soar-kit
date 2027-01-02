@@ -161,4 +161,35 @@ public class IncidentCommentBuilderTests
         Assert.Contains("reached https://bad.example", authHtml, StringComparison.Ordinal);
         Assert.Equal("<p>short</p>", IncidentCommentBuilder.TruncateHtml("<p>short</p>", 50));
     }
+
+    [Fact]
+    public void Build_includes_action_summary_counts_vpn_and_validated_portal_quick_links()
+    {
+        var incident = Fixtures.Incident("device-malware") with
+        {
+            Accounts = [new("alice <script>@contoso.com", Kit.AliceId), new("bob@contoso.com", "not-a-guid")],
+            Hosts = [new(Kit.Workstation, "ws-0042"), new("bad-id", "ws-bad")],
+            Enrichment = new IncidentEnrichment
+            {
+                Sources = ["devices"],
+                Devices = [new(Kit.Workstation, "ws-0042", "Windows11", "High", "Medium", "Active", "Workstations", []) { VpnAddress = "10.8.0.12" }],
+            },
+        };
+        var isolate = new PlannedStep(ActionNames.IsolateDevice, TargetKind.Device, Kit.Workstation, ActionMode.RequiresApproval, "r");
+        var outcomes = new StepOutcome[]
+        {
+            new(Step, ActionResult.Succeeded("ok")),
+            new(isolate, ActionResult.Failed("timeout", "Timeout")),
+            new(Step, ActionResult.Skipped("protected", GuardCodes.Protected)),
+        };
+
+        var html = IncidentCommentBuilder.Build(incident, new ResponsePlan("ransomware", [Step, isolate], []), SoarMode.Enforce, outcomes, "c3");
+
+        Assert.Contains("<p><b>Actions</b> (1 succeeded, 1 failed, 1 skipped)</p>", html, StringComparison.Ordinal);
+        Assert.Contains("VPN 10.8.0.12", html, StringComparison.Ordinal);
+        Assert.Contains($"<a href=\"{Soar.Core.Cards.SoarCards.EntraUserUrl(Kit.AliceId)}\">alice &lt;script&gt;@contoso.com (Entra)</a>", html, StringComparison.Ordinal);
+        Assert.Contains($"<a href=\"{Soar.Core.Cards.SoarCards.DefenderDeviceUrl(Kit.Workstation)}\">ws-0042 (Defender)</a>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("not-a-guid", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("bad-id", html, StringComparison.Ordinal);
+    }
 }

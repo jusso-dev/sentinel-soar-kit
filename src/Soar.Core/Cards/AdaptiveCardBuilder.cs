@@ -14,6 +14,9 @@ public sealed class AdaptiveCardBuilder
     private readonly JsonArray _body = [];
     private readonly JsonArray _actions = [];
 
+    /// <summary>Number of actions added so far (Teams allows at most 6).</summary>
+    public int ActionCount => _actions.Count;
+
     /// <summary>A heading the kit wrote. Never pass untrusted text here.</summary>
     public AdaptiveCardBuilder Heading(string trustedText, string color = "Default", string size = "Medium")
     {
