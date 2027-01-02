@@ -4,6 +4,10 @@ What changes for the people who run the kit. The newest release comes first. A r
 
 ## Unreleased
 
+### Added
+
+- **SOAR change form & `Set-SoarConfig.ps1` removal and renewal support:** Analysts can now remove allowlisted domains, IP ranges, and file hashes, unprotect user patterns and devices, and renew or remove known-benign rules directly through the **SOAR change** GitHub issue form (or `scripts/Set-SoarConfig.ps1` with `remove-allow-domain`, `remove-allow-ip`, `remove-allow-file`, `remove-protect-user`, `remove-protect-device`, `renew-known-benign`, and `remove-known-benign`) without editing JSON by hand.
+
 ### Fixed
 
 - Related incidents missed alerts whose account had no Entra object ID. Since 1 July 2026 Microsoft Sentinel stores an analytics rule's account as the part before the @ in `Name`, with the domain in `UPNSuffix`, so those accounts never matched. Related incidents now compare every identifier on an alert's entities, including `Name@UPNSuffix` and the new `UserPrincipalName` field.

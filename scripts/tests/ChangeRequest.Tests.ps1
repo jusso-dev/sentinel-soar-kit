@@ -116,6 +116,62 @@ Describe 'Set-SoarConfig' {
         { & $script:Set -Client acme -Change playbook -Value ransomware -Root $script:Root } | Should -Throw '*mode*'
         { & $script:Set -Client nobody -Change mode -Mode Off -Root $script:Root } | Should -Throw "*no client*"
     }
+
+    It 'removes <Remove> after adding <Add>, and returns Changed = false when absent' -ForEach @(
+        @{ Add = 'allow-domain'; Remove = 'remove-allow-domain'; AddValue = 'partner.example'; RemoveValue = 'Partner.Example'; Read = { param($c) @($c.allowlist.domains) } }
+        @{ Add = 'allow-ip'; Remove = 'remove-allow-ip'; AddValue = '203.0.113.0/24'; RemoveValue = '203.0.113.0/24'; Read = { param($c) @($c.allowlist.ipRanges) } }
+        @{ Add = 'allow-file'; Remove = 'remove-allow-file'; AddValue = ('a' * 64); RemoveValue = ('A' * 64); Read = { param($c) @($c.allowlist.fileHashes) } }
+        @{ Add = 'protect-user'; Remove = 'remove-protect-user'; AddValue = 'svc-*@contoso.com'; RemoveValue = 'SVC-*@contoso.com'; Read = { param($c) @($c.protectedIdentities.upnPatterns) } }
+        @{ Add = 'protect-device'; Remove = 'remove-protect-device'; AddValue = 'erp01.corp.contoso.com'; RemoveValue = 'ERP01.corp.contoso.com'; Read = { param($c) @($c.protectedDevices.devices) } }
+    ) {
+        (& $script:Set -Client acme -Change $Add -Value $AddValue -Root $script:Root).Changed | Should -BeTrue
+        (& $script:Set -Client acme -Change $Remove -Value $RemoveValue -Root $script:Root).Changed | Should -BeTrue
+        (& $Read (Get-Config $script:Root)) | Should -Not -Contain $AddValue
+
+        $before = Get-Content "$script:Root/clients/acme/soar.config.json" -Raw
+        (& $script:Set -Client acme -Change $Remove -Value $RemoveValue -Root $script:Root).Changed | Should -BeFalse
+        Get-Content "$script:Root/clients/acme/soar.config.json" -Raw | Should -BeExactly $before
+    }
+
+    It 'renews and removes known-benign rules by pattern or name' {
+        (& $script:Set -Client acme -Change known-benign -Value 'Backup job on *' -Owner 'it@contoso.com' -ReviewInDays 30 -Root $script:Root).Changed | Should -BeTrue
+        $beforeDate = (Get-Config $script:Root).noiseReduction.knownBenign[-1].reviewBy
+
+        $renewed = & $script:Set -Client acme -Change renew-known-benign -Value 'Backup job on *' -ReviewInDays 90 -Root $script:Root
+        $renewed.Changed | Should -BeTrue
+        $rule = (Get-Config $script:Root).noiseReduction.knownBenign[-1]
+        $rule.reviewBy | Should -Not -Be $beforeDate
+        $rule.owner | Should -BeExactly 'it@contoso.com'
+
+        # Optional owner update on renewal.
+        (& $script:Set -Client acme -Change renew-known-benign -Value 'Backup job on *' -Owner 'soc@contoso.com' -ReviewInDays 90 -Root $script:Root).Changed | Should -BeTrue
+        (Get-Config $script:Root).noiseReduction.knownBenign[-1].owner | Should -BeExactly 'soc@contoso.com'
+
+        # No-op when reviewBy and owner are already identical.
+        (& $script:Set -Client acme -Change renew-known-benign -Value 'Backup job on *' -Owner 'soc@contoso.com' -ReviewInDays 90 -Root $script:Root).Changed | Should -BeFalse
+
+        # Rejects invalid owner email and missing rules.
+        { & $script:Set -Client acme -Change renew-known-benign -Value 'Backup job on *' -Owner 'not-an-email' -Root $script:Root } | Should -Throw '*email*'
+        { & $script:Set -Client acme -Change renew-known-benign -Value 'Does not exist *' -Root $script:Root } | Should -Throw '*no known-benign rule*'
+
+        # Removes the rule cleanly and returns Changed = false on repeat.
+        (& $script:Set -Client acme -Change remove-known-benign -Value 'Backup job on *' -Root $script:Root).Changed | Should -BeTrue
+        @((Get-Config $script:Root).noiseReduction.knownBenign | Where-Object { $_['alertNamePattern'] -eq 'Backup job on *' }).Count | Should -Be 0
+        (& $script:Set -Client acme -Change remove-known-benign -Value 'Backup job on *' -Root $script:Root).Changed | Should -BeFalse
+
+        # Also removes a rule by its name when name differs from alertNamePattern.
+        $cfg = Get-Config $script:Root
+        $cfg['noiseReduction']['knownBenign'] = @($cfg['noiseReduction']['knownBenign']) + [ordered]@{
+            name             = 'Weekly scanner'
+            alertNamePattern = 'Qualys scan from *'
+            owner            = 'it@contoso.com'
+            addedOn          = '2026-01-01'
+            reviewBy         = '2026-04-01'
+        }
+        Write-SoarJson -Path "$script:Root/clients/acme/soar.config.json" -Value $cfg
+        (& $script:Set -Client acme -Change remove-known-benign -Value 'Weekly scanner' -Root $script:Root).Changed | Should -BeTrue
+        @((Get-Config $script:Root).noiseReduction.knownBenign | Where-Object { $_['name'] -eq 'Weekly scanner' }).Count | Should -Be 0
+    }
 }
 
 Describe 'Read-ChangeRequest' {
@@ -126,6 +182,13 @@ Describe 'Read-ChangeRequest' {
         $p.Value | Should -Be 'partner.example'
         $p.ContainsKey('Mode') | Should -BeFalse
         $p.ContainsKey('Owner') | Should -BeFalse
+    }
+
+    It 'maps removal and renewal form choices' {
+        (& $script:Read -Body (New-Body -Change 'Stop allowing a domain' -Value 'partner.example')).Change | Should -Be 'remove-allow-domain'
+        (& $script:Read -Body (New-Body -Change 'Stop protecting a device' -Value 'erp01.corp.contoso.com')).Change | Should -Be 'remove-protect-device'
+        (& $script:Read -Body (New-Body -Change 'Renew a known-benign rule' -Value 'Backup job on *' -Owner 'soc@contoso.com')).Change | Should -Be 'renew-known-benign'
+        (& $script:Read -Body (New-Body -Change 'Stop closing a known-benign incident' -Value 'Backup job on *')).Change | Should -Be 'remove-known-benign'
     }
 
     It 'takes the mode from the start of the choice' {
@@ -155,7 +218,7 @@ Describe 'Read-ChangeRequest' {
         }
         $script = Get-Content $script:Read -Raw
         $choices = [regex]::Matches($script, "(?m)^    '((?:[^']|'')+)'\s+= '[a-z-]+'$") | ForEach-Object { $_.Groups[1].Value.Replace("''", "'") }
-        @($choices).Count | Should -Be 8
+        @($choices).Count | Should -Be 15
         foreach ($choice in $choices) { $form | Should -Match "- $([regex]::Escape($choice))" }
         foreach ($mode in 'Off', 'DryRun', 'ApprovalOnly', 'Enforce') { $form | Should -Match "- `"?${mode}:" }
     }
