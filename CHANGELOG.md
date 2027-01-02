@@ -4,6 +4,12 @@ What changes for the people who run the kit. The newest release comes first. A r
 
 ## Unreleased
 
+### Added
+
+- **Local replay ergonomics (`tools/replay` / `soar-replay`):**
+  - Added `soar-replay list [--fixtures <folder>] [--json]` to browse available sample incident fixtures with severity, entity counts, and titles, and `soar-replay inspect <fixture> [--json]` to preview alerts, entities, and suggested playbook commands offline before replaying.
+  - Replay commands now accept short sample names from `tests/fixtures/incidents` (for example `soar-replay identity-high respond-playbooks`), reject symlinked fixture files/folders, pretty-print JSON responses, and support `--wait [--timeout <seconds>]` to poll same-origin loopback Durable Functions `statusQueryGetUri` endpoints until completion.
+
 ### Fixed
 
 - Related incidents missed alerts whose account had no Entra object ID. Since 1 July 2026 Microsoft Sentinel stores an analytics rule's account as the part before the @ in `Name`, with the domain in `UPNSuffix`, so those accounts never matched. Related incidents now compare every identifier on an alert's entities, including `Name@UPNSuffix` and the new `UserPrincipalName` field.

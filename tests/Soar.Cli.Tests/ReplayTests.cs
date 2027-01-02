@@ -20,11 +20,13 @@ public sealed class ReplayTests : IDisposable
         string[] args,
         Func<string, string?>? getEnv = null,
         Func<HttpMessageHandler>? createHandler = null,
-        TimeSpan? timeout = null)
+        TimeSpan? timeout = null,
+        string? cwd = null,
+        TimeSpan? pollInterval = null)
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        var code = await ReplayApp.RunAsync(args, stdout, stderr, getEnv ?? (_ => null), createHandler, timeout);
+        var code = await ReplayApp.RunAsync(args, stdout, stderr, getEnv ?? (_ => null), createHandler, timeout, cwd, pollInterval);
         return (code, stdout.ToString(), stderr.ToString());
     }
 
@@ -215,6 +217,150 @@ public sealed class ReplayTests : IDisposable
         await redirServer;
         Assert.Equal(1, redirRes.Code);
         Assert.Contains("302 Found", redirRes.Out, StringComparison.Ordinal);
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "SentinelSoarKit.slnx")))
+        {
+            dir = dir.Parent;
+        }
+
+        return dir!.FullName;
+    }
+
+    [Fact]
+    public async Task List_and_inspect_discover_repository_fixtures_and_emit_json()
+    {
+        var root = RepoRoot();
+
+        var listed = await RunAsync(["list"], cwd: root);
+        Assert.Equal(0, listed.Code);
+        Assert.Contains("identity-high", listed.Out, StringComparison.Ordinal);
+        Assert.Contains("Impossible travel activity", listed.Out, StringComparison.Ordinal);
+        Assert.Contains("phish-malicious", listed.Out, StringComparison.Ordinal);
+
+        var listedJson = await RunAsync(["list", "--json"], cwd: root);
+        Assert.Equal(0, listedJson.Code);
+        using (var doc = System.Text.Json.JsonDocument.Parse(listedJson.Out))
+        {
+            var arr = doc.RootElement.GetProperty("fixtures");
+            Assert.True(arr.GetArrayLength() >= 10);
+        }
+
+        var inspected = await RunAsync(["inspect", "phish-malicious"], cwd: root);
+        Assert.Equal(0, inspected.Code);
+        Assert.Contains("Email messages containing malicious URL removed after delivery", inspected.Out, StringComparison.Ordinal);
+        Assert.Contains("[MailMessage]", inspected.Out, StringComparison.Ordinal);
+        Assert.Contains("respond-email", inspected.Out, StringComparison.Ordinal);
+
+        var inspectedJson = await RunAsync(["inspect", "identity-high", "--json"], cwd: root);
+        Assert.Equal(0, inspectedJson.Code);
+        using (var doc = System.Text.Json.JsonDocument.Parse(inspectedJson.Out))
+        {
+            Assert.Equal("identity-high", doc.RootElement.GetProperty("name").GetString());
+            Assert.Equal("High", doc.RootElement.GetProperty("severity").GetString());
+            Assert.Contains("respond-user", doc.RootElement.GetProperty("suggestedPlaybooks").EnumerateArray().Select(e => e.GetString()));
+        }
+    }
+
+    [Fact]
+    public async Task Short_sample_name_resolves_from_fixtures_folder_and_symlinks_are_rejected()
+    {
+        var sampleJson = """{"object":{"properties":{"title":"Sample alert","severity":"High"}}}""";
+        var target = WriteFixture("custom-sample.json", sampleJson);
+        var link = Path.Combine(_dir, "linked.json");
+        File.CreateSymbolicLink(link, target);
+
+        string? postedBody = null;
+        var res = await RunAsync(["custom-sample", "respond-playbooks", "http://127.0.0.1:7071", "--fixtures", _dir],
+            createHandler: () => new StubHandler(async req =>
+            {
+                postedBody = await req.Content!.ReadAsStringAsync();
+                return new HttpResponseMessage(HttpStatusCode.Accepted) { Content = new StringContent("""{"id":"run-1"}""", Encoding.UTF8, "application/json") };
+            }));
+        Assert.Equal(0, res.Code);
+        Assert.Equal(sampleJson, postedBody);
+
+        var symlinkReplay = await RunAsync([link, "respond-user", "http://127.0.0.1:7071"]);
+        Assert.Equal(2, symlinkReplay.Code);
+        Assert.Contains("Symlinks aren't allowed", symlinkReplay.Err, StringComparison.Ordinal);
+
+        var listed = await RunAsync(["list", "--fixtures", _dir]);
+        Assert.Equal(0, listed.Code);
+        Assert.Contains("custom-sample", listed.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("linked", listed.Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Wait_polls_same_origin_status_until_completion_and_rejects_unsafe_status_urls()
+    {
+        var fixture = WriteFixture("incident.json", """{"id":"1"}""");
+
+        var polls = 0;
+        var completed = await RunAsync([fixture, "respond-playbooks", "http://127.0.0.1:7071", "--wait", "--timeout", "10"],
+            createHandler: () => new StubHandler(req =>
+            {
+                if (req.Method == HttpMethod.Post)
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted)
+                    {
+                        Content = new StringContent("""{"id":"i1","statusQueryGetUri":"http://127.0.0.1:7071/runtime/webhooks/durabletask/instances/i1"}""", Encoding.UTF8, "application/json"),
+                    });
+                }
+
+                polls++;
+                var body = polls == 1
+                    ? """{"runtimeStatus":"Running"}"""
+                    : """{"runtimeStatus":"Completed","output":{"actions":2}}""";
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+            }),
+            pollInterval: TimeSpan.FromMilliseconds(5));
+
+        Assert.Equal(0, completed.Code);
+        Assert.Equal(2, polls);
+        Assert.Contains("Status: Running", completed.Out, StringComparison.Ordinal);
+        Assert.Contains("Status: Completed", completed.Out, StringComparison.Ordinal);
+        Assert.Contains("\"actions\": 2", completed.Out, StringComparison.Ordinal);
+
+        var failed = await RunAsync([fixture, "respond-playbooks", "http://127.0.0.1:7071", "--wait"],
+            createHandler: () => new StubHandler(req => Task.FromResult(req.Method == HttpMethod.Post
+                ? new HttpResponseMessage(HttpStatusCode.Accepted)
+                {
+                    Content = new StringContent("""{"statusQueryGetUri":"http://127.0.0.1:7071/status/fail"}""", Encoding.UTF8, "application/json"),
+                }
+                : new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"runtimeStatus":"Failed","output":"boom"}""", Encoding.UTF8, "application/json"),
+                })),
+            pollInterval: TimeSpan.FromMilliseconds(5));
+        Assert.Equal(1, failed.Code);
+        Assert.Contains("Status: Failed", failed.Out, StringComparison.Ordinal);
+
+        // Cross-origin or different-port statusQueryGetUri must be refused without polling.
+        var crossOriginPolled = false;
+        var unsafeStatus = await RunAsync([fixture, "respond-playbooks", "http://127.0.0.1:7071", "--wait"],
+            createHandler: () => new StubHandler(req =>
+            {
+                if (req.Method == HttpMethod.Get)
+                {
+                    crossOriginPolled = true;
+                }
+
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted)
+                {
+                    Content = new StringContent("""{"statusQueryGetUri":"http://127.0.0.1:9999/steal"}""", Encoding.UTF8, "application/json"),
+                });
+            }));
+        Assert.Equal(1, unsafeStatus.Code);
+        Assert.False(crossOriginPolled);
+        Assert.Contains("Refusing to poll", unsafeStatus.Err, StringComparison.Ordinal);
+
+        // Invalid --timeout values return exit code 2.
+        var badTimeout = await RunAsync([fixture, "respond-playbooks", "--wait", "--timeout", "0"]);
+        Assert.Equal(2, badTimeout.Code);
+        Assert.Contains("--timeout must be", badTimeout.Err, StringComparison.Ordinal);
     }
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
