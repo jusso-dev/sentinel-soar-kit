@@ -85,13 +85,17 @@ public class PlaybookVocabularyTests
                 EnrichedAt = now,
                 Sources = [SourceNames.Users, SourceNames.SignIns, SourceNames.Devices, SourceNames.Files, SourceNames.ThreatIntel, SourceNames.Related, SourceNames.Email, SourceNames.ProtectedIdentities],
                 Files = [new("abc", 2, [], null), new("def", 7, [], null)],
-                Users = [new(Kit.AliceId, Kit.AliceUpn, "Alice", "Finance", "Chief Financial Officer", true, "High", ["Global Administrator"])],
-                SignIns = [new(Kit.AliceUpn, 40, 25, ["AU", "RU"], [], [], now)],
-                Devices = [new(Kit.Workstation, "ws-0042", "Windows11", "high", "Medium", "Active", "Laptops", ["kiosk"])],
+                Users = [new(Kit.AliceId, Kit.AliceUpn, "Alice", "Finance", "Chief Financial Officer", true, "High", ["Global Administrator"])
+                {
+                    RiskDetections = [new RiskDetection("leakedCredentials", "high", "atRisk", now, "AU", "203.0.113.5")],
+                }],
+                SignIns = [new(Kit.AliceUpn, 40, 25, ["AU", "RU"], [], ["Microsoft Teams", "Azure Portal"], now)],
+                Devices = [new(Kit.Workstation, "ws-0042", "Windows11", "high", "Medium", "Active", "Laptops", ["kiosk"]) { VpnAddress = "10.8.0.4" }],
                 RelatedIncidents = [Related(true), Related(false)],
                 ProtectedAccounts = ["alice"],
                 Email = new EmailEnrichment
                 {
+                    Copies = [new("m1", Kit.AliceUpn, "billing@bad.example", "Overdue", ["Phish"], "Inbox", new EmailAuthResult("pass", "pass", "pass", "pass"), now, false)],
                     OpensChecked = true,
                     Opened = [new(Kit.AliceUpn, "ws-1", now), new(Kit.AliceUpn, "ws-2", now), new(Kit.BobUpn, "ws-3", now), new(null, "ws-4", now)],
                     ClicksChecked = true,
@@ -105,15 +109,18 @@ public class PlaybookVocabularyTests
         {
             ["incident.title"] = "Travel", ["incident.alertNames"] = "Impossible travel", ["incident.severity"] = "High", ["incident.products"] = "Microsoft Sentinel", ["incident.tags"] = "vip",
             ["incident.tactics"] = "InitialAccess", ["incident.number"] = "1042", ["incident.accountCount"] = "1", ["incident.deviceCount"] = "1",
+            ["incident.indicatorCount"] = "1", ["incident.emailCount"] = "1", ["incident.emailCopyCount"] = "1",
             ["incident.relatedCount"] = "2", ["incident.repeatCount"] = "1", ["incident.threatIntelMatch"] = "true", ["incident.involvesProtectedIdentity"] = "true",
             ["incident.usersWhoClickedCount"] = "1", ["incident.usersWhoOpenedCount"] = "2", ["incident.fileDeviceCount"] = "7", ["time.businessHours"] = "true",
-            ["user.name"] = Kit.AliceUpn, ["user.riskLevel"] = "high", ["user.department"] = "Finance", ["user.jobTitle"] = "Chief Financial Officer",
+            ["user.name"] = Kit.AliceUpn, ["user.displayName"] = "Alice", ["user.riskLevel"] = "high", ["user.riskDetectionTypes"] = "leakedCredentials",
+            ["user.department"] = "Finance", ["user.jobTitle"] = "Chief Financial Officer",
             ["user.enabled"] = "true", ["user.isAdmin"] = "true", ["user.roles"] = "Global Administrator",
-            ["signIns.count"] = "40", ["signIns.failures"] = "25", ["signIns.countryCount"] = "2", ["signIns.countries"] = "AU, RU",
+            ["signIns.count"] = "40", ["signIns.failures"] = "25", ["signIns.countryCount"] = "2", ["signIns.countries"] = "AU, RU", ["signIns.apps"] = "Microsoft Teams, Azure Portal",
             ["device.name"] = "ws-0042", ["device.riskScore"] = "High", ["device.exposure"] = "Medium", ["device.os"] = "Windows11", ["device.health"] = "Active",
-            ["device.group"] = "Laptops", ["device.tags"] = "kiosk",
+            ["device.group"] = "Laptops", ["device.tags"] = "kiosk", ["device.onVpn"] = "true",
             ["indicator.type"] = "file", ["indicator.value"] = "abc", ["indicator.threatIntelMatch"] = "true",
-            ["email.sender"] = "billing@bad.example", ["email.senderDomain"] = "bad.example", ["email.subject"] = "Overdue", ["email.threats"] = "Phish", ["email.isMalicious"] = "true",
+            ["email.sender"] = "billing@bad.example", ["email.senderDomain"] = "bad.example", ["email.subject"] = "Overdue", ["email.threats"] = "Phish",
+            ["email.isMalicious"] = "true", ["email.authPassed"] = "true",
         };
         Assert.Equal(expected.OrderBy(e => e.Key), PlaybookFacts.All.ToDictionary(f => f.Name, f => PlaybookFacts.Read(f.Name, context).Display).OrderBy(e => e.Key));
     }
@@ -353,5 +360,81 @@ public class PlaybookVocabularyTests
         Assert.Single(context.Each(FactScope.Incident));
         var noSender = new MailMessageEntity("m1", Kit.AliceUpn, null, "s", [], null);
         Assert.False(PlaybookFacts.Read("email.senderDomain", context with { Mail = noSender }).Known);
+    }
+
+    [Fact]
+    public void New_soc_facts_fail_closed_when_data_is_truncated_unconfigured_or_unavailable()
+    {
+        var account = new AccountEntity(Kit.AliceUpn, Kit.AliceId);
+        var host = new HostEntity(Kit.Workstation, "ws-0042");
+        var mail = new MailMessageEntity("m1", Kit.AliceUpn, "sender@example.net", "Hello", [], "Delivered");
+
+        // incident.indicatorCount fails closed when not all indicators were read.
+        var unreadIndicators = new IncidentContext { IncidentArmId = "x", Indicators = [new(IndicatorType.IpAddress, "203.0.113.1")], RejectedEntities = ["IpAddress: invalid"] };
+        Assert.False(PlaybookFacts.Read("incident.indicatorCount", new FactContext(unreadIndicators, new SoarOptions())).Known);
+
+        // incident.emailCopyCount deduplicates recipients and fails closed when truncated or unread.
+        var copy1 = new EmailCopy("m1", Kit.AliceUpn, null, "s", [], "Inbox", EmailAuthResult.Unknown, null, false);
+        var copy1Dup = new EmailCopy("m1", Kit.AliceUpn.ToUpperInvariant(), null, "s", [], "Inbox", EmailAuthResult.Unknown, null, false);
+        var copy2 = new EmailCopy("m2", Kit.BobUpn, null, "s", [], "Inbox", EmailAuthResult.Unknown, null, true);
+        var copyBlank = new EmailCopy("m3", " ", null, "s", [], "Inbox", EmailAuthResult.Unknown, null, true);
+        var okCopies = new IncidentContext { IncidentArmId = "x", Enrichment = new IncidentEnrichment { Sources = [SourceNames.Email], Email = new EmailEnrichment { Copies = [copy1, copy1Dup, copy2, copyBlank] } } };
+        Assert.Equal("2", PlaybookFacts.Read("incident.emailCopyCount", new FactContext(okCopies, new SoarOptions())).Display);
+        var truncCopies = okCopies with { Enrichment = okCopies.Enrichment! with { Email = okCopies.Enrichment.Email! with { CopiesTruncated = true } } };
+        Assert.False(PlaybookFacts.Read("incident.emailCopyCount", new FactContext(truncCopies, new SoarOptions())).Known);
+        var unreadCopies = okCopies with { Enrichment = okCopies.Enrichment! with { Email = okCopies.Enrichment.Email! with { UnreadCopies = 1 } } };
+        Assert.False(PlaybookFacts.Read("incident.emailCopyCount", new FactContext(unreadCopies, new SoarOptions())).Known);
+
+        // user.riskDetectionTypes: empty list only when Entra ID P2 is licensed and lookup succeeded; unknown otherwise.
+        var bareUser = new IncidentContext
+        {
+            IncidentArmId = "x",
+            Accounts = [account],
+            Enrichment = new IncidentEnrichment { Sources = [SourceNames.Users], Users = [new(Kit.AliceId, Kit.AliceUpn, " ", null, null, true, "none", [])] },
+        };
+        var p2On = new SoarOptions { Licences = new LicenceOptions { EntraIdP2 = true } };
+        var p2Off = new SoarOptions { Licences = new LicenceOptions { EntraIdP2 = false } };
+        Assert.False(PlaybookFacts.Read("user.displayName", new FactContext(bareUser, p2On) { Account = account }).Known);
+        var noneDetections = PlaybookFacts.Read("user.riskDetectionTypes", new FactContext(bareUser, p2On) { Account = account });
+        Assert.True(noneDetections.Known);
+        Assert.Empty(noneDetections.Items);
+        Assert.False(PlaybookFacts.Read("user.riskDetectionTypes", new FactContext(bareUser, p2Off) { Account = account }).Known);
+        var failedDetections = bareUser with { Enrichment = bareUser.Enrichment! with { Notes = ["Risk detections unavailable (HttpRequestException)."] } };
+        Assert.False(PlaybookFacts.Read("user.riskDetectionTypes", new FactContext(failedDetections, p2On) { Account = account }).Known);
+
+        // device.onVpn: unknown when vpnRanges isn't configured, false when configured and not on VPN, true when VpnAddress is set.
+        var offVpnDevice = new IncidentContext
+        {
+            IncidentArmId = "x",
+            Hosts = [host],
+            Enrichment = new IncidentEnrichment { Sources = [SourceNames.Devices], Devices = [new(Kit.Workstation, "ws-0042", "Windows11", "Low", "Low", "Active", null, [])] },
+        };
+        Assert.False(PlaybookFacts.Read("device.onVpn", new FactContext(offVpnDevice, new SoarOptions()) { Host = host }).Known);
+        var withVpnConfig = new SoarOptions { Enrichment = new EnrichmentOptions { VpnRanges = ["10.8.0.0/24"] } };
+        Assert.Equal("false", PlaybookFacts.Read("device.onVpn", new FactContext(offVpnDevice, withVpnConfig) { Host = host }).Display);
+
+        // email.authPassed: unknown when auth is missing, true when passed, false if any matching row failed.
+        var unknownAuth = new IncidentContext
+        {
+            IncidentArmId = "x",
+            MailMessages = [mail],
+            Enrichment = new IncidentEnrichment { Sources = [SourceNames.Email], Email = new EmailEnrichment { Copies = [copy1] } },
+        };
+        Assert.False(PlaybookFacts.Read("email.authPassed", new FactContext(unknownAuth, new SoarOptions()) { Mail = mail }).Known);
+        var failedAuth = unknownAuth with
+        {
+            Enrichment = unknownAuth.Enrichment! with
+            {
+                Email = new EmailEnrichment
+                {
+                    Copies =
+                    [
+                        new EmailCopy("m1", Kit.AliceUpn, null, "s", [], "Inbox", new EmailAuthResult("pass", "pass", "pass", "pass"), null, false),
+                        new EmailCopy("m1", Kit.BobUpn, null, "s", [], "Inbox", new EmailAuthResult("fail", "none", "fail", "fail"), null, false),
+                    ],
+                },
+            },
+        };
+        Assert.Equal("false", PlaybookFacts.Read("email.authPassed", new FactContext(failedAuth, new SoarOptions()) { Mail = mail }).Display);
     }
 }

@@ -261,6 +261,9 @@ The JSON chooses actions. It can't switch off the kit's own rules, which are in 
 | `incident.number` | number | The incident number shown in Sentinel. |
 | `incident.accountCount` | number | How many accounts are on the incident. |
 | `incident.deviceCount` | number | How many devices are on the incident. |
+| `incident.indicatorCount` | number | How many IPs, domains, URLs and file hashes are on the incident. |
+| `incident.emailCount` | number | How many reported emails are on the incident. |
+| `incident.emailCopyCount` | number | How many mailboxes received the reported email or its copies. |
 | `incident.relatedCount` | number | Other recent incidents that share a user, device, indicator or the same alerts. |
 | `incident.repeatCount` | number | Other recent incidents with the same alerts. |
 | `incident.threatIntelMatch` | yes or no | Any indicator or email sender on the incident is in the client's threat intelligence. |
@@ -270,7 +273,9 @@ The JSON chooses actions. It can't switch off the kit's own rules, which are in 
 | `incident.fileDeviceCount` | number | On how many devices the most widespread file on this incident has been in the last 30 days. Needs Defender for Endpoint Plan 2. |
 | `time.businessHours` | yes or no | It's inside the client's business hours (soar.config.json, businessHours). |
 | `user.name` | text | The user's sign-in name. |
+| `user.displayName` | text | The user's display name in Entra ID. |
 | `user.riskLevel` | level: none, low, medium, high | Entra ID Protection's risk level for the user. Needs Entra ID P2. |
+| `user.riskDetectionTypes` | list | Entra ID Protection risk detection types seen for the user in the last 30 days. Needs Entra ID P2. |
 | `user.department` | text | The user's department in Entra ID. |
 | `user.jobTitle` | text | The user's job title in Entra ID. |
 | `user.enabled` | yes or no | The account is enabled. |
@@ -280,6 +285,7 @@ The JSON chooses actions. It can't switch off the kit's own rules, which are in 
 | `signIns.failures` | number | Failed sign-ins in the last 7 days. |
 | `signIns.countryCount` | number | How many countries the user signed in from in the last 7 days. |
 | `signIns.countries` | list | Countries the user signed in from in the last 7 days (two-letter codes). |
+| `signIns.apps` | list | Applications the user signed into in the last 7 days. |
 | `device.name` | text | The device's name. |
 | `device.riskScore` | level: None, Informational, Low, Medium, High | Defender for Endpoint's risk score for the device. |
 | `device.exposure` | level: None, Low, Medium, High | Defender's exposure level for the device. |
@@ -287,6 +293,7 @@ The JSON chooses actions. It can't switch off the kit's own rules, which are in 
 | `device.health` | text | Sensor health, for example Active or Inactive. |
 | `device.group` | text | Defender device group. |
 | `device.tags` | list | Defender device tags. |
+| `device.onVpn` | yes or no | The device's address is inside the client's VPN ranges (`soar.config.json`, `enrichment.vpnRanges`). |
 | `indicator.type` | text | What the indicator is: ip, domain, url or file. |
 | `indicator.value` | text | The IP address, domain, URL or file hash. |
 | `indicator.threatIntelMatch` | yes or no | The indicator is in the client's threat intelligence. |
@@ -295,6 +302,7 @@ The JSON chooses actions. It can't switch off the kit's own rules, which are in 
 | `email.subject` | text | The email's subject. |
 | `email.threats` | list | Defender's verdicts on the email, for example Phish or Malware. |
 | `email.isMalicious` | yes or no | Defender says the email is phishing or malware. |
+| `email.authPassed` | yes or no | SPF, DKIM, DMARC and composite authentication passed on the email, with no failures. |
 
 ## Check it on your own computer
 
